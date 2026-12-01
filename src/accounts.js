@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const { execFileSync } = require('child_process');
 const { DATA_DIR } = require('./config');
 const { PROVIDERS, MODEL_PATTERN, statusCommand, parseStatus, resolveBin, logoutArgs } = require('./providers');
 const apiServices = require('./api-services');

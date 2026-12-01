@@ -4,6 +4,22 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-01
+
+### Added
+
+- Windows support: the server, panel, CLI, accounts and agent runs work on Windows. Agent CLIs are found through `PATH` and `PATHEXT` (including `.cmd` shims), stopping a task ends its whole process tree, and `a2a-panel autostart enable` adds a Startup launcher (`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\a2a-panel-server.vbs`) that starts the server when you log in.
+- CI runs the tests on `windows-latest` as well as macOS and Linux.
+
+### Changed
+
+- The test suite uses Node-based fake CLIs, so it runs the same on every platform.
+- The panel builds with TypeScript 7.
+
+### Fixed
+
+- On macOS, a newly added Antigravity account gets its own keychain again. A missing import made the keychain setup fail silently.
+
 ## [0.4.0] - 2026-11-01
 
 ### Added
@@ -129,7 +145,8 @@ First release on npm.
 - Task logs show each tool call with its argument, failed tool steps, and actions `agy` denied.
 - `GET /tasks/:id` and JSON-RPC `tasks/get` return usage, verification, conversation id and changes for async tasks.
 
-[Unreleased]: https://github.com/CHANDARA-code/a2a-panel/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/CHANDARA-code/a2a-panel/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.5.0
 [0.4.0]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.4.0
 [0.3.0]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.3.0
 [0.2.0]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.2.0
