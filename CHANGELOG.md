@@ -4,6 +4,12 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-01
+
+### Changed
+
+- Shorter README: an overview, install and quick start, with the detailed guides moved to `docs/` (Claude Code and CLI, web panel, accounts, teams, presets, Telegram, security and limits, API, uninstall).
+
 ## [0.5.0] - 2026-12-01
 
 ### Added
@@ -145,7 +151,8 @@ First release on npm.
 - Task logs show each tool call with its argument, failed tool steps, and actions `agy` denied.
 - `GET /tasks/:id` and JSON-RPC `tasks/get` return usage, verification, conversation id and changes for async tasks.
 
-[Unreleased]: https://github.com/CHANDARA-code/a2a-panel/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/CHANDARA-code/a2a-panel/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.5.1
 [0.5.0]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.5.0
 [0.4.0]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.4.0
 [0.3.0]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.3.0

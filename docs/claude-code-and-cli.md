@@ -1,0 +1,67 @@
+# Claude Code and the command line
+
+## Claude Code Integration
+
+Claude Code automatically connects to the `a2a-panel` MCP server on startup once you have run `a2a-panel init`.
+It provides Claude Code with the following tools:
+
+- `a2a_dispatch_to_antigravity(role, task_description, workspace_path, mode, effort, model, conversation_id, acceptance_criteria, verification_command, preset, is_async, account)`
+- `a2a_list_expert_agents()`
+- `a2a_list_accounts()`
+- `a2a_list_presets()`
+- `a2a_get_task_status(task_id)`
+- `a2a_cancel_task(task_id)`
+- `a2a_validate_delivery(task_summary, acceptance_criteria, verification_command, workspace_path, account)`
+- `a2a_notify_user(text, choices)` and `a2a_wait_for_user(timeout_seconds)`: talk to you on Telegram (see [Telegram remote control](telegram.md))
+
+### In Claude Code, you can:
+> "Design the database schema, then delegate the API endpoints to the Antigravity api-engineer and have the test-engineer cover them."
+
+
+## Command line
+
+The package installs the `a2a-panel` command (also available as `a2a`):
+
+```bash
+# List available Antigravity developer roles & specialties
+a2a-panel list
+
+# Check A2A server status & agent readiness
+a2a-panel status
+
+# Open the web task panel (monitor, dispatch, cancel)
+a2a-panel dashboard
+
+# Start / Stop the HTTP & JSON-RPC daemon (listening on port 5188)
+a2a-panel server start
+a2a-panel server stop
+
+# Start the daemon and dashboard automatically at login (macOS, Linux and Windows)
+a2a-panel autostart enable
+a2a-panel autostart            # status
+a2a-panel autostart disable
+
+# Manage signed-in accounts (see docs/accounts.md)
+a2a-panel accounts                     # list
+a2a-panel accounts add work-claude --provider claude --label "Work Claude"
+a2a-panel accounts login work-claude
+a2a-panel accounts check work-claude
+a2a-panel accounts logout work-claude
+a2a-panel accounts delete work-claude
+
+# Dispatch a task directly from terminal
+a2a-panel run web-engineer "Create a user avatar component"
+a2a-panel run test-engineer "Write unit tests for the auth service"
+a2a-panel run code-reviewer "Review the latest changes in git"
+a2a-panel run web-engineer "Add a settings page" --preset my-team
+a2a-panel run web-engineer "Create avatar" --account work-claude
+
+# Manage preference presets (see [Presets](presets.md))
+a2a-panel presets                      # list
+a2a-panel presets templates
+a2a-panel presets new my-team --template nestjs-react
+a2a-panel presets default my-team      # or: a2a-panel presets default none
+a2a-panel presets show my-team
+```
+
+[Back to the README](../README.md)
