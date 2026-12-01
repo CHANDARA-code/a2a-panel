@@ -1,5 +1,8 @@
 # a2a-panel
 
+[![npm version](https://img.shields.io/npm/v/a2a-panel?logo=npm&color=cb3837)](https://www.npmjs.com/package/a2a-panel)
+[![npm downloads](https://img.shields.io/npm/dm/a2a-panel?logo=npm&color=cb3837)](https://www.npmjs.com/package/a2a-panel)
+
 Delegate coding work from **Claude Code** to a team of **Google Antigravity** (`agy`) specialists, or to teams that mix Antigravity, Claude Code and Codex accounts, and watch and control it from a web panel or from Telegram.
 
 Claude Code stays the team leader: it plans, splits the work and reviews the result. The heavy reading, editing and test running happens in the delegated agents, on their own quota instead of your Claude context. Claude reads back a short result: status, token usage, a `git` change summary and the tail of the output.
