@@ -23,16 +23,12 @@ fn is_safe_relative_path(rel: &str) -> bool {
         return false;
     }
     let path = Path::new(rel);
-    path.components()
-        .all(|c| matches!(c, Component::Normal(_)))
+    path.components().all(|c| matches!(c, Component::Normal(_)))
 }
 
 /// Verifies every file listed in `manifest_path` against `expected_manifest_sha256`
 /// and checks each file's on-disk SHA-256 digest before execution.
-pub fn verify_bundle_dir(
-    bundle_dir: &Path,
-    expected_manifest_sha256: &str,
-) -> Result<(), String> {
+pub fn verify_bundle_dir(bundle_dir: &Path, expected_manifest_sha256: &str) -> Result<(), String> {
     if expected_manifest_sha256.is_empty() {
         return Ok(());
     }
@@ -69,7 +65,9 @@ pub fn verify_bundle_dir(
         }
         let target = bundle_dir.join(rel);
         let bytes = fs::read(&target).map_err(|_| {
-            format!("Security error: required bundled file '{rel}' is missing. Reinstall A2A Panel.")
+            format!(
+                "Security error: required bundled file '{rel}' is missing. Reinstall A2A Panel."
+            )
         })?;
         let actual_hash = sha256_hex(&bytes);
         if actual_hash != *expected_hash {
