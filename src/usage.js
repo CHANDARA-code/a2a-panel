@@ -19,47 +19,68 @@ function getPeriodStart(period, now = new Date()) {
   throw new Error(`Invalid budget period: ${period}`);
 }
 
-let usageCache = { key: null, records: [] };
+let usageCache = { key: null, records: [], byAccount: new Map() };
 
-function readUsageRecords() {
+function readUsageIndex() {
   const { USAGE_LOG } = require('./dispatcher');
   let stat;
   try {
     stat = fs.statSync(USAGE_LOG);
   } catch (err) {
-    return [];
+    return { records: [], byAccount: new Map() };
   }
   const key = `${USAGE_LOG}:${stat.mtimeMs}:${stat.size}`;
-  if (usageCache.key === key) return usageCache.records;
+  if (usageCache.key === key) return usageCache;
   let content = '';
   try {
     content = fs.readFileSync(USAGE_LOG, 'utf-8');
   } catch (err) {
-    return [];
+    return { records: [], byAccount: new Map() };
   }
   const lines = content.split('\n');
   const records = [];
+  const byAccount = new Map();
   for (const line of lines) {
     if (!line.trim()) continue;
     try {
-      const record = JSON.parse(line);
-      records.push({ ...record, account: record.account || 'agy', provider: record.provider || 'agy' });
+      const raw = JSON.parse(line);
+      const account = raw.account || 'agy';
+      const atMs = raw.at ? Date.parse(raw.at) : NaN;
+      const record = { ...raw, account, provider: raw.provider || 'agy', _atMs: atMs };
+      records.push(record);
+      let bucket = byAccount.get(account);
+      if (!bucket) {
+        bucket = [];
+        byAccount.set(account, bucket);
+      }
+      bucket.push(record);
     } catch (err) {}
   }
-  usageCache = { key, records };
-  return records;
+  usageCache = { key, records, byAccount };
+  return usageCache;
 }
 
-function usageCountsFor(account, record) {
+function readUsageRecords() {
+  return readUsageIndex().records;
+}
+
+function usageCountsFor(account, record, createdAtMs = account.createdAt ? Date.parse(account.createdAt) : NaN) {
   if (record.account !== account.id) return false;
-  if (!account.createdAt || !record.at) return true;
-  return Date.parse(record.at) >= Date.parse(account.createdAt);
+  if (Number.isNaN(createdAtMs) || !record.at) return true;
+  const recMs = typeof record._atMs === 'number' ? record._atMs : Date.parse(record.at);
+  return recMs >= createdAtMs;
+}
+
+function recordsForAccount(account, explicitRecords) {
+  if (explicitRecords) return explicitRecords;
+  return readUsageIndex().byAccount.get(account.id) || [];
 }
 
 function accountUsageTotals(account, records = null) {
   const totals = { tasks: 0, total_tokens: 0 };
-  for (const r of records || readUsageRecords()) {
-    if (!usageCountsFor(account, r)) continue;
+  const createdAtMs = account.createdAt ? Date.parse(account.createdAt) : NaN;
+  for (const r of recordsForAccount(account, records)) {
+    if (!usageCountsFor(account, r, createdAtMs)) continue;
     totals.tasks++;
     totals.total_tokens += Number(r.usage && r.usage.total_tokens) || 0;
   }
@@ -70,12 +91,13 @@ function getBudgetUsed(account, records = null, now = new Date()) {
   if (!account || !account.budget) return null;
   const { period, tokens } = account.budget;
   const start = getPeriodStart(period, now);
-  const allRecords = records || readUsageRecords();
+  const startMs = start.getTime();
+  const createdAtMs = account.createdAt ? Date.parse(account.createdAt) : NaN;
   let used = 0;
-  for (const r of allRecords) {
-    if (usageCountsFor(account, r) && r.usage && r.at) {
-      const atDate = new Date(r.at);
-      if (atDate >= start) {
+  for (const r of recordsForAccount(account, records)) {
+    if (usageCountsFor(account, r, createdAtMs) && r.usage && r.at) {
+      const recMs = typeof r._atMs === 'number' ? r._atMs : Date.parse(r.at);
+      if (recMs >= startMs) {
         used += Number(r.usage.total_tokens) || 0;
       }
     }
@@ -98,27 +120,30 @@ function getAccountsUsageReport(days = 30, now = new Date()) {
   const fromStr = dayDates[0];
   const toStr = dayDates[dayDates.length - 1];
 
-  const rangeStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (days - 1), 0, 0, 0, 0);
-  const rangeEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
-  const last7dStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6, 0, 0, 0, 0);
+  const rangeStartMs = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (days - 1), 0, 0, 0, 0).getTime();
+  const rangeEndMs = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999).getTime();
+  const todayStartMs = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0).getTime();
+  const last7dStartMs = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6, 0, 0, 0, 0).getTime();
 
-  const allRecords = readUsageRecords();
-  const inRangeRecords = allRecords.filter((r) => {
-    if (!r.at) return false;
-    const d = new Date(r.at);
-    return d >= rangeStart && d <= rangeEnd;
-  });
-
+  const { records: allRecords, byAccount } = readUsageIndex();
+  const inRangeByAccount = new Map();
   const totals = {
-    tasks: inRangeRecords.length,
+    tasks: 0,
     total_tokens: 0,
     cost_usd: 0
   };
-  for (const r of inRangeRecords) {
+  for (const r of allRecords) {
+    if (!r.at || Number.isNaN(r._atMs) || r._atMs < rangeStartMs || r._atMs > rangeEndMs) continue;
+    totals.tasks++;
     const u = r.usage || {};
     totals.total_tokens += Number(u.total_tokens) || 0;
     if (u.cost_usd !== undefined) totals.cost_usd += Number(u.cost_usd) || 0;
+    let bucket = inRangeByAccount.get(r.account);
+    if (!bucket) {
+      bucket = [];
+      inRangeByAccount.set(r.account, bucket);
+    }
+    bucket.push(r);
   }
   totals.cost_usd = Math.round(totals.cost_usd * 1000000) / 1000000;
 
@@ -126,8 +151,11 @@ function getAccountsUsageReport(days = 30, now = new Date()) {
   const allAccounts = listAccounts();
 
   const accountEntries = allAccounts.map((acc) => {
-    const accRecords = inRangeRecords.filter((r) => usageCountsFor(acc, r));
-    const accAllRecords = allRecords.filter((r) => usageCountsFor(acc, r));
+    const createdAtMs = acc.createdAt ? Date.parse(acc.createdAt) : NaN;
+    const rawRange = inRangeByAccount.get(acc.id) || [];
+    const rawAll = byAccount.get(acc.id) || [];
+    const accRecords = Number.isNaN(createdAtMs) ? rawRange : rawRange.filter((r) => usageCountsFor(acc, r, createdAtMs));
+    const accAllRecords = Number.isNaN(createdAtMs) ? rawAll : rawAll.filter((r) => usageCountsFor(acc, r, createdAtMs));
 
     const accTotals = {
       tasks: accRecords.length,
@@ -154,14 +182,13 @@ function getAccountsUsageReport(days = 30, now = new Date()) {
     let last7dTasks = 0;
     let last7dTokens = 0;
     for (const r of accAllRecords) {
-      if (!r.at) continue;
-      const d = new Date(r.at);
+      if (!r.at || Number.isNaN(r._atMs)) continue;
       const tok = Number(r.usage && r.usage.total_tokens) || 0;
-      if (d >= todayStart) {
+      if (r._atMs >= todayStartMs) {
         todayTasks++;
         todayTokens += tok;
       }
-      if (d >= last7dStart) {
+      if (r._atMs >= last7dStartMs) {
         last7dTasks++;
         last7dTokens += tok;
       }
@@ -232,7 +259,7 @@ function getAccountsUsageReport(days = 30, now = new Date()) {
       }
     }
 
-    const budgetUsed = acc.budget ? getBudgetUsed(acc, allRecords, now) : null;
+    const budgetUsed = acc.budget ? getBudgetUsed(acc, accAllRecords, now) : null;
 
     return {
       id: acc.id,

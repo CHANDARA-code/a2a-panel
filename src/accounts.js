@@ -610,6 +610,8 @@ function deleteAccount(id) {
   }
   store.accounts.splice(index, 1);
   writeStore(store);
+  forgetModels(id);
+  invalidateAvatarCache(id);
 }
 
 function saveAccount(account) {
@@ -664,9 +666,32 @@ function getAvatarFileInfo(id, isSystem) {
   return null;
 }
 
+const AVATAR_CACHE_TTL_MS = 15 * 1000;
+const AVATAR_CACHE_MAX = 2000;
+const avatarUrlCache = new Map();
+
+function invalidateAvatarCache(id) {
+  if (!id) {
+    avatarUrlCache.clear();
+    return;
+  }
+  avatarUrlCache.delete(`sys:${id}`);
+  avatarUrlCache.delete(`usr:${id}`);
+}
+
 function getAvatarUrl(id, isSystem) {
+  const key = `${isSystem ? 'sys' : 'usr'}:${id}`;
+  const now = Date.now();
+  const hit = avatarUrlCache.get(key);
+  if (hit && now - hit.at < AVATAR_CACHE_TTL_MS) return hit.url;
   const info = getAvatarFileInfo(id, isSystem);
-  return info ? `/api/accounts/${id}/avatar?v=${Math.floor(info.mtimeMs)}` : null;
+  const url = info ? `/api/accounts/${id}/avatar?v=${Math.floor(info.mtimeMs)}` : null;
+  if (avatarUrlCache.size >= AVATAR_CACHE_MAX) {
+    const oldest = avatarUrlCache.keys().next().value;
+    if (oldest !== undefined) avatarUrlCache.delete(oldest);
+  }
+  avatarUrlCache.set(key, { at: now, url });
+  return url;
 }
 
 function saveAvatar(id, dataUrl) {
@@ -718,6 +743,7 @@ function saveAvatar(id, dataUrl) {
   const tempFile = `${targetFile}.${process.pid}.tmp`;
   fs.writeFileSync(tempFile, buf);
   fs.renameSync(tempFile, targetFile);
+  invalidateAvatarCache(id);
   return getAccount(id);
 }
 
@@ -737,6 +763,7 @@ function saveProfilePicture(id, buf, ext) {
   const target = path.join(dir, isSystem ? `${id}.profile.${ext}` : `profile.${ext}`);
   fs.writeFileSync(`${target}.${process.pid}.tmp`, buf, { mode: 0o600 });
   fs.renameSync(`${target}.${process.pid}.tmp`, target);
+  invalidateAvatarCache(id);
 }
 
 function saveIdentity(id, identity) {
@@ -764,6 +791,7 @@ function deleteAvatar(id) {
       if (fs.existsSync(oldFile)) fs.unlinkSync(oldFile);
     } catch (err) {}
   }
+  invalidateAvatarCache(id);
   return getAccount(id);
 }
 
@@ -841,8 +869,22 @@ function saveStatus(id, status) {
 }
 
 const MODELS_TTL_MS = 10 * 60 * 1000;
+const MODELS_CACHE_MAX = 128;
 const modelLists = new Map();
 const modelGenerations = new Map();
+
+function pruneModelCache() {
+  const now = Date.now();
+  for (const [key, entry] of modelLists) {
+    if (!entry.pending && now - entry.at >= MODELS_TTL_MS) modelLists.delete(key);
+  }
+  while (modelLists.size > MODELS_CACHE_MAX) {
+    const oldest = modelLists.keys().next().value;
+    if (oldest === undefined) break;
+    modelLists.delete(oldest);
+    modelGenerations.delete(oldest);
+  }
+}
 
 function forgetModels(id) {
   modelGenerations.set(id, (modelGenerations.get(id) || 0) + 1);
@@ -870,6 +912,7 @@ function listModels(id, { refresh = false } = {}) {
       return value;
     });
     modelLists.set(id, { at: cached ? cached.at : 0, value: cached ? cached.value : null, pending });
+    pruneModelCache();
     return pending;
   }
   const { modelsCommand, parseModels } = require('./providers');
@@ -890,7 +933,33 @@ function listModels(id, { refresh = false } = {}) {
     });
   });
   modelLists.set(id, { at: cached ? cached.at : 0, value: cached ? cached.value : null, pending });
+  pruneModelCache();
   return pending;
+}
+
+// Bounded concurrency queue + in-flight deduplication for checkAccount (prevents
+// process fork-bombs and accounts.json write storms when 1,000+ accounts exist).
+const MAX_CONCURRENT_CHECKS = 6;
+let activeChecks = 0;
+const checkQueue = [];
+const inFlightChecks = new Map();
+
+function runWithCheckLimit(fn) {
+  return new Promise((resolve, reject) => {
+    const start = () => {
+      activeChecks++;
+      Promise.resolve()
+        .then(fn)
+        .then(resolve, reject)
+        .finally(() => {
+          activeChecks--;
+          const next = checkQueue.shift();
+          if (next) next();
+        });
+    };
+    if (activeChecks < MAX_CONCURRENT_CHECKS) start();
+    else checkQueue.push(start);
+  });
 }
 
 async function checkApiAccount(account) {
@@ -899,7 +968,7 @@ async function checkApiAccount(account) {
   return saveStatus(account.id, status) || { ...account, status };
 }
 
-function checkAccount(id) {
+function checkAccountNow(id) {
   const apiAccount = getAccount(id);
   if (apiAccount && apiAccount.apiKey) return checkApiAccount(apiAccount);
   return new Promise((resolve, reject) => {
@@ -943,6 +1012,16 @@ function checkAccount(id) {
       require('./identity').refreshIdentity(current).catch(() => null).then(() => resolve(getAccount(current.id) || current));
     });
   });
+}
+
+function checkAccount(id) {
+  const existing = inFlightChecks.get(id);
+  if (existing) return existing;
+  const promise = runWithCheckLimit(() => checkAccountNow(id)).finally(() => {
+    if (inFlightChecks.get(id) === promise) inFlightChecks.delete(id);
+  });
+  inFlightChecks.set(id, promise);
+  return promise;
 }
 
 module.exports = {

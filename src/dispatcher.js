@@ -37,6 +37,29 @@ function getAgentCard() {
 }
 
 const activeTasks = new Map();
+const MAX_RETAINED_FINISHED_TASKS = 100;
+const FULL_OUTPUT_RETAINED_TASKS = 25;
+const COMPACT_OUTPUT_CHARS = 32000;
+
+function pruneCompletedTasks() {
+  const finishedIds = [];
+  for (const [id, rec] of activeTasks) {
+    if (rec && rec.status !== 'running') finishedIds.push(id);
+  }
+  const excess = finishedIds.length - MAX_RETAINED_FINISHED_TASKS;
+  for (let i = 0; i < excess; i++) {
+    activeTasks.delete(finishedIds[i]);
+  }
+  const remainingFinished = excess > 0 ? finishedIds.slice(excess) : finishedIds;
+  const compactCount = remainingFinished.length - FULL_OUTPUT_RETAINED_TASKS;
+  for (let i = 0; i < compactCount; i++) {
+    const rec = activeTasks.get(remainingFinished[i]);
+    if (rec && typeof rec.output === 'string' && rec.output.length > COMPACT_OUTPUT_CHARS) {
+      rec.output = rec.output.slice(-COMPACT_OUTPUT_CHARS);
+      rec.outputTruncated = true;
+    }
+  }
+}
 
 const TASK_ID_PATTERN = /^a2a_[\w-]+$/;
 const settings = require('./settings');
@@ -656,6 +679,7 @@ function runAgyTask({ role, prompt, workspace, mode = 'accept-edits', effort = '
     logStream.write(`\n\n[TASK ERROR]: ${err.message}\n`);
     logStream.write(`\n=== TASK FINISHED: Exit code -1 (failed) ===\n`);
     logStream.end();
+    pruneCompletedTasks();
     if (onError) onError(err);
   });
 
@@ -726,6 +750,7 @@ function runAgyTask({ role, prompt, workspace, mode = 'accept-edits', effort = '
       removeProcessFiles();
       logStream.write(`\n\n=== TASK FINISHED: Exit code ${code} (${taskRecord.status}) ===\n`);
       logStream.end();
+      pruneCompletedTasks();
       if (onDone) onDone(taskRecord);
     };
 
@@ -780,6 +805,7 @@ module.exports = {
   countRunningTasks,
   USAGE_LOG,
   activeTasks,
+  pruneCompletedTasks,
   LOGS_DIR,
   TASK_ID_PATTERN
 };

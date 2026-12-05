@@ -79,4 +79,61 @@ describe("AccountsView gateway entry point", () => {
     expect(await screen.findByText("Quick-pick open-source gateway")).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: /^Free Claude Code$/i })).toBeInTheDocument();
   });
+
+  it("handles 1,000 accounts smoothly via pagination, search, and capped auto-checks", async () => {
+    const user = userEvent.setup();
+    const manyAccounts = Array.from({ length: 1000 }, (_, i) => ({
+      id: `claude-scale-${i}`,
+      provider: "claude" as const,
+      label: `Scale Claude ${i}`,
+      system: false,
+      model: null,
+      createdAt: "2026-12-05T00:00:00.000Z",
+      signedInHere: true,
+      status: {
+        state: "unknown" as const,
+        detail: "Not checked yet",
+        email: null,
+        plan: null,
+        checkedAt: null,
+        warning: null,
+      },
+      usage: { tasks: 0, total_tokens: 0 },
+    }));
+
+    vi.spyOn(api, "accounts").mockResolvedValue({
+      accounts: manyAccounts,
+      providers: [
+        { id: "agy", name: "Antigravity", installed: true, bin: "agy", loginMethods: ["browser"], canLogout: false },
+        { id: "claude", name: "Claude Code", installed: true, bin: "claude", loginMethods: ["browser"], canLogout: true },
+        { id: "codex", name: "Codex", installed: true, bin: "codex", loginMethods: ["browser"], canLogout: true },
+      ],
+    });
+    const checkSpy = vi.spyOn(api, "checkAccount").mockImplementation(async (id) => ({
+      ...manyAccounts[0],
+      id,
+      status: { ...manyAccounts[0].status, state: "signed-in", checkedAt: "2026-12-05T00:00:01.000Z" },
+    }));
+
+    render(
+      <AntApp>
+        <AccountsView isMobile={false} />
+      </AntApp>,
+    );
+
+    // Only page 1 (24 cards) should render, NOT 1,000 cards in DOM
+    expect(await screen.findByText("Scale Claude 0")).toBeInTheDocument();
+    expect(screen.getByText("Scale Claude 23")).toBeInTheDocument();
+    expect(screen.queryByText("Scale Claude 24")).not.toBeInTheDocument();
+
+    // Auto-check must be capped at 6 (never firing 1,000 concurrent requests!)
+    await new Promise((r) => setTimeout(r, 50));
+    expect(checkSpy.mock.calls.length).toBeLessThanOrEqual(6);
+
+    // Search filters instantaneously across all 1,000 accounts
+    const search = screen.getByPlaceholderText(/Search 1000 accounts/i);
+    await user.type(search, "claude-scale-999");
+    expect(await screen.findByText("Scale Claude 999")).toBeInTheDocument();
+    expect(screen.queryByText("Scale Claude 0")).not.toBeInTheDocument();
+  });
 });

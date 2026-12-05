@@ -195,6 +195,7 @@ function toSummary(task) {
 
 const summaryCache = new Map();
 const RUNNING_SUMMARY_TTL_MS = 1000;
+const MAX_SUMMARY_CACHE = MAX_TASKS * 2;
 
 function cachedSummary(id, names) {
   const stat = fs.statSync(path.join(LOGS_DIR, `${id}.log`));
@@ -202,6 +203,10 @@ function cachedSummary(id, names) {
   const hit = summaryCache.get(id);
   if (hit && hit.key === key && (hit.summary.status !== 'running' || Date.now() - hit.at < RUNNING_SUMMARY_TTL_MS)) return hit.summary;
   const summary = toSummary(parseLog(id));
+  if (summaryCache.size >= MAX_SUMMARY_CACHE) {
+    const oldest = summaryCache.keys().next().value;
+    if (oldest !== undefined) summaryCache.delete(oldest);
+  }
   summaryCache.set(id, { key, summary, at: Date.now() });
   return summary;
 }
