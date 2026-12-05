@@ -21,7 +21,7 @@
     "node": ">=18"
   },
   "scripts": {
-    "test": "node --test test/server.test.js test/accounts.test.js test/teams.test.js test/usage.test.js test/provider-icons.test.js test/events.test.js test/updates.test.js test/team-templates.test.js test/settings.test.js test/telegram.test.js test/api-keys.test.js test/gateways.test.js",
+    "test": "node --test test/server.test.js test/accounts.test.js test/teams.test.js test/usage.test.js test/provider-icons.test.js test/events.test.js test/updates.test.js test/team-templates.test.js test/settings.test.js test/telegram.test.js test/api-keys.test.js test/gateways.test.js test/release-readiness.test.js",
     "test:ui": "npm --prefix panel run test",
     "test:desktop": "cargo test --manifest-path desktop/Cargo.toml",
     "test:all": "npm run check && npm test && npm run test:ui && npm run test:desktop",

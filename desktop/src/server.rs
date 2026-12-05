@@ -2,13 +2,61 @@ use crate::config::{
     default_data_dir_from_home, resolve_node_binary, user_home_dir, DesktopConfig,
 };
 use crate::health::{is_healthy, wait_until_healthy};
-use std::path::PathBuf;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Builds a PATH string that keeps the existing PATH and ensures GUI-launched
+/// apps (macOS Finder/Dock, Ubuntu .desktop, Windows Start Menu) still locate
+/// node, claude, codex, agy, and git.
+pub fn build_enriched_path(node_bin: &Path) -> OsString {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut push_unique = |p: PathBuf| {
+        if !p.as_os_str().is_empty() && !dirs.iter().any(|d| d == &p) {
+            dirs.push(p);
+        }
+    };
+
+    if let Some(parent) = node_bin.parent() {
+        push_unique(parent.to_path_buf());
+    }
+    if let Some(current) = std::env::var_os("PATH") {
+        for p in std::env::split_paths(&current) {
+            push_unique(p);
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Some(home) = user_home_dir() {
+            push_unique(home.join(".local").join("bin"));
+        }
+        push_unique(PathBuf::from("/opt/homebrew/bin"));
+        push_unique(PathBuf::from("/usr/local/bin"));
+        push_unique(PathBuf::from("/usr/bin"));
+        push_unique(PathBuf::from("/bin"));
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(appdata) = std::env::var_os("APPDATA").map(PathBuf::from) {
+            push_unique(appdata.join("npm"));
+        }
+        if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+            push_unique(local.join("agy").join("bin"));
+        }
+        if let Some(home) = user_home_dir() {
+            push_unique(home.join(".local").join("bin"));
+        }
+    }
+
+    std::env::join_paths(dirs).unwrap_or_else(|_| std::env::var_os("PATH").unwrap_or_default())
+}
 
 #[derive(Debug, Default)]
 struct InnerState {
@@ -135,6 +183,7 @@ impl ServerManager {
             cmd.arg(&server_js)
                 .env("A2A_HOST", &self.config.host)
                 .env("A2A_PORT", self.config.port.to_string())
+                .env("PATH", build_enriched_path(&node_bin))
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());
@@ -149,7 +198,9 @@ impl ServerManager {
             // Ensure a2a-panel stores data in ~/.a2a-panel (or %USERPROFILE%\.a2a-panel on Windows).
             if std::env::var_os("A2A_HOME").is_none() {
                 if let Some(home) = user_home_dir() {
-                    cmd.env("A2A_HOME", default_data_dir_from_home(&home));
+                    let data_dir = default_data_dir_from_home(&home);
+                    let _ = std::fs::create_dir_all(&data_dir);
+                    cmd.env("A2A_HOME", data_dir);
                 }
             }
 
@@ -291,5 +342,65 @@ mod tests {
         );
         mgr.shutdown();
         assert!(!mgr.is_managed());
+    }
+
+    #[test]
+    fn build_enriched_path_includes_node_parent_directory() {
+        let fake_node = PathBuf::from("/custom/node/bin/node");
+        let enriched = build_enriched_path(&fake_node);
+        let parts: Vec<PathBuf> = std::env::split_paths(&enriched).collect();
+        assert_eq!(parts.first(), Some(&PathBuf::from("/custom/node/bin")));
+    }
+
+    #[test]
+    fn spawns_real_backend_server_and_shuts_down_without_orphans() {
+        // Reserve a free loopback port.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let server_js = manifest_dir.parent().unwrap().join("server.js");
+        assert!(server_js.is_file(), "expected repo server.js to exist");
+
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let temp_home = std::env::temp_dir().join(format!("a2a-rust-e2e-{nonce}"));
+        std::fs::create_dir_all(&temp_home).unwrap();
+        std::env::set_var("A2A_HOME", &temp_home);
+
+        let mgr = ServerManager::new(
+            DesktopConfig {
+                host: "127.0.0.1".into(),
+                port,
+                server_js_override: Some(server_js),
+            },
+            None,
+        );
+
+        let report = mgr.ensure_started();
+        assert!(
+            report.healthy,
+            "real Node server failed to start: {:?}",
+            report.error
+        );
+        assert!(report.managed);
+        assert!(mgr.check_health().healthy);
+
+        mgr.shutdown();
+        assert!(!mgr.is_managed());
+        assert!(
+            !is_healthy(
+                &mgr.config().health_addr(),
+                &mgr.host_header(),
+                Duration::from_millis(250)
+            ),
+            "managed Node server must be stopped cleanly after shutdown"
+        );
+
+        std::env::remove_var("A2A_HOME");
+        let _ = std::fs::remove_dir_all(&temp_home);
     }
 }

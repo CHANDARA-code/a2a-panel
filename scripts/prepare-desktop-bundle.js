@@ -59,4 +59,5 @@ for (const item of COPY_ITEMS) {
   copyRecursive(src, path.join(TARGET, item));
 }
 
+fs.writeFileSync(path.join(TARGET, '.desktop-bundle'), 'desktop-bundle\n', 'utf-8');
 console.log(`Staged desktop backend resources in ${path.relative(ROOT, TARGET)}`);
