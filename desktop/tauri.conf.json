@@ -11,6 +11,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "A2A Panel",
         "width": 1280,
         "height": 840,

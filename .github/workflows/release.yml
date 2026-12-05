@@ -116,6 +116,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -150,6 +152,10 @@ jobs:
             --sha256 "${win_sha}" \
             --installer "${win_exe}" \
             --out ./a2a-panel-scoop.json
+      - name: Attest build provenance (Sigstore / GitHub Artifact Attestations)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: release-artifacts/*
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}

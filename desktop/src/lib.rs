@@ -1,5 +1,6 @@
 pub mod config;
 pub mod health;
+pub mod integrity;
 pub mod server;
 
 use config::{is_safe_external_url, DesktopConfig};
@@ -7,9 +8,10 @@ use server::{HealthReport, ServerManager};
 use std::process::{Command, Stdio};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::webview::NewWindowResponse;
 #[cfg(target_os = "macos")]
 use tauri::WindowEvent;
-use tauri::{Manager, RunEvent, State};
+use tauri::{Manager, RunEvent, State, Url, WebviewWindowBuilder};
 
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -82,6 +84,24 @@ fn launch_url(url: &str) -> Result<(), String> {
         .map_err(|e| format!("Failed to open URL: {e}"))
 }
 
+/// Returns true only for the embedded Tauri splash origin and the local a2a-panel loopback server.
+/// Every other URL (OAuth login, docs, 9Router dashboard, etc.) is opened in the user's real browser.
+pub fn is_allowed_webview_url(url: &Url, allowed_port: u16) -> bool {
+    match url.scheme() {
+        "tauri" => true,
+        "http" | "https" => {
+            let host = url.host_str().unwrap_or("");
+            if host == "tauri.localhost" {
+                return true;
+            }
+            url.scheme() == "http"
+                && matches!(host, "127.0.0.1" | "localhost" | "[::1]")
+                && url.port_or_known_default() == Some(allowed_port)
+        }
+        _ => false,
+    }
+}
+
 fn show_main_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
@@ -99,7 +119,28 @@ pub fn run() {
             let manager = ServerManager::new(config.clone(), resource_dir);
             app.manage(manager.clone());
 
-            // Build native system tray menu (menu bar on macOS, AppIndicator on Ubuntu).
+            let allowed_port = config.port;
+            if let Some(win_cfg) = app.config().app.windows.first() {
+                WebviewWindowBuilder::from_config(app, win_cfg)?
+                    .on_navigation(move |url| {
+                        if is_allowed_webview_url(url, allowed_port) {
+                            return true;
+                        }
+                        if is_safe_external_url(url.as_str()) {
+                            let _ = launch_url(url.as_str());
+                        }
+                        false
+                    })
+                    .on_new_window(|url, _features| {
+                        if is_safe_external_url(url.as_str()) {
+                            let _ = launch_url(url.as_str());
+                        }
+                        NewWindowResponse::Deny
+                    })
+                    .build()?;
+            }
+
+            // Build native system tray menu (menu bar on macOS, AppIndicator on Ubuntu, tray on Windows).
             let show_item = MenuItem::with_id(app, "show", "Show A2A Panel", true, None::<&str>)?;
             let browser_item =
                 MenuItem::with_id(app, "browser", "Open in Browser", true, None::<&str>)?;
@@ -208,4 +249,24 @@ pub fn run() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn navigation_guard_allows_only_splash_and_local_dashboard() {
+        let local = Url::parse("http://127.0.0.1:5188/dashboard").unwrap();
+        let tauri_splash = Url::parse("tauri://localhost/index.html").unwrap();
+        let win_splash = Url::parse("http://tauri.localhost/index.html").unwrap();
+        let other_port = Url::parse("http://localhost:20128/").unwrap();
+        let external = Url::parse("https://github.com/CHANDARA-code/a2a-panel").unwrap();
+
+        assert!(is_allowed_webview_url(&local, 5188));
+        assert!(is_allowed_webview_url(&tauri_splash, 5188));
+        assert!(is_allowed_webview_url(&win_splash, 5188));
+        assert!(!is_allowed_webview_url(&other_port, 5188));
+        assert!(!is_allowed_webview_url(&external, 5188));
+    }
 }

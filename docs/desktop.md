@@ -93,3 +93,26 @@ The release profile in `desktop/Cargo.toml` is tuned for minimal footprint and f
 - `default-features = false` on `tauri` — drops `compression` (brotli) and `dynamic-acl` to shave hundreds of KB while preserving native WebView and tray support
 - Pure `std::net::TcpStream` health check with `TCP_NODELAY` and cached `SocketAddr` — sub-millisecond loopback probes with zero HTTP/TLS crate bloat
 - Windows `embedBootstrapper` + LZMA NSIS compression — avoids bundling a 150 MB fixed WebView2 runtime
+
+## Binary Integrity & Tamper Protection
+
+Every official desktop release is protected by three verification layers:
+
+1. **Cryptographic Build Provenance (Sigstore / GitHub Artifact Attestations)**:
+   Verify any downloaded `.dmg`, `.deb`, `.AppImage`, `.exe`, or `.msi` was built unmodified by GitHub Actions from `CHANDARA-code/a2a-panel`:
+   ```bash
+   gh attestation verify <downloaded-installer> --repo CHANDARA-code/a2a-panel
+   ```
+2. **SHA-256 Checksums (`SHA256SUMS.txt` + Automatic Package Manager Verification)**:
+   - **Homebrew** (`a2a-panel.rb`) and **Scoop** (`a2a-panel-scoop.json`) automatically verify SHA-256 hashes before installing and abort if any byte differs.
+   - Manual verification:
+     ```bash
+     # macOS
+     shasum -a 256 -c SHA256SUMS.txt --ignore-missing
+     # Ubuntu / Linux
+     sha256sum -c SHA256SUMS.txt --ignore-missing
+     # Windows (PowerShell)
+     (Get-FileHash .\A2A.Panel_<version>_x64-setup.exe -Algorithm SHA256).Hash
+     ```
+3. **Built-in Runtime Bundle Integrity Check**:
+   During desktop packaging, `integrity.sha256.json` records the SHA-256 hash of every bundled backend file, and the manifest's own SHA-256 is compiled directly into the Rust binary (`A2A_BUNDLE_MANIFEST_SHA256`). On startup, the Rust desktop binary verifies the manifest and every bundled file before launching `node`, refusing to execute if anything on disk was tampered with.

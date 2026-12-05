@@ -64,7 +64,7 @@ after(() => {
     try {
       instance.proc.kill('SIGKILL');
     } catch (err) {}
-    fs.rmSync(instance.sandbox, { recursive: true, force: true });
+    fs.rmSync(instance.sandbox, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 

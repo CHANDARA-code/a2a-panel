@@ -162,6 +162,15 @@ impl ServerManager {
             }
         };
 
+        if let Err(err) = crate::integrity::verify_staged_backend(&server_js) {
+            return HealthReport {
+                healthy: false,
+                managed: false,
+                dashboard_url: self.config.dashboard_url(),
+                error: Some(err),
+            };
+        }
+
         {
             let mut guard = match self.state.lock() {
                 Ok(g) => g,
