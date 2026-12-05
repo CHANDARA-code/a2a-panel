@@ -1,3 +1,4 @@
+pub mod audit;
 pub mod config;
 pub mod health;
 pub mod integrity;
@@ -11,7 +12,20 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::webview::NewWindowResponse;
 #[cfg(target_os = "macos")]
 use tauri::WindowEvent;
-use tauri::{Manager, RunEvent, State, Url, WebviewWindowBuilder};
+use tauri::{Manager, RunEvent, State, Url, WebviewWindow, WebviewWindowBuilder};
+
+/// Verifies that the calling WebView window is currently loaded on our trusted
+/// splash origin or local a2a-panel loopback origin (OWASP A01 defense-in-depth).
+fn verify_ipc_caller(window: &WebviewWindow, allowed_port: u16) -> Result<(), String> {
+    let current = window
+        .url()
+        .map_err(|_| "Could not verify caller window origin".to_string())?;
+    if !is_allowed_webview_url(&current, allowed_port) {
+        audit::log_event("blocked_ipc_origin", current.as_str());
+        return Err("IPC command denied for untrusted window origin".into());
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -24,29 +38,47 @@ pub struct DesktopInfo {
 }
 
 #[tauri::command]
-fn get_desktop_info(manager: State<'_, ServerManager>) -> DesktopInfo {
-    DesktopInfo {
+fn get_desktop_info(
+    window: WebviewWindow,
+    manager: State<'_, ServerManager>,
+) -> Result<DesktopInfo, String> {
+    verify_ipc_caller(&window, manager.config().port)?;
+    Ok(DesktopInfo {
         platform: std::env::consts::OS,
         arch: std::env::consts::ARCH,
         version: env!("CARGO_PKG_VERSION"),
         server_port: manager.config().port,
         managed_server: manager.is_managed(),
-    }
+    })
 }
 
 #[tauri::command]
-fn check_server_health(manager: State<'_, ServerManager>) -> HealthReport {
-    manager.check_health()
+fn check_server_health(
+    window: WebviewWindow,
+    manager: State<'_, ServerManager>,
+) -> Result<HealthReport, String> {
+    verify_ipc_caller(&window, manager.config().port)?;
+    Ok(manager.check_health())
 }
 
 #[tauri::command]
-fn restart_server(manager: State<'_, ServerManager>) -> HealthReport {
-    manager.restart()
+fn restart_server(
+    window: WebviewWindow,
+    manager: State<'_, ServerManager>,
+) -> Result<HealthReport, String> {
+    verify_ipc_caller(&window, manager.config().port)?;
+    Ok(manager.restart())
 }
 
 #[tauri::command]
-fn open_external_url(url: String) -> Result<(), String> {
+fn open_external_url(
+    window: WebviewWindow,
+    manager: State<'_, ServerManager>,
+    url: String,
+) -> Result<(), String> {
+    verify_ipc_caller(&window, manager.config().port)?;
     if !is_safe_external_url(&url) {
+        audit::log_event("blocked_external_url", &url);
         return Err("Only https:// or loopback http:// URLs can be opened".into());
     }
     launch_url(&url)
@@ -120,6 +152,7 @@ pub fn run() {
             app.manage(manager.clone());
 
             let allowed_port = config.port;
+            audit::log_event("app_started", &config.base_url());
             if let Some(win_cfg) = app.config().app.windows.first() {
                 WebviewWindowBuilder::from_config(app, win_cfg)?
                     .on_navigation(move |url| {
@@ -128,12 +161,16 @@ pub fn run() {
                         }
                         if is_safe_external_url(url.as_str()) {
                             let _ = launch_url(url.as_str());
+                        } else {
+                            audit::log_event("blocked_navigation", url.as_str());
                         }
                         false
                     })
                     .on_new_window(|url, _features| {
                         if is_safe_external_url(url.as_str()) {
                             let _ = launch_url(url.as_str());
+                        } else {
+                            audit::log_event("blocked_external_url", url.as_str());
                         }
                         NewWindowResponse::Deny
                     })

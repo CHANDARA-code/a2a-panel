@@ -9,16 +9,47 @@ pub fn is_loopback_host(host: &str) -> bool {
     matches!(host.trim(), "127.0.0.1" | "localhost" | "::1")
 }
 
-/// Validates that an external URL uses an explicit safe scheme before handing it to OS launchers.
+/// Validates that an external URL uses an explicit safe scheme, has no control characters,
+/// and carries no embedded userinfo credentials (OWASP A03 / A10) before handing it to OS launchers.
 pub fn is_safe_external_url(url: &str) -> bool {
     let trimmed = url.trim();
-    if trimmed.is_empty() || trimmed.len() > 2048 || trimmed.chars().any(char::is_whitespace) {
+    if trimmed.is_empty()
+        || trimmed.len() > 2048
+        || trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
         return false;
     }
-    trimmed.starts_with("https://")
-        || trimmed.starts_with("http://127.0.0.1")
-        || trimmed.starts_with("http://localhost")
-        || trimmed.starts_with("http://[::1]")
+    let Ok(parsed) = tauri::Url::parse(trimmed) else {
+        return false;
+    };
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return false;
+    }
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    // Block cloud instance metadata endpoints even over HTTPS.
+    if is_blocked_metadata_host(host) {
+        return false;
+    }
+    match parsed.scheme() {
+        "https" => true,
+        "http" => matches!(host, "127.0.0.1" | "localhost" | "[::1]"),
+        _ => false,
+    }
+}
+
+/// Blocks cloud metadata endpoints (AWS/GCP/Azure/OpenStack IMDS) to prevent SSRF (OWASP A10).
+pub fn is_blocked_metadata_host(host: &str) -> bool {
+    let lower = host.trim().to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "169.254.169.254"
+            | "169.254.170.2"
+            | "[fd00:ec2::254]"
+            | "metadata.google.internal"
+            | "metadata.goog"
+    )
 }
 
 /// Resolves the user's home directory across macOS, Linux, and Windows.
@@ -261,6 +292,14 @@ mod tests {
         assert!(!is_safe_external_url("file:///etc/passwd"));
         assert!(!is_safe_external_url("javascript:alert(1)"));
         assert!(!is_safe_external_url("https://example.com/has space"));
+        assert!(!is_safe_external_url("https://user:pass@github.com"));
+        assert!(!is_safe_external_url(
+            "https://169.254.169.254/latest/meta-data"
+        ));
+        assert!(!is_safe_external_url(
+            "https://metadata.google.internal/computeMetadata"
+        ));
+        assert!(!is_safe_external_url("https://github.com/\x07bell"));
     }
 
     #[test]

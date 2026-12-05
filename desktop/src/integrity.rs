@@ -17,6 +17,18 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Constant-time byte-slice equality (OWASP A02) to avoid timing side-channels on digest checks.
+pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
 /// Rejects absolute paths or `..` traversal components inside a manifest entry.
 fn is_safe_relative_path(rel: &str) -> bool {
     if rel.is_empty() || rel.starts_with('/') || rel.contains('\\') {
@@ -26,21 +38,35 @@ fn is_safe_relative_path(rel: &str) -> bool {
     path.components().all(|c| matches!(c, Component::Normal(_)))
 }
 
-/// Verifies every file listed in `manifest_path` against `expected_manifest_sha256`
-/// and checks each file's on-disk SHA-256 digest before execution.
+/// Verifies every file listed in `manifest_path` against `expected_manifest_sha256`,
+/// rejects symlinks inside the bundle, and checks each file's on-disk SHA-256 digest
+/// before execution (OWASP A08).
 pub fn verify_bundle_dir(bundle_dir: &Path, expected_manifest_sha256: &str) -> Result<(), String> {
     if expected_manifest_sha256.is_empty() {
         return Ok(());
     }
 
     let manifest_path = bundle_dir.join("integrity.sha256.json");
-    let raw = fs::read(&manifest_path).map_err(|_| {
+    let manifest_meta = fs::symlink_metadata(&manifest_path).map_err(|_| {
         "Security error: bundled backend integrity manifest is missing. Reinstall A2A Panel."
+            .to_string()
+    })?;
+    if manifest_meta.file_type().is_symlink() {
+        return Err(
+            "Security error: bundled backend integrity manifest must not be a symlink.".into(),
+        );
+    }
+
+    let raw = fs::read(&manifest_path).map_err(|_| {
+        "Security error: could not read bundled backend integrity manifest. Reinstall A2A Panel."
             .to_string()
     })?;
 
     let actual_manifest_sha = sha256_hex(&raw);
-    if actual_manifest_sha != expected_manifest_sha256 {
+    if !ct_eq(
+        actual_manifest_sha.as_bytes(),
+        expected_manifest_sha256.as_bytes(),
+    ) {
         return Err(
             "Security error: bundled backend integrity manifest was modified. Refusing to start. Reinstall A2A Panel from an official release."
                 .into(),
@@ -64,13 +90,23 @@ pub fn verify_bundle_dir(bundle_dir: &Path, expected_manifest_sha256: &str) -> R
             ));
         }
         let target = bundle_dir.join(rel);
-        let bytes = fs::read(&target).map_err(|_| {
+        let meta = fs::symlink_metadata(&target).map_err(|_| {
             format!(
                 "Security error: required bundled file '{rel}' is missing. Reinstall A2A Panel."
             )
         })?;
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return Err(format!(
+                "Security error: bundled file '{rel}' must be a regular file, not a symlink."
+            ));
+        }
+        let bytes = fs::read(&target).map_err(|_| {
+            format!(
+                "Security error: required bundled file '{rel}' could not be read. Reinstall A2A Panel."
+            )
+        })?;
         let actual_hash = sha256_hex(&bytes);
-        if actual_hash != *expected_hash {
+        if !ct_eq(actual_hash.as_bytes(), expected_hash.as_bytes()) {
             return Err(format!(
                 "Security error: integrity check failed for '{rel}'. Refusing to run modified code; reinstall A2A Panel."
             ));
@@ -89,7 +125,12 @@ pub fn verify_staged_backend(server_js: &Path) -> Result<(), String> {
     if !bundle_dir.join(".desktop-bundle").is_file() {
         return Ok(());
     }
-    verify_bundle_dir(bundle_dir, EMBEDDED_MANIFEST_SHA256)
+    let res = verify_bundle_dir(bundle_dir, EMBEDDED_MANIFEST_SHA256);
+    match &res {
+        Ok(()) => crate::audit::log_event("integrity_verified", "bundled backend SHA-256 verified"),
+        Err(err) => crate::audit::log_event("integrity_failed", err),
+    }
+    res
 }
 
 #[cfg(test)]
@@ -125,6 +166,13 @@ mod tests {
         let manifest_sha = sha256_hex(&raw);
         fs::write(dir.join("integrity.sha256.json"), &raw).unwrap();
         manifest_sha
+    }
+
+    #[test]
+    fn ct_eq_compares_bytes_accurately() {
+        assert!(ct_eq(b"abcdef", b"abcdef"));
+        assert!(!ct_eq(b"abcdef", b"abcdeg"));
+        assert!(!ct_eq(b"short", b"longer"));
     }
 
     #[test]
@@ -183,6 +231,20 @@ mod tests {
         fs::write(dir.join("integrity.sha256.json"), &raw).unwrap();
         let err = verify_bundle_dir(&dir, &manifest_sha).unwrap_err();
         assert!(err.contains("unsafe path"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_bundle_file_is_blocked() {
+        let dir = make_temp_bundle("symlink");
+        let manifest_sha = write_valid_bundle(&dir);
+        let outside = dir.join("outside.js");
+        fs::write(&outside, b"console.log('ok');\n").unwrap();
+        fs::remove_file(dir.join("server.js")).unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("server.js")).unwrap();
+        let err = verify_bundle_dir(&dir, &manifest_sha).unwrap_err();
+        assert!(err.contains("not a symlink"));
         let _ = fs::remove_dir_all(&dir);
     }
 }

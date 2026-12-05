@@ -513,7 +513,7 @@ async function probeEndpoint({ service, baseUrl, key, timeoutMs = 8000 }) {
   const started = Date.now();
   let res;
   try {
-    res = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
+    res = await fetch(url, { headers, redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) });
   } catch (err) {
     const localHint = service.category === 'gateway' ? ` Make sure ${service.name} is running at ${effectiveBase}.` : '';
     return {
@@ -528,6 +528,17 @@ async function probeEndpoint({ service, baseUrl, key, timeoutMs = 8000 }) {
   }
 
   const latencyMs = Date.now() - started;
+  if (res.status >= 300 && res.status < 400) {
+    return {
+      reachable: true,
+      state: 'error',
+      detail: `${service.name} answered with redirect HTTP ${res.status} at ${url}. Redirects are disabled for security.`,
+      url,
+      models: [],
+      body: null,
+      latencyMs
+    };
+  }
   if (res.ok) {
     let body = null;
     try {
@@ -584,7 +595,7 @@ async function checkKey(account, key) {
     : { Authorization: `Bearer ${key}` };
   let res;
   try {
-    res = await fetch(checkUrl(service), { headers, signal: AbortSignal.timeout(15000) });
+    res = await fetch(checkUrl(service), { headers, redirect: 'manual', signal: AbortSignal.timeout(15000) });
   } catch (err) {
     return { state: 'error', detail: `Could not reach ${service.name} to check the key.` };
   }

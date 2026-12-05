@@ -267,3 +267,51 @@ test('CLI lists open-source gateways and adds Free Claude Code without requiring
   assert.match(addOut, /Created API key account "fcc-cli" \(Free Claude Code/);
   assert.match(addOut, /2 models discovered/);
 });
+
+test('OWASP A05 & A10: blocks cloud metadata SSRF, embedded credentials, HTTP redirects, and sends hardened headers', async () => {
+  // Cloud metadata endpoints blocked even over HTTPS
+  for (const url of [
+    'https://169.254.169.254/latest/meta-data',
+    'https://metadata.google.internal/computeMetadata',
+    'https://user:pass@api.example.com'
+  ]) {
+    const res = await post('/api/api-services/probe', { service: 'custom-anthropic', baseUrl: url });
+    assert.strictEqual(res.status, 400, `expected 400 for ${url}`);
+  }
+
+  // Redirects (302 -> metadata) must NOT be followed
+  let targetHit = false;
+  const redirector = http.createServer((req, res) => {
+    if (req.url === '/secret') {
+      targetHit = true;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ data: [{ id: 'leaked' }] }));
+      return;
+    }
+    res.writeHead(302, { Location: `http://127.0.0.1:${redirector.address().port}/secret` });
+    res.end();
+  });
+  await new Promise((resolve) => redirector.listen(0, '127.0.0.1', resolve));
+  try {
+    const probe = await post('/api/api-services/probe', {
+      service: 'free-claude-code',
+      baseUrl: `http://127.0.0.1:${redirector.address().port}`
+    });
+    assert.strictEqual(probe.status, 200);
+    assert.strictEqual(probe.body.state, 'error');
+    assert.match(probe.body.detail, /Redirects are disabled/);
+    assert.strictEqual(targetHit, false, 'probe must never follow HTTP redirects');
+  } finally {
+    redirector.close();
+  }
+
+  // Hardened dashboard security headers
+  const dash = await fetch(`${main.base}/dashboard`);
+  assert.strictEqual(dash.status, 200);
+  assert.strictEqual(dash.headers.get('x-frame-options'), 'DENY');
+  assert.strictEqual(dash.headers.get('x-content-type-options'), 'nosniff');
+  assert.strictEqual(dash.headers.get('cross-origin-opener-policy'), 'same-origin');
+  assert.strictEqual(dash.headers.get('cross-origin-resource-policy'), 'same-origin');
+  assert.match(dash.headers.get('permissions-policy') || '', /camera=\(\)/);
+  assert.match(dash.headers.get('content-security-policy') || '', /object-src 'none'/);
+});

@@ -58,10 +58,22 @@ pub fn build_enriched_path(node_bin: &Path) -> OsString {
     std::env::join_paths(dirs).unwrap_or_else(|_| std::env::var_os("PATH").unwrap_or_default())
 }
 
+/// Environment variables stripped before spawning Node.js (OWASP A05/A03)
+/// to block dynamic-linker or V8/Node preload injection into the bundled daemon.
+pub const STRIPPED_INJECTION_ENV: &[&str] = &[
+    "NODE_OPTIONS",
+    "LD_PRELOAD",
+    "LD_LIBRARY_PATH",
+    "DYLD_INSERT_LIBRARIES",
+    "DYLD_LIBRARY_PATH",
+    "DYLD_FRAMEWORK_PATH",
+];
+
 #[derive(Debug, Default)]
 struct InnerState {
     child: Option<Child>,
     managed: bool,
+    last_restart: Option<std::time::Instant>,
 }
 
 #[derive(Debug, Clone)]
@@ -189,6 +201,9 @@ impl ServerManager {
             }
 
             let mut cmd = Command::new(&node_bin);
+            for var in STRIPPED_INJECTION_ENV {
+                cmd.env_remove(var);
+            }
             cmd.arg(&server_js)
                 .env("A2A_HOST", &self.config.host)
                 .env("A2A_PORT", self.config.port.to_string())
@@ -204,11 +219,11 @@ impl ServerManager {
                 cmd.creation_flags(CREATE_NO_WINDOW);
             }
 
-            // Ensure a2a-panel stores data in ~/.a2a-panel (or %USERPROFILE%\.a2a-panel on Windows).
+            // Ensure a2a-panel stores data in ~/.a2a-panel (owner-only 0700 on Unix).
             if std::env::var_os("A2A_HOME").is_none() {
                 if let Some(home) = user_home_dir() {
                     let data_dir = default_data_dir_from_home(&home);
-                    let _ = std::fs::create_dir_all(&data_dir);
+                    let _ = crate::audit::ensure_private_dir(&data_dir);
                     cmd.env("A2A_HOME", data_dir);
                 }
             }
@@ -217,6 +232,7 @@ impl ServerManager {
                 Ok(child) => {
                     guard.child = Some(child);
                     guard.managed = true;
+                    crate::audit::log_event("server_started", &self.config.base_url());
                 }
                 Err(err) => {
                     return HealthReport {
@@ -245,7 +261,26 @@ impl ServerManager {
         }
     }
 
+    /// Restarts the managed server with a 2-second cooldown (OWASP A04)
+    /// to prevent runaway IPC restart loops.
     pub fn restart(&self) -> HealthReport {
+        const COOLDOWN: Duration = Duration::from_secs(2);
+        if let Ok(mut guard) = self.state.lock() {
+            if let Some(last) = guard.last_restart {
+                if last.elapsed() < COOLDOWN {
+                    return HealthReport {
+                        healthy: false,
+                        managed: guard.managed,
+                        dashboard_url: self.config.dashboard_url(),
+                        error: Some(
+                            "Please wait a moment before restarting the local server again.".into(),
+                        ),
+                    };
+                }
+            }
+            guard.last_restart = Some(std::time::Instant::now());
+        }
+        crate::audit::log_event("server_restarted", &self.config.base_url());
         self.shutdown();
         self.ensure_started()
     }

@@ -81,6 +81,7 @@ const server = http.createServer(async (req, res) => {
   const method = req.method.toUpperCase();
 
   if (!security.isAllowedHost(req, ALLOWED_HOSTS)) {
+    console.warn(`[A2A Security] Blocked request with disallowed Host header for ${method} ${pathname}`);
     return sendJson(res, 403, { error: 'Forbidden host' });
   }
 
@@ -92,9 +93,11 @@ const server = http.createServer(async (req, res) => {
 
   if (method !== 'GET' && method !== 'HEAD') {
     if (!security.isSameOrigin(req)) {
+      console.warn(`[A2A Security] Blocked cross-origin ${method} ${pathname}`);
       return sendJson(res, 403, { error: 'Cross-origin requests are not allowed' });
     }
     if (!security.isValidToken(req, TOKEN)) {
+      console.warn(`[A2A Security] Rejected unauthorized ${method} ${pathname}`);
       return sendJson(res, 401, { error: `Missing or invalid token. Send it as "Authorization: Bearer <token>" or "X-A2A-Token"; it is stored in ${security.TOKEN_FILE}` });
     }
   }

@@ -127,3 +127,8 @@ jobs:
         with:
           node-version: 22
       - run: npm --prefix panel audit --audit-level=high
+      - name: Rust dependency security audit (RustSec)
+        uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          cargo-lock-path: desktop/Cargo.lock
