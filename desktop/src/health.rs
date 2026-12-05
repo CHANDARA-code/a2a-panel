@@ -2,18 +2,14 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
-/// Performs a lightweight, zero-dependency HTTP/1.1 GET /health check against the local server.
-pub fn is_healthy(addr: &str, host_header: &str, timeout: Duration) -> bool {
-    let sock_addr: SocketAddr = match addr.to_socket_addrs().ok().and_then(|mut it| it.next()) {
-        Some(a) => a,
-        None => return false,
-    };
-
-    let mut stream = match TcpStream::connect_timeout(&sock_addr, timeout) {
+/// Performs a lightweight, zero-dependency HTTP/1.1 GET /health check against a resolved loopback socket.
+pub fn is_healthy_sock(sock_addr: &SocketAddr, host_header: &str, timeout: Duration) -> bool {
+    let mut stream = match TcpStream::connect_timeout(sock_addr, timeout) {
         Ok(s) => s,
         Err(_) => return false,
     };
 
+    let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(timeout));
     let _ = stream.set_write_timeout(Some(timeout));
 
@@ -24,13 +20,22 @@ pub fn is_healthy(addr: &str, host_header: &str, timeout: Duration) -> bool {
         return false;
     }
 
-    let mut buf = [0u8; 512];
+    let mut buf = [0u8; 256];
     let n = match stream.read(&mut buf) {
         Ok(n) if n > 0 => n,
         _ => return false,
     };
 
     parse_health_status(&buf[..n])
+}
+
+/// Performs a lightweight, zero-dependency HTTP/1.1 GET /health check against the local server.
+pub fn is_healthy(addr: &str, host_header: &str, timeout: Duration) -> bool {
+    let sock_addr: SocketAddr = match addr.to_socket_addrs().ok().and_then(|mut it| it.next()) {
+        Some(a) => a,
+        None => return false,
+    };
+    is_healthy_sock(&sock_addr, host_header, timeout)
 }
 
 /// Returns true if the HTTP response begins with a 200 status line.
@@ -41,16 +46,21 @@ pub fn parse_health_status(response_prefix: &[u8]) -> bool {
 }
 
 /// Polls `/health` until the server responds 200 OK or `max_wait` elapses.
+/// Resolves `addr` once up-front to avoid repeated DNS lookups on every poll tick.
 pub fn wait_until_healthy(addr: &str, host_header: &str, max_wait: Duration) -> bool {
+    let sock_addr: SocketAddr = match addr.to_socket_addrs().ok().and_then(|mut it| it.next()) {
+        Some(a) => a,
+        None => return false,
+    };
     let deadline = Instant::now() + max_wait;
-    let probe_timeout = Duration::from_millis(250);
+    let probe_timeout = Duration::from_millis(200);
     while Instant::now() < deadline {
-        if is_healthy(addr, host_header, probe_timeout) {
+        if is_healthy_sock(&sock_addr, host_header, probe_timeout) {
             return true;
         }
-        std::thread::sleep(Duration::from_millis(80));
+        std::thread::sleep(Duration::from_millis(50));
     }
-    is_healthy(addr, host_header, probe_timeout)
+    is_healthy_sock(&sock_addr, host_header, probe_timeout)
 }
 
 #[cfg(test)]
@@ -61,9 +71,13 @@ mod tests {
 
     #[test]
     fn parses_http_status_lines_accurately() {
-        assert!(parse_health_status(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{}"));
+        assert!(parse_health_status(
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{}"
+        ));
         assert!(parse_health_status(b"HTTP/1.0 200 OK\r\n\r\n"));
-        assert!(!parse_health_status(b"HTTP/1.1 503 Service Unavailable\r\n\r\n"));
+        assert!(!parse_health_status(
+            b"HTTP/1.1 503 Service Unavailable\r\n\r\n"
+        ));
         assert!(!parse_health_status(b"HTTP/1.1 403 Forbidden\r\n\r\n"));
         assert!(!parse_health_status(b""));
     }

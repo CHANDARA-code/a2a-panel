@@ -6,8 +6,8 @@ Contributions are welcome — whether you are adding a new open-source router pr
 
 - `src/` — Zero-dependency Node.js backend, MCP server, CLI, and HTTP/SSE dashboard server.
 - `panel/` — React + TypeScript + Ant Design + Vite frontend shared by both web and desktop.
-- `desktop/` — Lightweight Rust + Tauri v2 native desktop wrapper (macOS & Ubuntu).
-- `packaging/` — Homebrew Cask formula and desktop packaging helpers.
+- `desktop/` — Lightweight Rust + Tauri v2 native desktop wrapper (macOS, Ubuntu, and Windows).
+- `packaging/` — Homebrew Cask (macOS), Scoop manifest (Windows), and desktop packaging helpers.
 - `test/` — Node.js unit and integration tests using fake CLIs (no real agent quota used).
 
 ## Quick setup
@@ -33,10 +33,11 @@ The Node backend has zero runtime dependencies. Only `panel/` (React UI + Vitest
 
 A test should be able to fail: verify it fails against the code it covers before relying on it.
 
-## Desktop development (macOS & Ubuntu)
+## Desktop development (macOS, Ubuntu & Windows)
 
 - **Ubuntu**: install WebKitGTK / GTK / AppIndicator dependencies once with `./scripts/install-ubuntu-deps.sh`.
 - **macOS**: install Rust (`brew install rustup` or `rustup.rs`) and Node.js (`brew install node`).
+- **Windows**: install Visual Studio Build Tools (C++ workload), Rust (`winget install Rustlang.Rustup`), and Node.js (`winget install OpenJS.NodeJS.LTS`).
 - Run locally: `npm run dev:desktop`
 - Build optimized binary: `npm run build:desktop`
 - Check Rust style before opening a PR:
@@ -59,6 +60,6 @@ Every push and pull request runs `.github/workflows/ci.yml`:
 1. Consistency and npm tarball hygiene checks (`npm run check` + `npm pack --dry-run`)
 2. Web panel UI tests (`npm --prefix panel run test`) and production build
 3. Backend unit/integration test matrix across Ubuntu, macOS, and Windows (Node 20 & 22)
-4. Rust formatting, `clippy`, `cargo test`, and optimized release binary build on Ubuntu and macOS
+4. Rust formatting, `clippy`, `cargo test`, and optimized release binary build on Ubuntu, macOS, and Windows
 
-See [RELEASING.md](RELEASING.md) for how version tags publish npm packages, `.dmg` / `.deb` / `AppImage` installers, and the updated Homebrew Cask.
+See [RELEASING.md](RELEASING.md) for how version tags publish npm packages, `.dmg` / `.deb` / `AppImage` / `.exe` / `.msi` installers, the Homebrew Cask, and the Windows Scoop manifest.

@@ -65,8 +65,10 @@ fn launch_url(url: &str) -> Result<(), String> {
 
     #[cfg(target_os = "windows")]
     let mut cmd = {
-        let mut c = Command::new("cmd");
-        c.args(["/C", "start", "", url]);
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut c = Command::new("explorer");
+        c.arg(url).creation_flags(CREATE_NO_WINDOW);
         c
     };
 

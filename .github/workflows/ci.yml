@@ -79,7 +79,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -109,9 +109,14 @@ jobs:
       - name: Rust unit tests
         run: cargo test --manifest-path desktop/Cargo.toml
       - name: Optimized release binary build and size check
+        shell: bash
         run: |
           cargo build --release --manifest-path desktop/Cargo.toml
-          ls -lh desktop/target/release/a2a-panel-desktop
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            ls -lh desktop/target/release/a2a-panel-desktop.exe
+          else
+            ls -lh desktop/target/release/a2a-panel-desktop
+          fi
 
   audit:
     runs-on: ubuntu-latest

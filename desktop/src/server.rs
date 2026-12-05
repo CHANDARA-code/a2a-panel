@@ -1,9 +1,14 @@
-use crate::config::{resolve_node_binary, DesktopConfig};
+use crate::config::{
+    default_data_dir_from_home, resolve_node_binary, user_home_dir, DesktopConfig,
+};
 use crate::health::{is_healthy, wait_until_healthy};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, Default)]
 struct InnerState {
@@ -52,7 +57,7 @@ impl ServerManager {
         let healthy = is_healthy(
             &self.config.health_addr(),
             &self.host_header(),
-            Duration::from_millis(250),
+            Duration::from_millis(200),
         );
         HealthReport {
             healthy,
@@ -67,7 +72,7 @@ impl ServerManager {
         let addr = self.config.health_addr();
         let host_header = self.host_header();
 
-        if is_healthy(&addr, &host_header, Duration::from_millis(250)) {
+        if is_healthy(&addr, &host_header, Duration::from_millis(200)) {
             return HealthReport {
                 healthy: true,
                 managed: self.is_managed(),
@@ -84,7 +89,7 @@ impl ServerManager {
                     managed: false,
                     dashboard_url: self.config.dashboard_url(),
                     error: Some(
-                        "Node.js (>= 18) was not found in PATH or standard Homebrew/system folders. Install Node.js (e.g. `brew install node` or `sudo apt install nodejs`) and retry."
+                        "Node.js (>= 18) was not found in PATH or standard installation folders. Install Node.js (macOS: `brew install node`, Ubuntu: `sudo apt install nodejs`, Windows: `winget install OpenJS.NodeJS.LTS`) and retry."
                             .into(),
                     ),
                 };
@@ -122,7 +127,6 @@ impl ServerManager {
                 }
             };
 
-            // Clean up any exited previous child before spawning a new one.
             if let Some(ref mut prev) = guard.child {
                 let _ = prev.try_wait();
             }
@@ -135,17 +139,17 @@ impl ServerManager {
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());
 
-            // Ensure a2a-panel stores data in ~/.a2a-panel when launched from a bundled app.
+            // Prevent a console window flash when spawning node.exe from the Windows GUI app.
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(CREATE_NO_WINDOW);
+            }
+
+            // Ensure a2a-panel stores data in ~/.a2a-panel (or %USERPROFILE%\.a2a-panel on Windows).
             if std::env::var_os("A2A_HOME").is_none() {
-                if let Some(home) = std::env::var_os("HOME") {
-                    let current = PathBuf::from(&home).join(".a2a-panel");
-                    let legacy = PathBuf::from(&home).join(".agy-bridge");
-                    let data_dir = if !current.exists() && legacy.exists() {
-                        legacy
-                    } else {
-                        current
-                    };
-                    cmd.env("A2A_HOME", data_dir);
+                if let Some(home) = user_home_dir() {
+                    cmd.env("A2A_HOME", default_data_dir_from_home(&home));
                 }
             }
 
@@ -218,6 +222,20 @@ impl ServerManager {
                     std::thread::sleep(Duration::from_millis(50));
                 }
             }
+
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                let pid = child.id();
+                let _ = Command::new("taskkill")
+                    .args(["/PID", &pid.to_string(), "/T", "/F"])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
+
             let _ = child.kill();
             let _ = child.wait();
         }
@@ -254,7 +272,10 @@ mod tests {
         let report = mgr.ensure_started();
         assert!(report.healthy);
         assert!(!report.managed);
-        assert_eq!(report.dashboard_url, format!("http://127.0.0.1:{port}/dashboard"));
+        assert_eq!(
+            report.dashboard_url,
+            format!("http://127.0.0.1:{port}/dashboard")
+        );
         handle.join().unwrap();
     }
 

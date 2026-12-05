@@ -23,12 +23,14 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tauri = { version = "2", features = ["tray-icon", "image-png"] }
+# Disable `compression` (brotli) and `dynamic-acl` to shave ~400-600 KB off the
+# binary while keeping native WebView + tray support across macOS, Ubuntu, and Windows.
+tauri = { version = "2", default-features = false, features = ["wry", "tray-icon", "image-png", "common-controls-v6", "x11", "dbus"] }
 
 [profile.release]
-# Optimize aggressively for small binary size and fast cold start.
+# Optimize aggressively for smallest binary size and fastest cold start.
 opt-level = "z"
 lto = "fat"
 codegen-units = 1
 panic = "abort"
-strip = "symbols"
+strip = true

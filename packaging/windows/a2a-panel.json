@@ -1,0 +1,28 @@
+{
+  "version": "0.5.2",
+  "description": "Lightweight Rust/Tauri desktop app for multi-agent orchestration with Claude Code, Antigravity, Codex, Free Claude Code, and 9Router",
+  "homepage": "https://github.com/CHANDARA-code/a2a-panel",
+  "license": "MIT",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/CHANDARA-code/a2a-panel/releases/download/v0.5.2/A2A.Panel_0.5.2_x64-setup.exe",
+      "hash": "REPLACE_WITH_WIN_X64_NSIS_SHA256"
+    }
+  },
+  "depends": ["nodejs-lts"],
+  "installer": {
+    "args": ["/S"]
+  },
+  "uninstaller": {
+    "file": "uninstall.exe",
+    "args": ["/S"]
+  },
+  "checkver": "github",
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/CHANDARA-code/a2a-panel/releases/download/v$version/A2A.Panel_$version_x64-setup.exe"
+      }
+    }
+  }
+}

@@ -101,6 +101,10 @@ if (pkg && pkg.version) {
     const caskVer = (cask.match(/^\s*version\s+"([^"]+)"/m) || [])[1];
     if (caskVer !== pkg.version) fail(`packaging/homebrew/a2a-panel.rb version "${caskVer}" differs from package.json "${pkg.version}"`);
   }
+  if (fs.existsSync(path.join(root, 'packaging', 'windows', 'a2a-panel.json'))) {
+    const scoop = readJson('packaging/windows/a2a-panel.json');
+    if (scoop && scoop.version !== pkg.version) fail(`packaging/windows/a2a-panel.json version "${scoop.version}" differs from package.json "${pkg.version}"`);
+  }
 }
 
 let readme = '';

@@ -21,6 +21,24 @@ pub fn is_safe_external_url(url: &str) -> bool {
         || trimmed.starts_with("http://[::1]")
 }
 
+/// Resolves the user's home directory across macOS, Linux, and Windows.
+pub fn user_home_dir() -> Option<PathBuf> {
+    env::var_os("HOME")
+        .or_else(|| env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+}
+
+/// Picks `~/.a2a-panel` (preserving legacy `~/.agy-bridge` if already present).
+pub fn default_data_dir_from_home(home: &Path) -> PathBuf {
+    let current = home.join(".a2a-panel");
+    let legacy = home.join(".agy-bridge");
+    if !current.exists() && legacy.exists() {
+        legacy
+    } else {
+        current
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DesktopConfig {
     pub host: String,
@@ -85,7 +103,7 @@ impl DesktopConfig {
     /// 1. Explicit `A2A_SERVER_JS` override
     /// 2. Bundled Tauri resource directory (`backend/server.js`)
     /// 3. Development repository root (`../server.js` or `./server.js`)
-    /// 4. Common global npm / Homebrew installation locations
+    /// 4. Common global npm / Homebrew / Windows installation locations
     pub fn resolve_server_entrypoint(&self, resource_dir: Option<&Path>) -> Option<PathBuf> {
         if let Some(ref custom) = self.server_js_override {
             if custom.is_file() {
@@ -113,15 +131,25 @@ impl DesktopConfig {
         }
 
         // Common Homebrew & global npm paths on macOS and Ubuntu.
-        candidates.push(PathBuf::from("/opt/homebrew/lib/node_modules/a2a-panel/server.js"));
-        candidates.push(PathBuf::from("/usr/local/lib/node_modules/a2a-panel/server.js"));
+        candidates.push(PathBuf::from(
+            "/opt/homebrew/lib/node_modules/a2a-panel/server.js",
+        ));
+        candidates.push(PathBuf::from(
+            "/usr/local/lib/node_modules/a2a-panel/server.js",
+        ));
         candidates.push(PathBuf::from("/usr/lib/node_modules/a2a-panel/server.js"));
+
+        // Common global npm paths on Windows.
+        if let Some(appdata) = env::var_os("APPDATA").map(PathBuf::from) {
+            candidates.push(appdata.join("npm").join("node_modules").join("a2a-panel").join("server.js"));
+        }
 
         candidates.into_iter().find(|path| path.is_file())
     }
 }
 
-/// Locates a usable `node` executable even when launched from macOS Finder/Dock where PATH is minimal.
+/// Locates a usable `node` executable even when launched from GUI launchers (Finder, Start Menu)
+/// where shell PATH adjustments may not be present.
 pub fn resolve_node_binary() -> Option<PathBuf> {
     if let Ok(explicit) = env::var("A2A_NODE_BIN") {
         let p = PathBuf::from(explicit.trim());
@@ -139,28 +167,49 @@ pub fn resolve_node_binary() -> Option<PathBuf> {
         }
     }
 
-    let mut fallbacks = vec![
-        PathBuf::from("/opt/homebrew/bin/node"),
-        PathBuf::from("/usr/local/bin/node"),
-        PathBuf::from("/usr/bin/node"),
-    ];
+    let mut fallbacks: Vec<PathBuf> = Vec::new();
 
-    if let Some(home) = env::var_os("HOME").map(PathBuf::from) {
-        fallbacks.push(home.join(".volta/bin/node"));
-        fallbacks.push(home.join(".asdf/shims/node"));
-        fallbacks.push(home.join(".local/share/mise/shims/node"));
-        // Check newest nvm version directory if present.
-        let nvm_versions = home.join(".nvm/versions/node");
-        if let Ok(entries) = std::fs::read_dir(nvm_versions) {
-            let mut dirs: Vec<PathBuf> = entries
-                .filter_map(Result::ok)
-                .map(|e| e.path())
-                .filter(|p| p.is_dir())
-                .collect();
-            dirs.sort();
-            dirs.reverse();
-            for d in dirs {
-                fallbacks.push(d.join("bin").join("node"));
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(pf) = env::var_os("ProgramFiles").map(PathBuf::from) {
+            fallbacks.push(pf.join("nodejs").join("node.exe"));
+        }
+        if let Some(pf86) = env::var_os("ProgramFiles(x86)").map(PathBuf::from) {
+            fallbacks.push(pf86.join("nodejs").join("node.exe"));
+        }
+        fallbacks.push(PathBuf::from(r"C:\Program Files\nodejs\node.exe"));
+        fallbacks.push(PathBuf::from(r"C:\ProgramData\chocolatey\bin\node.exe"));
+        if let Some(local) = env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+            fallbacks.push(local.join("Volta").join("bin").join("node.exe"));
+        }
+        if let Some(home) = user_home_dir() {
+            fallbacks.push(home.join("scoop").join("shims").join("node.exe"));
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        fallbacks.push(PathBuf::from("/opt/homebrew/bin/node"));
+        fallbacks.push(PathBuf::from("/usr/local/bin/node"));
+        fallbacks.push(PathBuf::from("/usr/bin/node"));
+
+        if let Some(home) = user_home_dir() {
+            fallbacks.push(home.join(".volta/bin/node"));
+            fallbacks.push(home.join(".asdf/shims/node"));
+            fallbacks.push(home.join(".local/share/mise/shims/node"));
+            // Check newest nvm version directory if present.
+            let nvm_versions = home.join(".nvm/versions/node");
+            if let Ok(entries) = std::fs::read_dir(nvm_versions) {
+                let mut dirs: Vec<PathBuf> = entries
+                    .filter_map(Result::ok)
+                    .map(|e| e.path())
+                    .filter(|p| p.is_dir())
+                    .collect();
+                dirs.sort();
+                dirs.reverse();
+                for d in dirs {
+                    fallbacks.push(d.join("bin").join("node"));
+                }
             }
         }
     }
@@ -197,7 +246,9 @@ mod tests {
 
     #[test]
     fn safe_external_url_allows_https_and_loopback_only() {
-        assert!(is_safe_external_url("https://github.com/Alishahryar1/free-claude-code"));
+        assert!(is_safe_external_url(
+            "https://github.com/Alishahryar1/free-claude-code"
+        ));
         assert!(is_safe_external_url("http://localhost:20128"));
         assert!(is_safe_external_url("http://127.0.0.1:8082/v1/models"));
         assert!(!is_safe_external_url("http://example.com"));
@@ -224,6 +275,26 @@ mod tests {
         };
         assert_eq!(ipv6.dashboard_url(), "http://[::1]:6000/dashboard");
         assert_eq!(ipv6.health_addr(), "[::1]:6000");
+    }
+
+    #[test]
+    fn default_data_dir_prefers_current_and_keeps_legacy_when_present() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let temp = env::temp_dir().join(format!("a2a-desktop-home-test-{nonce}"));
+        fs::create_dir_all(&temp).unwrap();
+
+        assert_eq!(default_data_dir_from_home(&temp), temp.join(".a2a-panel"));
+
+        fs::create_dir_all(temp.join(".agy-bridge")).unwrap();
+        assert_eq!(default_data_dir_from_home(&temp), temp.join(".agy-bridge"));
+
+        fs::create_dir_all(temp.join(".a2a-panel")).unwrap();
+        assert_eq!(default_data_dir_from_home(&temp), temp.join(".a2a-panel"));
+
+        let _ = fs::remove_dir_all(&temp);
     }
 
     #[test]
