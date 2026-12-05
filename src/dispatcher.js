@@ -354,11 +354,67 @@ function recordUsage(taskRecord) {
   };
   try {
     fs.appendFileSync(USAGE_LOG, JSON.stringify(entry) + '\n');
+    rotateUsageLogIfNeeded();
   } catch (err) {}
 }
 
+const DEFAULT_USAGE_LOG_MAX_BYTES = 25 * 1024 * 1024;
+const USAGE_RETENTION_DAYS = 90;
+
+function rotateUsageLogIfNeeded() {
+  const maxBytes = Math.max(1024, Number(process.env.A2A_USAGE_LOG_MAX_BYTES) || DEFAULT_USAGE_LOG_MAX_BYTES);
+  let stat;
+  try {
+    stat = fs.statSync(USAGE_LOG);
+  } catch (err) {
+    return false;
+  }
+  if (stat.size <= maxBytes) return false;
+
+  try {
+    const raw = fs.readFileSync(USAGE_LOG, 'utf-8');
+    const lines = raw.split('\n').filter((l) => l.trim());
+    const cutoffMs = Date.now() - USAGE_RETENTION_DAYS * 86400000;
+    const recent = [];
+    const archived = [];
+    for (const line of lines) {
+      let atMs = NaN;
+      try {
+        const parsed = JSON.parse(line);
+        atMs = Date.parse(parsed.at || '');
+      } catch (err) {
+        continue;
+      }
+      if (!Number.isNaN(atMs) && atMs < cutoffMs) {
+        archived.push(line);
+      } else {
+        recent.push(line);
+      }
+    }
+    // If all records are recent and still huge, archive the oldest half so file size stays bounded 24/7.
+    if (archived.length === 0 && recent.length > 2) {
+      const split = Math.floor(recent.length / 2);
+      archived.push(...recent.splice(0, split));
+    }
+    if (archived.length > 0) {
+      const stamp = new Date().toISOString().slice(0, 7);
+      const archivePath = path.join(path.dirname(USAGE_LOG), `usage.archive.${stamp}.jsonl`);
+      fs.appendFileSync(archivePath, archived.join('\n') + '\n');
+    }
+    const tmp = `${USAGE_LOG}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, recent.length ? recent.join('\n') + '\n' : '');
+    fs.renameSync(tmp, USAGE_LOG);
+    usageTotalsCache = { key: null, totals: null };
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
+let usageTotalsCache = { key: null, totals: null };
+
 function readUsageTotals() {
-  const totals = {
+  const empty = () => ({
     tasks: 0,
     input_tokens: 0,
     output_tokens: 0,
@@ -367,7 +423,19 @@ function readUsageTotals() {
     total_tokens: 0,
     byRole: {},
     byAccount: {}
-  };
+  });
+  let stat;
+  try {
+    stat = fs.statSync(USAGE_LOG);
+  } catch (err) {
+    usageTotalsCache = { key: null, totals: null };
+    return empty();
+  }
+  const cacheKey = `${stat.mtimeMs}:${stat.size}`;
+  if (usageTotalsCache.key === cacheKey && usageTotalsCache.totals) {
+    return usageTotalsCache.totals;
+  }
+  const totals = empty();
   let lines = [];
   try {
     lines = fs.readFileSync(USAGE_LOG, 'utf-8').split('\n');
@@ -397,6 +465,7 @@ function readUsageTotals() {
     perAccount.tasks++;
     perAccount.total_tokens += Number(usage.total_tokens) || 0;
   }
+  usageTotalsCache = { key: cacheKey, totals };
   return totals;
 }
 
@@ -806,6 +875,7 @@ module.exports = {
   USAGE_LOG,
   activeTasks,
   pruneCompletedTasks,
+  rotateUsageLogIfNeeded,
   LOGS_DIR,
   TASK_ID_PATTERN
 };

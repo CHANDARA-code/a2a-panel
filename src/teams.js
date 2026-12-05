@@ -690,6 +690,7 @@ function getRun(runId) {
 }
 
 const runFileCache = new Map();
+const MAX_RUN_FILE_CACHE = 200;
 
 function readRunCached(file) {
   const stat = fs.statSync(file);
@@ -697,7 +698,13 @@ function readRunCached(file) {
   const hit = runFileCache.get(file);
   if (hit && hit.key === key) return hit.run;
   const run = readJsonFile(file);
-  if (run) runFileCache.set(file, { key, run });
+  if (run) {
+    if (runFileCache.size >= MAX_RUN_FILE_CACHE) {
+      const oldest = runFileCache.keys().next().value;
+      if (oldest !== undefined) runFileCache.delete(oldest);
+    }
+    runFileCache.set(file, { key, run });
+  }
   return run;
 }
 

@@ -11,6 +11,24 @@ const sessionTimers = new Map();
 const terminalSessions = new Map();
 const submittedCodes = new Map();
 const loginChangeListeners = new Set();
+const MAX_FINISHED_SESSIONS = 50;
+
+function pruneFinishedSessions() {
+  const finished = [];
+  for (const [id, session] of sessions) {
+    if (session && session.state !== 'starting' && session.state !== 'waiting' && !session.verifying) {
+      finished.push([id, Date.parse(session.finishedAt || '') || 0]);
+    }
+  }
+  if (finished.length <= MAX_FINISHED_SESSIONS) return;
+  finished.sort((a, b) => a[1] - b[1]);
+  const removeCount = finished.length - MAX_FINISHED_SESSIONS;
+  for (let i = 0; i < removeCount; i++) {
+    const id = finished[i][0];
+    sessions.delete(id);
+    submittedCodes.delete(id);
+  }
+}
 
 function onLoginChange(listener) {
   loginChangeListeners.add(listener);
@@ -349,20 +367,27 @@ function startLogin(accountId, method) {
     stopSessionTimers(loginId);
     childProcesses.delete(loginId);
     terminalSessions.delete(loginId);
-    if (session.state === 'cancelled') return;
+    submittedCodes.delete(loginId);
+    if (session.state === 'cancelled') {
+      pruneFinishedSessions();
+      return;
+    }
     session.state = 'failed';
     session.error = `Could not start ${bin}: ${err.message}`;
     session.finishedAt = new Date().toISOString();
+    pruneFinishedSessions();
     notifyLoginChange(session);
   });
 
   const timeoutTimer = setTimeout(() => {
     stopSessionTimers(loginId);
     killProcessGroup(child);
+    submittedCodes.delete(loginId);
     if (session.state === 'waiting' || session.state === 'starting') {
       session.state = 'failed';
       session.error = 'Login timed out after 15 minutes';
       session.finishedAt = new Date().toISOString();
+      pruneFinishedSessions();
       notifyLoginChange(session);
     }
   }, 15 * 60 * 1000);
@@ -423,6 +448,8 @@ function startLogin(accountId, method) {
     }
     session.verifying = false;
     session.finishedAt = new Date().toISOString();
+    submittedCodes.delete(loginId);
+    pruneFinishedSessions();
     notifyLoginChange(session);
   });
 
@@ -462,8 +489,10 @@ function cancelLogin(loginId) {
     childProcesses.delete(loginId);
   }
   terminalSessions.delete(loginId);
+  submittedCodes.delete(loginId);
   session.state = 'cancelled';
   session.finishedAt = new Date().toISOString();
+  pruneFinishedSessions();
   notifyLoginChange(session);
   return session;
 }

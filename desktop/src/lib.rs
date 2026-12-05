@@ -235,10 +235,14 @@ pub fn run() {
             }
             let _ = tray_builder.build(app);
 
-            // Start or attach to the local a2a-panel server without blocking the UI thread.
+            // Start or attach to the local a2a-panel server without blocking the UI thread,
+            // then run the 24/7 watchdog so the desktop app auto-recovers if the backend exits.
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 let report = manager.ensure_started();
+                if report.managed {
+                    manager.start_watchdog();
+                }
                 if report.healthy {
                     if let Some(win) = handle.get_webview_window("main") {
                         if let Ok(url) = report.dashboard_url.parse() {

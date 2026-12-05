@@ -6,8 +6,19 @@ const security = require('./security');
 const presets = require('./presets');
 const accounts = require('./accounts');
 
+const RECOVERABLE_IO_CODES = new Set(['EPIPE', 'ECONNRESET', 'ECANCELED', 'ERR_STREAM_PREMATURE_CLOSE']);
+
 process.on('unhandledRejection', (err) => {
   console.error('[A2A Protocol Server] Unhandled rejection:', err && err.message);
+});
+
+process.on('uncaughtException', (err) => {
+  if (err && RECOVERABLE_IO_CODES.has(err.code)) {
+    console.warn('[A2A Protocol Server] Ignored transient stream error:', err.code, err.message);
+    return;
+  }
+  console.error('[A2A Protocol Server] Fatal uncaught exception:', err && (err.stack || err.message));
+  process.exit(1);
 });
 
 const PORT = parseInt(process.env.A2A_PORT || '5188', 10);
@@ -27,14 +38,24 @@ function sendJson(res, statusCode, data) {
 
 function parseBody(req) {
   return new Promise((resolve, reject) => {
-    let body = '';
+    let bytes = 0;
+    let settled = false;
+    const chunks = [];
     req.on('data', chunk => {
-      body += chunk.toString();
-      if (body.length > 10 * 1024 * 1024) {
+      if (settled) return;
+      bytes += chunk.length;
+      if (bytes > 10 * 1024 * 1024) {
+        settled = true;
+        req.destroy();
         reject(new Error('Payload too large'));
+        return;
       }
+      chunks.push(chunk);
     });
     req.on('end', () => {
+      if (settled) return;
+      settled = true;
+      const body = Buffer.concat(chunks).toString('utf-8');
       if (!body.trim()) return resolve({});
       try {
         resolve(JSON.parse(body));
@@ -42,7 +63,11 @@ function parseBody(req) {
         reject(new Error('Invalid JSON: ' + err.message));
       }
     });
-    req.on('error', reject);
+    req.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
   });
 }
 
@@ -477,6 +502,11 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 500, { error: 'Internal server error', details: err.message });
   }
 });
+
+// Keep long-lived 24/7 SSE streams open while timing out slow/idle HTTP headers.
+server.keepAliveTimeout = 65000;
+server.headersTimeout = 70000;
+server.requestTimeout = 0;
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
 

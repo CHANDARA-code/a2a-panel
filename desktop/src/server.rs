@@ -5,6 +5,7 @@ use crate::health::{is_healthy, wait_until_healthy};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -81,6 +82,8 @@ pub struct ServerManager {
     config: DesktopConfig,
     resource_dir: Option<PathBuf>,
     state: Arc<Mutex<InnerState>>,
+    watchdog_stop: Arc<AtomicBool>,
+    watchdog_started: Arc<AtomicBool>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -98,6 +101,8 @@ impl ServerManager {
             config,
             resource_dir,
             state: Arc::new(Mutex::new(InnerState::default())),
+            watchdog_stop: Arc::new(AtomicBool::new(false)),
+            watchdog_started: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -261,6 +266,108 @@ impl ServerManager {
         }
     }
 
+    /// Starts a lightweight 24/7 background watchdog that monitors the managed
+    /// Node backend and automatically restarts it with exponential backoff if it
+    /// crashes or becomes unresponsive after system sleep/wake.
+    pub fn start_watchdog(&self) {
+        self.start_watchdog_with_interval(Duration::from_secs(15));
+    }
+
+    pub fn start_watchdog_with_interval(&self, check_interval: Duration) {
+        if self
+            .watchdog_started
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return;
+        }
+        let mgr = self.clone();
+        std::thread::spawn(move || {
+            let mut unhealthy_streak: u32 = 0;
+            let mut backoff_exp: u32 = 0;
+
+            while !mgr.watchdog_stop.load(Ordering::Relaxed) {
+                mgr.sleep_interruptible(check_interval);
+                if mgr.watchdog_stop.load(Ordering::Relaxed) {
+                    break;
+                }
+
+                let (managed, child_exited) = mgr.inspect_managed_child();
+                if !managed {
+                    unhealthy_streak = 0;
+                    backoff_exp = 0;
+                    continue;
+                }
+
+                let healthy = !child_exited
+                    && is_healthy(
+                        &mgr.config.health_addr(),
+                        &mgr.host_header(),
+                        Duration::from_millis(500),
+                    );
+
+                if healthy {
+                    unhealthy_streak = 0;
+                    backoff_exp = 0;
+                    continue;
+                }
+
+                unhealthy_streak = unhealthy_streak.saturating_add(1);
+                if !child_exited && unhealthy_streak < 2 {
+                    continue;
+                }
+
+                let delay = if check_interval < Duration::from_secs(1) {
+                    Duration::from_millis(100)
+                } else {
+                    let secs = 2u64.saturating_pow(backoff_exp.min(4)).min(30);
+                    Duration::from_secs(secs)
+                };
+                if backoff_exp > 0 {
+                    mgr.sleep_interruptible(delay);
+                    if mgr.watchdog_stop.load(Ordering::Relaxed) {
+                        break;
+                    }
+                }
+
+                crate::audit::log_event("server_watchdog_restart", &mgr.config.base_url());
+                mgr.stop_child();
+                let report = mgr.ensure_started();
+                if report.healthy {
+                    unhealthy_streak = 0;
+                    backoff_exp = 0;
+                } else {
+                    backoff_exp = backoff_exp.saturating_add(1);
+                }
+            }
+        });
+    }
+
+    fn sleep_interruptible(&self, total: Duration) {
+        let step = Duration::from_millis(100);
+        let mut elapsed = Duration::ZERO;
+        while elapsed < total && !self.watchdog_stop.load(Ordering::Relaxed) {
+            let chunk = (total - elapsed).min(step);
+            std::thread::sleep(chunk);
+            elapsed += chunk;
+        }
+    }
+
+    fn inspect_managed_child(&self) -> (bool, bool) {
+        let mut guard = match self.state.lock() {
+            Ok(g) => g,
+            Err(_) => return (false, false),
+        };
+        if !guard.managed {
+            return (false, false);
+        }
+        let exited = match guard.child.as_mut() {
+            Some(child) => matches!(child.try_wait(), Ok(Some(_))),
+            None => true,
+        };
+        (true, exited)
+    }
+
     /// Restarts the managed server with a 2-second cooldown (OWASP A04)
     /// to prevent runaway IPC restart loops.
     pub fn restart(&self) -> HealthReport {
@@ -281,13 +388,18 @@ impl ServerManager {
             guard.last_restart = Some(std::time::Instant::now());
         }
         crate::audit::log_event("server_restarted", &self.config.base_url());
-        self.shutdown();
+        self.stop_child();
         self.ensure_started()
     }
 
-    /// Gracefully stops the spawned Node backend when the desktop app exits.
+    /// Gracefully stops the spawned Node backend and watchdog when the desktop app exits.
     /// Does not touch an external server that was already running before app launch.
     pub fn shutdown(&self) {
+        self.watchdog_stop.store(true, Ordering::SeqCst);
+        self.stop_child();
+    }
+
+    fn stop_child(&self) {
         let child = {
             let mut guard = match self.state.lock() {
                 Ok(g) => g,
@@ -396,8 +508,11 @@ mod tests {
         assert_eq!(parts.first(), Some(&PathBuf::from("/custom/node/bin")));
     }
 
+    static E2E_LOCK: Mutex<()> = Mutex::new(());
+
     #[test]
     fn spawns_real_backend_server_and_shuts_down_without_orphans() {
+        let _lock = E2E_LOCK.lock().unwrap();
         // Reserve a free loopback port.
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -443,6 +558,65 @@ mod tests {
             ),
             "managed Node server must be stopped cleanly after shutdown"
         );
+
+        std::env::remove_var("A2A_HOME");
+        let _ = std::fs::remove_dir_all(&temp_home);
+    }
+
+    #[test]
+    fn watchdog_auto_restarts_killed_backend_server() {
+        let _lock = E2E_LOCK.lock().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let server_js = manifest_dir.parent().unwrap().join("server.js");
+        assert!(server_js.is_file());
+
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let temp_home = std::env::temp_dir().join(format!("a2a-rust-watchdog-{nonce}"));
+        std::fs::create_dir_all(&temp_home).unwrap();
+        std::env::set_var("A2A_HOME", &temp_home);
+
+        let mgr = ServerManager::new(
+            DesktopConfig {
+                host: "127.0.0.1".into(),
+                port,
+                server_js_override: Some(server_js),
+            },
+            None,
+        );
+
+        let report = mgr.ensure_started();
+        assert!(report.healthy, "initial start failed: {:?}", report.error);
+        mgr.start_watchdog_with_interval(Duration::from_millis(200));
+
+        // Simulate an unexpected crash of the managed Node child process.
+        {
+            let mut guard = mgr.state.lock().unwrap();
+            if let Some(ref mut child) = guard.child {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+
+        let recovered = wait_until_healthy(
+            &mgr.config().health_addr(),
+            &mgr.host_header(),
+            Duration::from_secs(10),
+        );
+        assert!(recovered, "watchdog did not auto-restart killed backend");
+
+        mgr.shutdown();
+        assert!(!is_healthy(
+            &mgr.config().health_addr(),
+            &mgr.host_header(),
+            Duration::from_millis(250)
+        ));
 
         std::env::remove_var("A2A_HOME");
         let _ = std::fs::remove_dir_all(&temp_home);

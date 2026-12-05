@@ -248,3 +248,98 @@ test('checkAccount enforces concurrency cap (<= 6) and deduplicates simultaneous
   assert.ok(maxSeen <= 6, `expected <= 6 concurrent checks, observed ${maxSeen}`);
   assert.strictEqual(totalRequests, 16, `expected duplicate in-flight checks to deduplicate (saw ${totalRequests})`);
 });
+
+test('24/7 usage.jsonl auto-rotation archives old records and bounds live file size', () => {
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-usage-rotate-'));
+  cleanups.push(() => fs.rmSync(sandbox, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const logsDir = path.join(sandbox, 'logs');
+  fs.mkdirSync(logsDir, { recursive: true });
+
+  const oldIso = new Date(Date.now() - 120 * 86400000).toISOString();
+  const recentIso = new Date(Date.now() - 2 * 86400000).toISOString();
+  const lines = [];
+  for (let i = 0; i < 40; i++) {
+    lines.push(JSON.stringify({ taskId: `old_${i}`, account: 'acc-1', provider: 'claude', at: oldIso, usage: { total_tokens: 100 } }));
+  }
+  for (let i = 0; i < 10; i++) {
+    lines.push(JSON.stringify({ taskId: `new_${i}`, account: 'acc-1', provider: 'claude', at: recentIso, usage: { total_tokens: 200 } }));
+  }
+  const usageFile = path.join(logsDir, 'usage.jsonl');
+  fs.writeFileSync(usageFile, lines.join('\n') + '\n');
+
+  const prevLogs = process.env.A2A_LOGS_DIR;
+  const prevMax = process.env.A2A_USAGE_LOG_MAX_BYTES;
+  process.env.A2A_LOGS_DIR = logsDir;
+  process.env.A2A_USAGE_LOG_MAX_BYTES = '2048';
+  delete require.cache[require.resolve('../src/dispatcher')];
+  try {
+    const { rotateUsageLogIfNeeded, readUsageTotals } = require('../src/dispatcher');
+    const rotated = rotateUsageLogIfNeeded();
+    assert.strictEqual(rotated, true, 'expected usage.jsonl above threshold to rotate');
+
+    const remaining = fs.readFileSync(usageFile, 'utf-8').trim().split('\n').filter(Boolean);
+    assert.strictEqual(remaining.length, 10, 'expected all 10 recent records kept in live usage.jsonl');
+
+    const archives = fs.readdirSync(logsDir).filter((f) => f.startsWith('usage.archive.') && f.endsWith('.jsonl'));
+    assert.strictEqual(archives.length, 1, 'expected archived file for >90-day records');
+    const archivedLines = fs.readFileSync(path.join(logsDir, archives[0]), 'utf-8').trim().split('\n').filter(Boolean);
+    assert.strictEqual(archivedLines.length, 40, 'expected all 40 old records archived without data loss');
+
+    const totals = readUsageTotals();
+    assert.strictEqual(totals.tasks, 10);
+    assert.strictEqual(totals.total_tokens, 2000);
+  } finally {
+    if (prevLogs === undefined) delete process.env.A2A_LOGS_DIR;
+    else process.env.A2A_LOGS_DIR = prevLogs;
+    if (prevMax === undefined) delete process.env.A2A_USAGE_LOG_MAX_BYTES;
+    else process.env.A2A_USAGE_LOG_MAX_BYTES = prevMax;
+    delete require.cache[require.resolve('../src/dispatcher')];
+  }
+});
+
+test('24/7 SSE churn: 40 connect/disconnect cycles never leak into 503', async () => {
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-sse-churn-'));
+  cleanups.push(() => fs.rmSync(sandbox, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  fs.mkdirSync(path.join(sandbox, 'accounts'), { recursive: true });
+  fs.mkdirSync(path.join(sandbox, 'logs'), { recursive: true });
+  fs.writeFileSync(path.join(sandbox, 'token'), TOKEN + '\n', { mode: 0o600 });
+
+  const port = await freePort();
+  const proc = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
+    env: {
+      ...process.env,
+      A2A_PORT: String(port),
+      A2A_HOME: sandbox,
+      A2A_ACCOUNTS_DIR: path.join(sandbox, 'accounts'),
+      A2A_LOGS_DIR: path.join(sandbox, 'logs'),
+      A2A_TOKEN_FILE: path.join(sandbox, 'token'),
+      A2A_MAX_EVENT_CLIENTS: '8',
+      A2A_UPDATE_CHECK: '0'
+    },
+    stdio: 'ignore'
+  });
+  cleanups.push(() => {
+    try {
+      proc.kill('SIGKILL');
+    } catch (err) {}
+  });
+
+  const base = `http://127.0.0.1:${port}`;
+  for (let i = 0; i < 100; i++) {
+    try {
+      if ((await fetch(`${base}/health`)).ok) break;
+    } catch (err) {}
+    await new Promise((r) => setTimeout(r, 100));
+  }
+
+  // Open and abruptly abort 40 SSE streams (> 5x the max client limit of 8)
+  for (let i = 0; i < 40; i++) {
+    const controller = new AbortController();
+    const res = await fetch(`${base}/api/events`, { signal: controller.signal });
+    assert.strictEqual(res.status, 200, `SSE stream #${i + 1} returned ${res.status} instead of 200`);
+    const reader = res.body.getReader();
+    await reader.read();
+    controller.abort();
+    await reader.cancel().catch(() => {});
+  }
+});

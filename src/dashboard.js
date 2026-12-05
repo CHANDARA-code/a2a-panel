@@ -906,16 +906,24 @@ let lastTeamsStamp = '';
 let pingTicks = 0;
 
 function writeClient(res, payload) {
-  if (res.writableEnded || res.destroyed) return;
+  if (res.writableEnded || res.destroyed) return false;
   try {
     res.write(payload);
-  } catch (err) {}
+    return true;
+  } catch (err) {
+    return false;
+  }
 }
 
 function broadcastRaw(payload) {
-  for (const client of eventClients) {
-    writeClient(client.res, payload);
+  let removed = false;
+  for (const client of [...eventClients]) {
+    if (!writeClient(client.res, payload)) {
+      eventClients.delete(client);
+      removed = true;
+    }
   }
+  if (removed) syncWatcher();
 }
 
 function broadcastEvent(name, data) {
@@ -962,7 +970,10 @@ function sendLogChunk(client, always = false) {
   }
   if (!always && !chunk.reset && !chunk.text) return;
   client.next = chunk.next;
-  writeClient(client.res, `id: ${chunk.next}\nevent: log\ndata: ${JSON.stringify(chunk)}\n\n`);
+  if (!writeClient(client.res, `id: ${chunk.next}\nevent: log\ndata: ${JSON.stringify(chunk)}\n\n`)) {
+    logClients.delete(client);
+    syncWatcher();
+  }
 }
 
 function handleLogStream(req, res, id, query) {
@@ -970,6 +981,8 @@ function handleLogStream(req, res, id, query) {
   if (logClients.size >= 16) return sendJson(res, 503, { error: 'Too many log streams' });
   const lastEventId = req.headers['last-event-id'];
   const from = Number(lastEventId !== undefined && lastEventId !== '' ? lastEventId : query.get('from'));
+  req.setTimeout(0);
+  res.setTimeout(0);
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
     'Cache-Control': 'no-cache, no-transform',
@@ -979,12 +992,17 @@ function handleLogStream(req, res, id, query) {
   writeClient(res, 'retry: 3000\n\n');
   const client = { id, res, next: from };
   sendLogChunk(client, true);
+  if (res.writableEnded || res.destroyed) return;
   logClients.add(client);
   syncWatcher();
-  res.on('close', () => {
+  const cleanup = () => {
+    if (!logClients.has(client)) return;
     logClients.delete(client);
     syncWatcher();
-  });
+  };
+  req.on('close', cleanup);
+  res.on('close', cleanup);
+  res.on('error', cleanup);
 }
 
 function getUsageStamp() {
@@ -1054,7 +1072,7 @@ function watcherTick() {
     if (changed.length) telegram.tasksChanged(changed);
   }
 
-  for (const client of logClients) sendLogChunk(client);
+  for (const client of [...logClients]) sendLogChunk(client);
 
   const currentUsageStamp = getUsageStamp();
   if (currentUsageStamp !== lastUsageStamp) {
@@ -1123,6 +1141,8 @@ function handleEvents(req, res) {
     sendJson(res, 503, { error: 'Too many event streams' });
     return;
   }
+  req.setTimeout(0);
+  res.setTimeout(0);
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
     'Cache-Control': 'no-cache, no-transform',
