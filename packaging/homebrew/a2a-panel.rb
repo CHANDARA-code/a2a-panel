@@ -27,4 +27,12 @@ cask "a2a-panel" do
     "~/Library/Caches/io.github.chandara-code.a2a-panel",
     "~/Library/Preferences/io.github.chandara-code.a2a-panel.plist",
   ]
+
+  caveats <<~EOS
+    If macOS Gatekeeper warns about an unsigned app, run once:
+      xattr -dr com.apple.quarantine "#{appdir}/A2A Panel.app"
+
+    Verify your local CLI setup anytime with:
+      a2a-panel doctor
+  EOS
 end

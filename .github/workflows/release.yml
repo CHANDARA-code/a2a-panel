@@ -168,6 +168,55 @@ jobs:
             process.stdout.write((end === -1 ? rest : rest.slice(0, end)).trim() + "\n");
           ' "${GITHUB_REF_NAME#v}" > notes.md
           gh release create "${GITHUB_REF_NAME}" release-artifacts/* --verify-tag --notes-file notes.md --title "${GITHUB_REF_NAME}" ${flags}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: homebrew-cask
+          path: release-artifacts/a2a-panel.rb
+          if-no-files-found: error
+
+  homebrew-tap:
+    needs: [build, github-release]
+    runs-on: ubuntu-latest
+    env:
+      HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+      PRERELEASE: ${{ needs.build.outputs.prerelease }}
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - name: Check for Homebrew tap token
+        id: token
+        run: |
+          if [ -z "${HOMEBREW_TAP_TOKEN}" ]; then
+            echo "HOMEBREW_TAP_TOKEN is not set; skipping automatic Homebrew tap update."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/download-artifact@v4
+        if: steps.token.outputs.present == 'true'
+        with:
+          name: homebrew-cask
+      - name: Publish cask to CHANDARA-code/homebrew-tap
+        if: steps.token.outputs.present == 'true'
+        run: |
+          git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/CHANDARA-code/homebrew-tap.git" tap
+          mkdir -p tap/Casks
+          if [ "${PRERELEASE}" = "true" ]; then
+            sed 's/^cask "a2a-panel"/cask "a2a-panel-beta"/' a2a-panel.rb > tap/Casks/a2a-panel-beta.rb
+            target="Casks/a2a-panel-beta.rb"
+          else
+            cp a2a-panel.rb tap/Casks/a2a-panel.rb
+            target="Casks/a2a-panel.rb"
+          fi
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "${target}"
+          if git diff --cached --quiet; then
+            echo "Homebrew cask unchanged; skipping commit."
+          else
+            git commit -m "chore(cask): update ${target} to v${VERSION}"
+            git push origin HEAD:main
+          fi
 
   npm-publish:
     needs: [build, github-release]

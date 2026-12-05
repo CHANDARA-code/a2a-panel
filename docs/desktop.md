@@ -13,11 +13,14 @@
 
 ### macOS (Homebrew)
 
-Install from a GitHub release using the included Homebrew Cask formula (`packaging/homebrew/a2a-panel.rb`):
+Install directly from the official Homebrew Tap (`CHANDARA-code/homebrew-tap`):
 
 ```bash
-# From a release artifact or tap:
-brew install --cask packaging/homebrew/a2a-panel.rb
+# Stable release:
+brew install --cask --no-quarantine CHANDARA-code/tap/a2a-panel
+
+# Beta / release candidate:
+brew install --cask --no-quarantine CHANDARA-code/tap/a2a-panel-beta
 ```
 
 This installs **A2A Panel.app** into `/Applications`, ensures `node` is installed, and links the `a2a-panel` CLI into your `PATH`.
