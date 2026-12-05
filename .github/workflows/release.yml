@@ -14,8 +14,8 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -37,12 +37,12 @@ jobs:
       - run: npm test
       - name: Pack
         run: npm pack --ignore-scripts
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: package
           path: '*.tgz'
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: panel-dist
           path: panel/dist
@@ -72,11 +72,11 @@ jobs:
             artifact: desktop-windows-x64
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: panel-dist
           path: panel/dist
@@ -112,9 +112,9 @@ jobs:
           while IFS= read -r -d '' f; do
             base="$(basename "$f" | tr ' ' '.')"
             cp "$f" "dist-release/${base}"
-          done < <(find "desktop/target/${{ matrix.target }}/release/bundle" -type f \( -name '*.dmg' -o -name '*.deb' -o -name '*.AppImage' -o -name '*.exe' -o -name '*.msi' \) -print0)
+          done < <(find "desktop/target/${{ matrix.target }}/release/bundle" -type f \( -name '*.dmg' -o -name '*.deb' -o -name '*.AppImage' -o -name '*.exe' -o -name '*.msi' \) ! -name 'linuxdeploy*' -print0)
           ls -lh dist-release/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.artifact }}
           path: dist-release/*
@@ -128,16 +128,16 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: desktop-*
           path: release-artifacts
           merge-multiple: true
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: package
           path: release-artifacts
@@ -168,7 +168,7 @@ jobs:
             --installer "${win_exe}" \
             --out ./a2a-panel-scoop.json
       - name: Attest build provenance (Sigstore / GitHub Artifact Attestations)
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: release-artifacts/*
       - name: Create the GitHub release
@@ -189,7 +189,7 @@ jobs:
             process.stdout.write((end === -1 ? rest : rest.slice(0, end)).trim() + "\n");
           ' "${GITHUB_REF_NAME#v}" > notes.md
           gh release create "${GITHUB_REF_NAME}" release-artifacts/* --verify-tag --notes-file notes.md --title "${GITHUB_REF_NAME}" ${flags}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: homebrew-cask
           path: release-artifacts/a2a-panel.rb
@@ -212,7 +212,7 @@ jobs:
           else
             echo "present=true" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: steps.token.outputs.present == 'true'
         with:
           name: homebrew-cask
@@ -258,12 +258,12 @@ jobs:
           else
             echo "present=true" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         if: steps.token.outputs.present == 'true'
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: steps.token.outputs.present == 'true'
         with:
           name: package
