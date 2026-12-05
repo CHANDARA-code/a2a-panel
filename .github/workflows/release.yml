@@ -90,8 +90,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop -> target
-      - name: Install tauri-cli
-        run: cargo install tauri-cli --version "^2" --locked
+      - name: Install Tauri CLI (prebuilt native binary)
+        run: npm install -g @tauri-apps/cli@^2
       - name: Stage desktop backend resources
         run: node scripts/prepare-desktop-bundle.js
       - name: Run Rust unit tests
@@ -104,7 +104,7 @@ jobs:
           if [ "${{ needs.build.outputs.prerelease }}" = "true" ] && [ "${{ matrix.os }}" = "windows-latest" ]; then
             BUNDLES="nsis"
           fi
-          cargo tauri build --target ${{ matrix.target }} --bundles "${BUNDLES}"
+          tauri build --target ${{ matrix.target }} --bundles "${BUNDLES}"
       - name: Collect installers
         shell: bash
         run: |
@@ -134,12 +134,18 @@ jobs:
           node-version: 22
       - uses: actions/download-artifact@v4
         with:
+          pattern: desktop-*
           path: release-artifacts
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: package
+          path: release-artifacts
       - name: Generate SHA256SUMS, Homebrew Cask, and Windows Scoop Manifest
         run: |
           cd release-artifacts
-          sha256sum * > SHA256SUMS.txt
+          find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -printf '%P\n' | sort | xargs sha256sum > ../SHA256SUMS.txt
+          mv ../SHA256SUMS.txt ./SHA256SUMS.txt
           arm_dmg="$(ls *aarch64*.dmg 2>/dev/null | head -n1 || true)"
           x64_dmg="$(ls *x64*.dmg 2>/dev/null | head -n1 || true)"
           win_exe="$(ls *x64-setup.exe 2>/dev/null | head -n1 || true)"
