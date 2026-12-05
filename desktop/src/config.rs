@@ -141,7 +141,13 @@ impl DesktopConfig {
 
         // Common global npm paths on Windows.
         if let Some(appdata) = env::var_os("APPDATA").map(PathBuf::from) {
-            candidates.push(appdata.join("npm").join("node_modules").join("a2a-panel").join("server.js"));
+            candidates.push(
+                appdata
+                    .join("npm")
+                    .join("node_modules")
+                    .join("a2a-panel")
+                    .join("server.js"),
+            );
         }
 
         candidates.into_iter().find(|path| path.is_file())
