@@ -10,7 +10,10 @@ fn main() {
         .ok()
         .map(|bytes| {
             let digest = Sha256::digest(&bytes);
-            digest.iter().map(|b| format!("{b:02x}")).collect::<String>()
+            digest
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
         })
         .unwrap_or_default();
 
