@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "a2a-panel-desktop"
-version = "0.5.2"
+version = "0.6.0-rc.1"
 dependencies = [
  "serde",
  "serde_json",

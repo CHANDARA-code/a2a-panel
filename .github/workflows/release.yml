@@ -98,12 +98,21 @@ jobs:
         run: cargo test --manifest-path desktop/Cargo.toml
       - name: Build Tauri bundles
         working-directory: desktop
-        run: cargo tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+        shell: bash
+        run: |
+          BUNDLES="${{ matrix.bundles }}"
+          if [ "${{ needs.build.outputs.prerelease }}" = "true" ] && [ "${{ matrix.os }}" = "windows-latest" ]; then
+            BUNDLES="nsis"
+          fi
+          cargo tauri build --target ${{ matrix.target }} --bundles "${BUNDLES}"
       - name: Collect installers
         shell: bash
         run: |
           mkdir -p dist-release
-          find "desktop/target/${{ matrix.target }}/release/bundle" -type f \( -name '*.dmg' -o -name '*.deb' -o -name '*.AppImage' -o -name '*.exe' -o -name '*.msi' \) -exec cp {} dist-release/ \;
+          while IFS= read -r -d '' f; do
+            base="$(basename "$f" | tr ' ' '.')"
+            cp "$f" "dist-release/${base}"
+          done < <(find "desktop/target/${{ matrix.target }}/release/bundle" -type f \( -name '*.dmg' -o -name '*.deb' -o -name '*.AppImage' -o -name '*.exe' -o -name '*.msi' \) -print0)
           ls -lh dist-release/
       - uses: actions/upload-artifact@v4
         with:

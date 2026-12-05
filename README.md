@@ -1,7 +1,13 @@
-# a2a-panel
+<p align="center">
+  <img src="desktop/icons/icon.png" alt="A2A Panel logo" width="96" height="96" />
+</p>
 
-[![npm version](https://img.shields.io/npm/v/a2a-panel?logo=npm&color=cb3837)](https://www.npmjs.com/package/a2a-panel)
-[![npm downloads](https://img.shields.io/npm/dm/a2a-panel?logo=npm&color=cb3837)](https://www.npmjs.com/package/a2a-panel)
+<h1 align="center">a2a-panel</h1>
+
+<p align="center">
+  <a href="https://www.npmjs.com/package/a2a-panel"><img src="https://img.shields.io/npm/v/a2a-panel?logo=npm&color=cb3837" alt="npm version" /></a>
+  <a href="https://www.npmjs.com/package/a2a-panel"><img src="https://img.shields.io/npm/dm/a2a-panel?logo=npm&color=cb3837" alt="npm downloads" /></a>
+</p>
 
 Delegate coding work from **Claude Code** to a team of **Google Antigravity** (`agy`) specialists, or to teams that mix Antigravity, Claude Code and Codex accounts, and watch and control it from a web panel or from Telegram.
 

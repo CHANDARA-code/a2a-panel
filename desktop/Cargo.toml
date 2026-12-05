@@ -1,6 +1,6 @@
 [package]
 name = "a2a-panel-desktop"
-version = "0.5.2"
+version = "0.6.0-rc.1"
 description = "Lightweight native desktop wrapper for a2a-panel"
 authors = ["leavchandara"]
 license = "MIT"
