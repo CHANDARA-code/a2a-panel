@@ -4,6 +4,12 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-05
+
+### Added
+
+- README: added a "Usage: long-running orchestration" guide showing how to run a `TASKS.md` backlog across multiple accounts with usage-limit scheduling and a stop time, plus npm version and downloads badges.
+
 ## [0.5.1] - 2026-12-01
 
 ### Changed

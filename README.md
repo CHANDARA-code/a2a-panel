@@ -65,6 +65,31 @@ a2a-panel dashboard           # opens http://127.0.0.1:5188/dashboard
 a2a-panel usage               # token usage per role and account
 ```
 
+## Usage: long-running orchestration
+
+For a backlog of work, keep the tasks in a `TASKS.md` file in your project, then open Claude Code or Antigravity (the VS Code extension or the terminal) in that project and give the leader one prompt like this:
+
+```text
+Please go ahead with TASKS.md!
+Continue with orchestration for me, do not ask me to say continue!
+Use a2a-panel as much as possible!
+Notes:
+- claude-0 to claude-N use Opus 5.5, medium effort
+- agy-0 to agy-N use 3.8 Flash, high effort
+- When a claude or agy account reaches its usage limit, set a scheduler to resume
+  once the limit resets, and continue our tasks in parallel as much as possible
+- Pause all tasks around 9:00 PM, 27 Oct 2026
+```
+
+Adjust it to your setup:
+
+- **Account names**: use the names shown on the panel's Accounts page or by `a2a_list_accounts` (for example `claude`, `claude-2`, `agy`, `agy-2`). Leave out a CLI you don't want used, for example "do not use agy".
+- **Models and effort**: pick per account family; the leader passes them on when it dispatches.
+- **Usage limits**: the leader can check `a2a_account_usage`, move work to accounts with quota left, and schedule a wake-up for the reset time of the limited ones.
+- **Stop time**: give a date and time when the leader should pause everything, so work doesn't run on unattended.
+
+Watch progress in the panel (`a2a-panel dashboard`) or from Telegram, and cancel any task there.
+
 ## How it works
 
 ```
