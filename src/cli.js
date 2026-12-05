@@ -514,11 +514,21 @@ async function handleAccounts(args) {
     }
     if (sub === 'services') {
       const { listServices } = require('./api-services');
+      const all = listServices();
+      const cloud = all.filter((s) => s.category !== 'gateway');
+      const gateways = all.filter((s) => s.category === 'gateway');
       console.log('\nAPI services for "a2a-panel accounts add <id> --service <service>":\n');
-      for (const service of listServices()) {
-        console.log(`${service.id.padEnd(18)} ${service.name.padEnd(40)} runs with ${providers.PROVIDERS[service.engine].name}${service.region !== 'Global' && service.region !== 'Any' ? ` (${service.region})` : ''}`);
+      console.log('Cloud API providers:');
+      for (const service of cloud) {
+        console.log(`${service.id.padEnd(20)} ${service.name.padEnd(40)} runs with ${providers.PROVIDERS[service.engine].name}${service.region !== 'Global' && service.region !== 'Any' ? ` (${service.region})` : ''}`);
       }
-      console.log('\nPipe the key in, for example: printf %s "$DEEPSEEK_KEY" | a2a-panel accounts add deepseek-1 --service deepseek\n');
+      console.log('\nLocal routers & open-source gateways (Free Claude Code, 9Router, LiteLLM, Ollama, …):');
+      for (const service of gateways) {
+        const extra = [service.baseUrl || 'custom URL', service.keyOptional ? 'key optional' : null].filter(Boolean).join(', ');
+        console.log(`${service.id.padEnd(20)} ${service.name.padEnd(40)} runs with ${providers.PROVIDERS[service.engine].name} (${extra})`);
+      }
+      console.log('\nPipe the key in, for example: printf %s "$DEEPSEEK_KEY" | a2a-panel accounts add deepseek-1 --service deepseek');
+      console.log('Or add a local gateway:       a2a-panel accounts add fcc-1 --service free-claude-code\n');
       return;
     }
     if (sub === 'add' || sub === 'key') {
@@ -534,13 +544,17 @@ async function handleAccounts(args) {
         }
       }
       if (sub === 'key' || options.service) {
+        const apiServices = require('./api-services');
+        const svc = options.service ? apiServices.getService(options.service) : null;
         const key = process.stdin.isTTY ? (process.env.A2A_API_KEY || '') : fs.readFileSync(0, 'utf-8').trim();
-        if (!key && sub === 'add') throw new Error('Pipe the API key in (printf %s "$KEY" | a2a-panel accounts add ...) or set A2A_API_KEY');
+        if (!key && sub === 'add' && !(svc && svc.keyOptional)) {
+          throw new Error('Pipe the API key in (printf %s "$KEY" | a2a-panel accounts add ...) or set A2A_API_KEY');
+        }
         const account = sub === 'add'
           ? accounts.createAccount({ id, provider: options.provider, label: options.label, model: options.model, apiKey: { service: options.service, key, baseUrl: options.baseUrl, fastModel: options.fastModel } })
           : accounts.setApiKey(id, { key: key || undefined, baseUrl: options.baseUrl, fastModel: options.fastModel, model: options.model });
         const checked = await accounts.checkAccount(account.id);
-        console.log(`${sub === 'add' ? 'Created' : 'Updated'} API key account "${checked.id}" (${require('./api-services').getService(checked.apiKey.service).name}, runs with ${providers.PROVIDERS[checked.provider].name}): ${checked.status.detail}`);
+        console.log(`${sub === 'add' ? 'Created' : 'Updated'} API key account "${checked.id}" (${apiServices.getService(checked.apiKey.service).name}, runs with ${providers.PROVIDERS[checked.provider].name}): ${checked.status.detail}`);
         return;
       }
       if (!options.provider) throw new Error('--provider is required (agy, claude, codex), or --service for an API key account');

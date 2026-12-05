@@ -1,4 +1,5 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Component, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ErrorInfo, ReactNode } from "react";
 import {
   Alert,
   App as AntApp,
@@ -16,9 +17,10 @@ import {
   Typography,
   theme,
 } from "antd";
-import { CloudDownloadOutlined, MoonOutlined, PlusOutlined, ReloadOutlined, SettingOutlined, SunOutlined, ThunderboltOutlined } from "@ant-design/icons";
+import { CloudDownloadOutlined, DesktopOutlined, MoonOutlined, PlusOutlined, ReloadOutlined, SettingOutlined, SunOutlined } from "@ant-design/icons";
 import { api } from "./api";
 import type { DispatchInput, Task, VersionInfo } from "./api";
+import { isDesktopApp } from "./desktop";
 import { formatUptime } from "./format";
 import { useServerConnection, useServerEvent } from "./events";
 import { darkAntdTheme, lightAntdTheme, useTheme } from "./theme";
@@ -100,7 +102,9 @@ function Panel() {
       const removed = new Set(data.removed ?? []);
       setRawTasks((current) => {
         const kept = (current ?? []).filter((task) => !removed.has(task.id) && !changed.has(task.id));
-        return [...data.tasks, ...kept].sort((a, b) => String(b.startedAt ?? "").localeCompare(String(a.startedAt ?? "")));
+        return [...data.tasks, ...kept]
+          .sort((a, b) => String(b.startedAt ?? "").localeCompare(String(a.startedAt ?? "")))
+          .slice(0, 200);
       });
     }
     setTasksLoading(false);
@@ -237,13 +241,35 @@ function Panel() {
         }}
       >
         <Flex align="center" gap={10} style={{ minWidth: 0 }}>
-          <ThunderboltOutlined style={{ fontSize: 22, color: token.colorPrimary }} />
+          <svg aria-hidden="true" viewBox="0 0 512 512" width="28" height="28" style={{ flexShrink: 0, display: "block" }}>
+            <defs>
+              <linearGradient id="a2a-hdr-bg" x1="256" y1="0" x2="256" y2="512" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stopColor="#D46F49" />
+                <stop offset="100%" stopColor="#983E20" />
+              </linearGradient>
+              <mask id="a2a-hdr-cut">
+                <rect width="512" height="512" fill="#FFFFFF" />
+                <circle cx="185" cy="284" r="46" fill="#000000" />
+                <circle cx="327" cy="284" r="46" fill="#000000" />
+              </mask>
+            </defs>
+            <rect width="512" height="512" rx="118" fill="url(#a2a-hdr-bg)" />
+            <path d="M225 116 H287 L406 398 H347 L256 182 L165 398 H106 Z" fill="#FAF9F5" mask="url(#a2a-hdr-cut)" />
+            <rect x="185" y="271" width="142" height="26" rx="13" fill="#FAF9F5" />
+            <circle cx="185" cy="284" r="35" fill="#FAF9F5" />
+            <circle cx="327" cy="284" r="35" fill="#FAF9F5" />
+          </svg>
           <Typography.Title level={4} style={{ margin: 0, whiteSpace: "nowrap" }}>
             {isMobile ? "A2A" : "A2A Task Panel"}
           </Typography.Title>
           {!isMobile && (
             <Tag color={offline ? "error" : "success"} style={{ marginInlineStart: 4 }}>
               {offline ? "Offline" : `Online${uptimeText ? ` · up ${uptimeText}` : ""}`}
+            </Tag>
+          )}
+          {!isMobile && isDesktopApp() && (
+            <Tag icon={<DesktopOutlined />} color="processing" style={{ marginInlineStart: 0 }}>
+              Desktop
             </Tag>
           )}
           {!isMobile && <div style={{ marginInlineStart: 12 }}>{viewSwitch}</div>}
@@ -396,12 +422,49 @@ function Panel() {
   );
 }
 
+class PanelErrorBoundary extends Component<{ children: ReactNode }, { hasError: boolean; message: string }> {
+  state = { hasError: false, message: "" };
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, message: error?.message || "Unexpected rendering error" };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error("[A2A Panel] UI error boundary caught:", error, info.componentStack);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <Flex vertical align="center" justify="center" gap={12} style={{ minHeight: "100dvh", padding: 24 }}>
+          <Alert
+            type="error"
+            showIcon
+            message="A2A Panel recovered from a display error"
+            description={this.state.message}
+            style={{ maxWidth: 480, width: "100%" }}
+          />
+          <Flex gap={8}>
+            <Button type="primary" onClick={() => this.setState({ hasError: false, message: "" })}>
+              Try again
+            </Button>
+            <Button onClick={() => window.location.reload()}>Reload panel</Button>
+          </Flex>
+        </Flex>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function App() {
   const { mode } = useTheme();
   return (
     <ConfigProvider theme={mode === "dark" ? darkAntdTheme : lightAntdTheme}>
       <AntApp>
-        <Panel />
+        <PanelErrorBoundary>
+          <Panel />
+        </PanelErrorBoundary>
       </AntApp>
     </ConfigProvider>
   );

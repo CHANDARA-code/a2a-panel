@@ -4,6 +4,15 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.6.0-rc.1] - 2026-12-05
+
+### Added
+
+- **Lightweight Native Desktop App (Rust + Tauri v2)**: tiny installers (`~3–4.4 MB` binary) for macOS (Apple Silicon & Intel `.dmg` + Homebrew Cask), Ubuntu (`.deb` / `.AppImage`), and Windows (`.exe` NSIS installer + Scoop manifest), with system tray menu, native branding, and bundled local backend.
+- **Open-Source Routers & Local Gateways**: first-class support in Web, Desktop, and CLI for Free Claude Code, 9Router (Claude Code & Codex), Claude Code Router, LiteLLM, Ollama, and custom Anthropic/OpenAI endpoints with live `/v1/models` endpoint probing (`POST /api/api-services/probe`).
+- **OWASP Top 10 Desktop & Server Hardening**: compile-time SHA-256 tamper protection of all bundled backend files on every startup, Sigstore build provenance attestations, `SHA256SUMS.txt` release checksums, WebView origin/navigation guards, dynamic-linker env stripping (`NODE_OPTIONS`/`LD_PRELOAD`/`DYLD_*`), SSRF cloud-metadata blocking, rotating owner-only security audit log, and CI `npm audit` + `cargo-audit` (RustSec).
+- **1,000-Account & 24/7 Stability**: 24/7 Rust desktop watchdog with automatic backend crash recovery, bounded task/cache memory (`pruneCompletedTasks`, `usage.jsonl` 90-day auto-rotation, FIFO cache caps), $O(N + M)$ pre-indexed usage aggregation, concurrency-capped account checks, dead SSE client reaping, React `ErrorBoundary`, exponential-backoff SSE sleep/wake recovery, and search + pagination in Accounts and Usage views.
+
 ## [0.5.2] - 2026-12-05
 
 ### Added

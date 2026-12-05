@@ -1,6 +1,6 @@
 {
   "name": "a2a-panel",
-  "version": "0.5.2",
+  "version": "0.6.0-rc.1",
   "description": "Delegate coding work from Claude Code to teams of Antigravity, Claude Code and Codex agents, with a web panel, Telegram remote control, token usage tracking and safe process control.",
   "author": "leavchandara",
   "repository": {
@@ -21,9 +21,15 @@
     "node": ">=18"
   },
   "scripts": {
-    "test": "node --test test/server.test.js test/accounts.test.js test/teams.test.js test/usage.test.js test/provider-icons.test.js test/events.test.js test/updates.test.js test/team-templates.test.js test/settings.test.js test/telegram.test.js test/api-keys.test.js",
+    "test": "node --test test/server.test.js test/accounts.test.js test/teams.test.js test/usage.test.js test/provider-icons.test.js test/events.test.js test/updates.test.js test/team-templates.test.js test/settings.test.js test/telegram.test.js test/api-keys.test.js test/gateways.test.js test/release-readiness.test.js test/stress-scale.test.js",
+    "test:ui": "npm --prefix panel run test",
+    "test:desktop": "cargo test --manifest-path desktop/Cargo.toml",
+    "test:all": "npm run check && npm test && npm run test:ui && npm run test:desktop",
     "check": "node scripts/check-consistency.js",
     "build:panel": "npm --prefix panel ci && npm --prefix panel run build",
+    "build:desktop:prepare": "npm --prefix panel run build && node scripts/prepare-desktop-bundle.js",
+    "build:desktop": "npm run build:desktop:prepare && cargo build --release --manifest-path desktop/Cargo.toml",
+    "dev:desktop": "npm --prefix panel run build && cargo run --manifest-path desktop/Cargo.toml",
     "prepack": "npm run build:panel"
   },
   "files": [

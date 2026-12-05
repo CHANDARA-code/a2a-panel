@@ -44,10 +44,13 @@ const MIME_TYPES = {
 
 const PAGE_HEADERS = {
   'Content-Security-Policy':
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
-  'Referrer-Policy': 'no-referrer'
+  'Referrer-Policy': 'no-referrer',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Resource-Policy': 'same-origin'
 };
 
 function sendJson(res, status, body) {
@@ -192,6 +195,7 @@ function toSummary(task) {
 
 const summaryCache = new Map();
 const RUNNING_SUMMARY_TTL_MS = 1000;
+const MAX_SUMMARY_CACHE = MAX_TASKS * 2;
 
 function cachedSummary(id, names) {
   const stat = fs.statSync(path.join(LOGS_DIR, `${id}.log`));
@@ -199,6 +203,10 @@ function cachedSummary(id, names) {
   const hit = summaryCache.get(id);
   if (hit && hit.key === key && (hit.summary.status !== 'running' || Date.now() - hit.at < RUNNING_SUMMARY_TTL_MS)) return hit.summary;
   const summary = toSummary(parseLog(id));
+  if (summaryCache.size >= MAX_SUMMARY_CACHE) {
+    const oldest = summaryCache.keys().next().value;
+    if (oldest !== undefined) summaryCache.delete(oldest);
+  }
   summaryCache.set(id, { key, summary, at: Date.now() });
   return summary;
 }
@@ -898,16 +906,24 @@ let lastTeamsStamp = '';
 let pingTicks = 0;
 
 function writeClient(res, payload) {
-  if (res.writableEnded || res.destroyed) return;
+  if (res.writableEnded || res.destroyed) return false;
   try {
     res.write(payload);
-  } catch (err) {}
+    return true;
+  } catch (err) {
+    return false;
+  }
 }
 
 function broadcastRaw(payload) {
-  for (const client of eventClients) {
-    writeClient(client.res, payload);
+  let removed = false;
+  for (const client of [...eventClients]) {
+    if (!writeClient(client.res, payload)) {
+      eventClients.delete(client);
+      removed = true;
+    }
   }
+  if (removed) syncWatcher();
 }
 
 function broadcastEvent(name, data) {
@@ -954,7 +970,10 @@ function sendLogChunk(client, always = false) {
   }
   if (!always && !chunk.reset && !chunk.text) return;
   client.next = chunk.next;
-  writeClient(client.res, `id: ${chunk.next}\nevent: log\ndata: ${JSON.stringify(chunk)}\n\n`);
+  if (!writeClient(client.res, `id: ${chunk.next}\nevent: log\ndata: ${JSON.stringify(chunk)}\n\n`)) {
+    logClients.delete(client);
+    syncWatcher();
+  }
 }
 
 function handleLogStream(req, res, id, query) {
@@ -962,6 +981,8 @@ function handleLogStream(req, res, id, query) {
   if (logClients.size >= 16) return sendJson(res, 503, { error: 'Too many log streams' });
   const lastEventId = req.headers['last-event-id'];
   const from = Number(lastEventId !== undefined && lastEventId !== '' ? lastEventId : query.get('from'));
+  req.setTimeout(0);
+  res.setTimeout(0);
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
     'Cache-Control': 'no-cache, no-transform',
@@ -971,12 +992,17 @@ function handleLogStream(req, res, id, query) {
   writeClient(res, 'retry: 3000\n\n');
   const client = { id, res, next: from };
   sendLogChunk(client, true);
+  if (res.writableEnded || res.destroyed) return;
   logClients.add(client);
   syncWatcher();
-  res.on('close', () => {
+  const cleanup = () => {
+    if (!logClients.has(client)) return;
     logClients.delete(client);
     syncWatcher();
-  });
+  };
+  req.on('close', cleanup);
+  res.on('close', cleanup);
+  res.on('error', cleanup);
 }
 
 function getUsageStamp() {
@@ -1046,7 +1072,7 @@ function watcherTick() {
     if (changed.length) telegram.tasksChanged(changed);
   }
 
-  for (const client of logClients) sendLogChunk(client);
+  for (const client of [...logClients]) sendLogChunk(client);
 
   const currentUsageStamp = getUsageStamp();
   if (currentUsageStamp !== lastUsageStamp) {
@@ -1115,6 +1141,8 @@ function handleEvents(req, res) {
     sendJson(res, 503, { error: 'Too many event streams' });
     return;
   }
+  req.setTimeout(0);
+  res.setTimeout(0);
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
     'Cache-Control': 'no-cache, no-transform',
@@ -1291,6 +1319,34 @@ async function handle(req, res, pathname, { token }) {
 
   if (method === 'GET' && pathname === '/api/api-services') {
     sendJson(res, 200, { services: apiServices.listServices() });
+    return true;
+  }
+
+  if (method === 'POST' && pathname === '/api/api-services/probe') {
+    try {
+      const body = await readJson(req);
+      const service = apiServices.getService(body && body.service);
+      if (!service) {
+        sendJson(res, 400, { error: `Unknown API service "${body && body.service}"` });
+        return true;
+      }
+      const normalized = accounts.validBaseUrl(body.baseUrl, service);
+      const effectiveBase = normalized || service.baseUrl;
+      const key = typeof body.key === 'string' ? body.key.trim() : '';
+      const result = await apiServices.probeEndpoint({ service, baseUrl: effectiveBase, key });
+      const models = result.models.filter((model) => providers.MODEL_PATTERN.test(model.id));
+      sendJson(res, 200, {
+        reachable: result.reachable,
+        state: result.state,
+        detail: result.detail,
+        url: result.url,
+        latencyMs: result.latencyMs ?? null,
+        models
+      });
+    } catch (err) {
+      const code = err instanceof accounts.AccountError ? err.code : (err.message === 'Payload too large' || err.message === 'Invalid JSON' ? 400 : 500);
+      sendJson(res, code, { error: err.message });
+    }
     return true;
   }
 

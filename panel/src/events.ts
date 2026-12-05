@@ -5,10 +5,12 @@ type ConnectionState = {
   failed: boolean;
 };
 
-const RECONNECT_MS = 5000;
+const BASE_RECONNECT_MS = 1000;
+const MAX_RECONNECT_MS = 15000;
 
 let eventSource: EventSource | null = null;
 let reconnectTimer: number | null = null;
+let reconnectAttempts = 0;
 let subscribersCount = 0;
 let connectionState: ConnectionState = {
   connected: false,
@@ -40,24 +42,34 @@ function closeEventSource() {
   }
 }
 
+function scheduleReconnect() {
+  clearReconnect();
+  if (subscribersCount <= 0 || document.hidden) return;
+  const delay = Math.min(MAX_RECONNECT_MS, BASE_RECONNECT_MS * 2 ** Math.min(reconnectAttempts, 4));
+  reconnectAttempts += 1;
+  reconnectTimer = window.setTimeout(() => {
+    reconnectTimer = null;
+    openEventSource();
+  }, delay);
+}
+
 function openEventSource() {
   if (eventSource || subscribersCount <= 0 || document.hidden) return;
   const source = new EventSource("/api/events");
   eventSource = source;
 
   source.onopen = () => {
+    reconnectAttempts = 0;
     setConnection({ connected: true, failed: false });
   };
 
   source.onerror = () => {
     setConnection({ connected: false, failed: true });
-    if (source.readyState === EventSource.CLOSED && eventSource === source) {
-      eventSource = null;
-      clearReconnect();
-      reconnectTimer = window.setTimeout(() => {
-        reconnectTimer = null;
-        openEventSource();
-      }, RECONNECT_MS);
+    if (eventSource === source) {
+      if (source.readyState === EventSource.CLOSED) {
+        eventSource = null;
+        scheduleReconnect();
+      }
     }
   };
 
@@ -72,6 +84,15 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     closeEventSource();
   } else {
+    reconnectAttempts = 0;
+    openEventSource();
+  }
+});
+
+window.addEventListener("online", () => {
+  if (!document.hidden && subscribersCount > 0 && (!eventSource || connectionState.failed)) {
+    closeEventSource();
+    reconnectAttempts = 0;
     openEventSource();
   }
 });

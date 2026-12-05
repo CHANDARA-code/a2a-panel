@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, App as AntApp, Button, Card, Collapse, Dropdown, Empty, Flex, Form, Input, Modal, Select, Skeleton, Tag, Tooltip, Typography, theme } from "antd";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Alert, App as AntApp, Button, Card, Collapse, Dropdown, Empty, Flex, Form, Input, Modal, Pagination, Select, Skeleton, Tag, Tooltip, Typography, theme } from "antd";
 import type { MenuProps } from "antd";
-import { DeleteOutlined, EditOutlined, KeyOutlined, LoginOutlined, LogoutOutlined, MoreOutlined, PictureOutlined, PlusOutlined, ReloadOutlined } from "@ant-design/icons";
+import { ApiOutlined, DeleteOutlined, EditOutlined, KeyOutlined, LoginOutlined, LogoutOutlined, MoreOutlined, PictureOutlined, PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import { accountDisplayName, accountEmail, api } from "../api";
 import type { Account, LoginSession, Provider, ProviderId } from "../api";
 import { useServerEvent } from "../events";
@@ -12,6 +12,7 @@ import { AvatarModal } from "./AvatarModal";
 import { ModelSelect } from "./ModelSelect";
 import { ProviderIcon } from "./ProviderIcon";
 import { ApiKeyModal } from "./ApiKeyModal";
+import type { ApiKeyModalMode } from "./ApiKeyModal";
 import { ServiceLogo } from "./ServiceLogo";
 
 interface AccountsViewProps {
@@ -49,6 +50,10 @@ interface PendingAccountInfo {
   method?: string;
 }
 
+const PAGE_SIZE = 24;
+const AUTO_CHECK_LIMIT = 6;
+const AUTO_CHECK_CONCURRENCY = 2;
+
 export function AccountsView({ isMobile }: AccountsViewProps) {
   const { token } = theme.useToken();
   const { message, modal } = AntApp.useApp();
@@ -74,7 +79,9 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
   const [loggingOutIds, setLoggingOutIds] = useState<Set<string>>(new Set());
   const [deletingIds, setDeletingIds] = useState<Set<string>>(new Set());
   const [avatarAccount, setAvatarAccount] = useState<Account | null>(null);
-  const [apiKeyTarget, setApiKeyTarget] = useState<{ account: Account | null } | null>(null);
+  const [apiKeyTarget, setApiKeyTarget] = useState<{ account: Account | null; mode?: ApiKeyModalMode } | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [pageByProvider, setPageByProvider] = useState<Record<ProviderId, number>>({ agy: 1, claude: 1, codex: 1 });
 
   const refresh = useCallback(async () => {
     try {
@@ -97,18 +104,46 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
   useEffect(() => {
     if (autoChecked.current || loading || accounts.length === 0) return;
     autoChecked.current = true;
-    const unchecked = accounts.filter((a) => !a.status?.checkedAt);
+    // Cap automatic background checks to prevent request/process storms with 1,000+ accounts.
+    const unchecked = accounts.filter((a) => !a.status?.checkedAt).slice(0, AUTO_CHECK_LIMIT);
     if (unchecked.length === 0) return;
+    let cancelled = false;
     setCheckingIds((prev) => new Set([...prev, ...unchecked.map((a) => a.id)]));
-    Promise.allSettled(unchecked.map((a) => api.checkAccount(a.id))).then(() => {
-      setCheckingIds((prev) => {
-        const next = new Set(prev);
-        unchecked.forEach((a) => next.delete(a.id));
-        return next;
-      });
-      refresh();
-    });
+    const runBounded = async () => {
+      let cursor = 0;
+      const worker = async () => {
+        while (!cancelled && cursor < unchecked.length) {
+          const item = unchecked[cursor++];
+          try {
+            await api.checkAccount(item.id);
+          } catch {}
+          if (!cancelled) {
+            setCheckingIds((prev) => {
+              const next = new Set(prev);
+              next.delete(item.id);
+              return next;
+            });
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(AUTO_CHECK_CONCURRENCY, unchecked.length) }, () => worker()));
+      if (!cancelled) refresh();
+    };
+    runBounded();
+    return () => {
+      cancelled = true;
+    };
   }, [accounts, loading, refresh]);
+
+  const filteredAccounts = useMemo(() => {
+    const needle = searchQuery.trim().toLowerCase();
+    if (!needle) return accounts;
+    return accounts.filter((a) =>
+      [a.id, a.label, accountDisplayName(a), accountEmail(a) ?? "", a.model ?? "", a.apiKey?.serviceName ?? "", a.apiKey?.service ?? ""].some(
+        (field) => field.toLowerCase().includes(needle),
+      ),
+    );
+  }, [accounts, searchQuery]);
 
   const installedProviders = providers.filter((p) => p.installed);
 
@@ -493,14 +528,28 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
             Each account signs in separately and uses its own quota. Spread work across accounts: a leader plans, developers code.
           </Typography.Text>
         </div>
-        <Button
-          type="primary"
-          icon={<PlusOutlined />}
-          onClick={handleOpenAdd}
-          disabled={installedProviders.length === 0}
-        >
-          Add account
-        </Button>
+        <Flex gap={8} align="center" wrap>
+          {accounts.length > 12 && (
+            <Input.Search
+              allowClear
+              placeholder={`Search ${accounts.length} accounts…`}
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setPageByProvider({ agy: 1, claude: 1, codex: 1 });
+              }}
+              style={{ width: isMobile ? "100%" : 260 }}
+            />
+          )}
+          <Button
+            type="primary"
+            icon={<PlusOutlined />}
+            onClick={handleOpenAdd}
+            disabled={installedProviders.length === 0}
+          >
+            Add account
+          </Button>
+        </Flex>
       </Flex>
 
       {error && <Alert type="error" showIcon message={error} />}
@@ -515,13 +564,28 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
           loginMethods: ["terminal"],
           canLogout: false,
         };
-        const provAccounts = accounts.filter((a) => a.provider === pId);
+        const provAccounts = filteredAccounts.filter((a) => a.provider === pId);
+        const currentPage = Math.min(pageByProvider[pId] ?? 1, Math.max(1, Math.ceil(provAccounts.length / PAGE_SIZE)));
+        const pagedAccounts = provAccounts.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
         return (
           <Flex vertical gap={12} key={pId}>
-            <Flex align="center" gap={8}>
-              <ProviderIcon provider={prov} size={20} />
-              <Typography.Title level={5} style={{ margin: 0 }}>{prov.name}</Typography.Title>
+            <Flex align="center" justify="space-between" gap={8} wrap>
+              <Flex align="center" gap={8}>
+                <ProviderIcon provider={prov} size={20} />
+                <Typography.Title level={5} style={{ margin: 0 }}>{prov.name}</Typography.Title>
+                {provAccounts.length > 0 && <Tag style={{ marginInlineEnd: 0 }}>{provAccounts.length}</Tag>}
+              </Flex>
+              {provAccounts.length > PAGE_SIZE && (
+                <Pagination
+                  size="small"
+                  current={currentPage}
+                  pageSize={PAGE_SIZE}
+                  total={provAccounts.length}
+                  showSizeChanger={false}
+                  onChange={(page) => setPageByProvider((prev) => ({ ...prev, [pId]: page }))}
+                />
+              )}
             </Flex>
 
             {!prov.installed && (
@@ -536,7 +600,7 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
             {provAccounts.length === 0 ? (
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description={`No ${prov.name} accounts configured`}
+                description={searchQuery.trim() ? `No matching ${prov.name} accounts` : `No ${prov.name} accounts configured`}
                 style={{ margin: "8px 0 16px" }}
               />
             ) : (
@@ -547,7 +611,7 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
                   gap: 16,
                 }}
               >
-                {provAccounts.map((acc) => (
+                {pagedAccounts.map((acc) => (
                   <Card
                     key={acc.id}
                     size="small"
@@ -715,7 +779,7 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
             hoverable
             onClick={() => {
               setAddOpen(false);
-              setApiKeyTarget({ account: null });
+              setApiKeyTarget({ account: null, mode: "gateway" });
             }}
             role="button"
             tabIndex={0}
@@ -723,7 +787,36 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
               if (e.key === "Enter" || e.key === " ") {
                 e.preventDefault();
                 setAddOpen(false);
-                setApiKeyTarget({ account: null });
+                setApiKeyTarget({ account: null, mode: "gateway" });
+              }
+            }}
+            style={{ border: `1px solid ${token.colorBorderSecondary}` }}
+            styles={{ body: { padding: "16px 18px" } }}
+          >
+            <Flex align="center" gap={14}>
+              <ApiOutlined style={{ fontSize: 28, color: token.colorPrimary }} />
+              <div>
+                <Typography.Text strong style={{ fontSize: 16, display: "block" }}>Connect an open-source router or local proxy</Typography.Text>
+                <Typography.Text type="secondary" style={{ fontSize: 13 }}>
+                  Free Claude Code, 9Router, Claude Code Router, LiteLLM, Ollama and other local Anthropic or OpenAI-compatible gateways.
+                </Typography.Text>
+              </div>
+            </Flex>
+          </Card>
+
+          <Card
+            hoverable
+            onClick={() => {
+              setAddOpen(false);
+              setApiKeyTarget({ account: null, mode: "api-key" });
+            }}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                setAddOpen(false);
+                setApiKeyTarget({ account: null, mode: "api-key" });
               }
             }}
             style={{ border: `1px solid ${token.colorBorderSecondary}` }}
@@ -837,6 +930,7 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
         accounts={accounts}
         installed={installedProviders.map((p) => p.id)}
         isMobile={isMobile}
+        mode={apiKeyTarget?.mode ?? "api-key"}
         onClose={() => setApiKeyTarget(null)}
         onSaved={() => {
           setApiKeyTarget(null);

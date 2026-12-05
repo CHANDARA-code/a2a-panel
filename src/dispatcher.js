@@ -37,6 +37,29 @@ function getAgentCard() {
 }
 
 const activeTasks = new Map();
+const MAX_RETAINED_FINISHED_TASKS = 100;
+const FULL_OUTPUT_RETAINED_TASKS = 25;
+const COMPACT_OUTPUT_CHARS = 32000;
+
+function pruneCompletedTasks() {
+  const finishedIds = [];
+  for (const [id, rec] of activeTasks) {
+    if (rec && rec.status !== 'running') finishedIds.push(id);
+  }
+  const excess = finishedIds.length - MAX_RETAINED_FINISHED_TASKS;
+  for (let i = 0; i < excess; i++) {
+    activeTasks.delete(finishedIds[i]);
+  }
+  const remainingFinished = excess > 0 ? finishedIds.slice(excess) : finishedIds;
+  const compactCount = remainingFinished.length - FULL_OUTPUT_RETAINED_TASKS;
+  for (let i = 0; i < compactCount; i++) {
+    const rec = activeTasks.get(remainingFinished[i]);
+    if (rec && typeof rec.output === 'string' && rec.output.length > COMPACT_OUTPUT_CHARS) {
+      rec.output = rec.output.slice(-COMPACT_OUTPUT_CHARS);
+      rec.outputTruncated = true;
+    }
+  }
+}
 
 const TASK_ID_PATTERN = /^a2a_[\w-]+$/;
 const settings = require('./settings');
@@ -331,11 +354,67 @@ function recordUsage(taskRecord) {
   };
   try {
     fs.appendFileSync(USAGE_LOG, JSON.stringify(entry) + '\n');
+    rotateUsageLogIfNeeded();
   } catch (err) {}
 }
 
+const DEFAULT_USAGE_LOG_MAX_BYTES = 25 * 1024 * 1024;
+const USAGE_RETENTION_DAYS = 90;
+
+function rotateUsageLogIfNeeded() {
+  const maxBytes = Math.max(1024, Number(process.env.A2A_USAGE_LOG_MAX_BYTES) || DEFAULT_USAGE_LOG_MAX_BYTES);
+  let stat;
+  try {
+    stat = fs.statSync(USAGE_LOG);
+  } catch (err) {
+    return false;
+  }
+  if (stat.size <= maxBytes) return false;
+
+  try {
+    const raw = fs.readFileSync(USAGE_LOG, 'utf-8');
+    const lines = raw.split('\n').filter((l) => l.trim());
+    const cutoffMs = Date.now() - USAGE_RETENTION_DAYS * 86400000;
+    const recent = [];
+    const archived = [];
+    for (const line of lines) {
+      let atMs = NaN;
+      try {
+        const parsed = JSON.parse(line);
+        atMs = Date.parse(parsed.at || '');
+      } catch (err) {
+        continue;
+      }
+      if (!Number.isNaN(atMs) && atMs < cutoffMs) {
+        archived.push(line);
+      } else {
+        recent.push(line);
+      }
+    }
+    // If all records are recent and still huge, archive the oldest half so file size stays bounded 24/7.
+    if (archived.length === 0 && recent.length > 2) {
+      const split = Math.floor(recent.length / 2);
+      archived.push(...recent.splice(0, split));
+    }
+    if (archived.length > 0) {
+      const stamp = new Date().toISOString().slice(0, 7);
+      const archivePath = path.join(path.dirname(USAGE_LOG), `usage.archive.${stamp}.jsonl`);
+      fs.appendFileSync(archivePath, archived.join('\n') + '\n');
+    }
+    const tmp = `${USAGE_LOG}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, recent.length ? recent.join('\n') + '\n' : '');
+    fs.renameSync(tmp, USAGE_LOG);
+    usageTotalsCache = { key: null, totals: null };
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
+let usageTotalsCache = { key: null, totals: null };
+
 function readUsageTotals() {
-  const totals = {
+  const empty = () => ({
     tasks: 0,
     input_tokens: 0,
     output_tokens: 0,
@@ -344,7 +423,19 @@ function readUsageTotals() {
     total_tokens: 0,
     byRole: {},
     byAccount: {}
-  };
+  });
+  let stat;
+  try {
+    stat = fs.statSync(USAGE_LOG);
+  } catch (err) {
+    usageTotalsCache = { key: null, totals: null };
+    return empty();
+  }
+  const cacheKey = `${stat.mtimeMs}:${stat.size}`;
+  if (usageTotalsCache.key === cacheKey && usageTotalsCache.totals) {
+    return usageTotalsCache.totals;
+  }
+  const totals = empty();
   let lines = [];
   try {
     lines = fs.readFileSync(USAGE_LOG, 'utf-8').split('\n');
@@ -374,6 +465,7 @@ function readUsageTotals() {
     perAccount.tasks++;
     perAccount.total_tokens += Number(usage.total_tokens) || 0;
   }
+  usageTotalsCache = { key: cacheKey, totals };
   return totals;
 }
 
@@ -656,6 +748,7 @@ function runAgyTask({ role, prompt, workspace, mode = 'accept-edits', effort = '
     logStream.write(`\n\n[TASK ERROR]: ${err.message}\n`);
     logStream.write(`\n=== TASK FINISHED: Exit code -1 (failed) ===\n`);
     logStream.end();
+    pruneCompletedTasks();
     if (onError) onError(err);
   });
 
@@ -726,6 +819,7 @@ function runAgyTask({ role, prompt, workspace, mode = 'accept-edits', effort = '
       removeProcessFiles();
       logStream.write(`\n\n=== TASK FINISHED: Exit code ${code} (${taskRecord.status}) ===\n`);
       logStream.end();
+      pruneCompletedTasks();
       if (onDone) onDone(taskRecord);
     };
 
@@ -780,6 +874,8 @@ module.exports = {
   countRunningTasks,
   USAGE_LOG,
   activeTasks,
+  pruneCompletedTasks,
+  rotateUsageLogIfNeeded,
   LOGS_DIR,
   TASK_ID_PATTERN
 };

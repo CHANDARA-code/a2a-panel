@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react";
-import { ApiOutlined } from "@ant-design/icons";
+import { ApiOutlined, BranchesOutlined, CloudServerOutlined, NodeIndexOutlined, RocketOutlined, ThunderboltOutlined } from "@ant-design/icons";
 import deepseek from "../assets/service-logos/deepseek.svg";
 import groq from "../assets/service-logos/groq.svg";
 import kimi from "../assets/service-logos/kimi.svg";
@@ -39,6 +39,21 @@ export function ServiceLogo({ service, size = 18, style }: { service: string; si
         <path fill={CLAUDE_ICON.color} d={CLAUDE_ICON.path} />
       </svg>
     );
+  }
+  if (service === "free-claude-code") {
+    return <ThunderboltOutlined aria-hidden style={{ fontSize: size, color: "#D97706", ...style }} />;
+  }
+  if (service === "9router" || service === "9router-codex") {
+    return <BranchesOutlined aria-hidden style={{ fontSize: size, color: "#2563EB", ...style }} />;
+  }
+  if (service === "claude-code-router") {
+    return <NodeIndexOutlined aria-hidden style={{ fontSize: size, color: "#7C3AED", ...style }} />;
+  }
+  if (service === "litellm") {
+    return <RocketOutlined aria-hidden style={{ fontSize: size, color: "#059669", ...style }} />;
+  }
+  if (service === "ollama") {
+    return <CloudServerOutlined aria-hidden style={{ fontSize: size, color: "#0891B2", ...style }} />;
   }
   if (!logo) return <ApiOutlined aria-hidden style={{ fontSize: size, ...style }} />;
   if (logo.mono) {

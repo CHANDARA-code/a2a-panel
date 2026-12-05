@@ -32,6 +32,7 @@ jobs:
           case "${version}" in *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;; *) echo "prerelease=false" >> "$GITHUB_OUTPUT" ;; esac
       - run: npm run check
       - run: npm --prefix panel ci
+      - run: npm --prefix panel run test
       - run: npm --prefix panel run build
       - run: npm test
       - name: Pack
@@ -41,17 +42,129 @@ jobs:
           name: package
           path: '*.tgz'
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: panel-dist
+          path: panel/dist
+          if-no-files-found: error
+
+  desktop-build:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            bundles: deb,appimage
+            artifact: desktop-ubuntu-x64
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            bundles: dmg
+            artifact: desktop-macos-arm64
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            bundles: dmg
+            artifact: desktop-macos-x64
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundles: nsis,msi
+            artifact: desktop-windows-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: panel-dist
+          path: panel/dist
+      - name: Install Ubuntu desktop build dependencies
+        if: runner.os == 'Linux'
+        run: ./scripts/install-ubuntu-deps.sh
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop -> target
+      - name: Install tauri-cli
+        run: cargo install tauri-cli --version "^2" --locked
+      - name: Stage desktop backend resources
+        run: node scripts/prepare-desktop-bundle.js
+      - name: Run Rust unit tests
+        run: cargo test --manifest-path desktop/Cargo.toml
+      - name: Build Tauri bundles
+        working-directory: desktop
+        shell: bash
+        run: |
+          BUNDLES="${{ matrix.bundles }}"
+          if [ "${{ needs.build.outputs.prerelease }}" = "true" ] && [ "${{ matrix.os }}" = "windows-latest" ]; then
+            BUNDLES="nsis"
+          fi
+          cargo tauri build --target ${{ matrix.target }} --bundles "${BUNDLES}"
+      - name: Collect installers
+        shell: bash
+        run: |
+          mkdir -p dist-release
+          while IFS= read -r -d '' f; do
+            base="$(basename "$f" | tr ' ' '.')"
+            cp "$f" "dist-release/${base}"
+          done < <(find "desktop/target/${{ matrix.target }}/release/bundle" -type f \( -name '*.dmg' -o -name '*.deb' -o -name '*.AppImage' -o -name '*.exe' -o -name '*.msi' \) -print0)
+          ls -lh dist-release/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist-release/*
+          if-no-files-found: error
 
   github-release:
-    needs: build
+    needs: [build, desktop-build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - uses: actions/download-artifact@v4
         with:
-          name: package
+          path: release-artifacts
+          merge-multiple: true
+      - name: Generate SHA256SUMS, Homebrew Cask, and Windows Scoop Manifest
+        run: |
+          cd release-artifacts
+          sha256sum * > SHA256SUMS.txt
+          arm_dmg="$(ls *aarch64*.dmg 2>/dev/null | head -n1 || true)"
+          x64_dmg="$(ls *x64*.dmg 2>/dev/null | head -n1 || true)"
+          win_exe="$(ls *x64-setup.exe 2>/dev/null | head -n1 || true)"
+          arm_sha=""
+          x64_sha=""
+          win_sha=""
+          if [ -n "${arm_dmg}" ]; then arm_sha="$(sha256sum "${arm_dmg}" | awk '{print $1}')"; fi
+          if [ -n "${x64_dmg}" ]; then x64_sha="$(sha256sum "${x64_dmg}" | awk '{print $1}')"; fi
+          if [ -n "${win_exe}" ]; then win_sha="$(sha256sum "${win_exe}" | awk '{print $1}')"; fi
+          cp ../packaging/homebrew/a2a-panel.rb ./a2a-panel.rb
+          node ../scripts/update-homebrew-cask.js \
+            --version "${GITHUB_REF_NAME#v}" \
+            --arm64 "${arm_sha}" \
+            --x64 "${x64_sha}" \
+            --out ./a2a-panel.rb
+          cp ../packaging/windows/a2a-panel.json ./a2a-panel-scoop.json
+          node ../scripts/update-windows-manifest.js \
+            --version "${GITHUB_REF_NAME#v}" \
+            --sha256 "${win_sha}" \
+            --installer "${win_exe}" \
+            --out ./a2a-panel-scoop.json
+      - name: Attest build provenance (Sigstore / GitHub Artifact Attestations)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: release-artifacts/*
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -69,7 +182,56 @@ jobs:
             const end = rest.search(/^## \[|^\[[^\]]+\]: /m);
             process.stdout.write((end === -1 ? rest : rest.slice(0, end)).trim() + "\n");
           ' "${GITHUB_REF_NAME#v}" > notes.md
-          gh release create "${GITHUB_REF_NAME}" ./*.tgz --verify-tag --notes-file notes.md --title "${GITHUB_REF_NAME}" ${flags}
+          gh release create "${GITHUB_REF_NAME}" release-artifacts/* --verify-tag --notes-file notes.md --title "${GITHUB_REF_NAME}" ${flags}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: homebrew-cask
+          path: release-artifacts/a2a-panel.rb
+          if-no-files-found: error
+
+  homebrew-tap:
+    needs: [build, github-release]
+    runs-on: ubuntu-latest
+    env:
+      HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+      PRERELEASE: ${{ needs.build.outputs.prerelease }}
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - name: Check for Homebrew tap token
+        id: token
+        run: |
+          if [ -z "${HOMEBREW_TAP_TOKEN}" ]; then
+            echo "HOMEBREW_TAP_TOKEN is not set; skipping automatic Homebrew tap update."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/download-artifact@v4
+        if: steps.token.outputs.present == 'true'
+        with:
+          name: homebrew-cask
+      - name: Publish cask to CHANDARA-code/homebrew-tap
+        if: steps.token.outputs.present == 'true'
+        run: |
+          git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/CHANDARA-code/homebrew-tap.git" tap
+          mkdir -p tap/Casks
+          if [ "${PRERELEASE}" = "true" ]; then
+            sed 's/^cask "a2a-panel"/cask "a2a-panel-beta"/' a2a-panel.rb > tap/Casks/a2a-panel-beta.rb
+            target="Casks/a2a-panel-beta.rb"
+          else
+            cp a2a-panel.rb tap/Casks/a2a-panel.rb
+            target="Casks/a2a-panel.rb"
+          fi
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "${target}"
+          if git diff --cached --quiet; then
+            echo "Homebrew cask unchanged; skipping commit."
+          else
+            git commit -m "chore(cask): update ${target} to v${VERSION}"
+            git push origin HEAD:main
+          fi
 
   npm-publish:
     needs: [build, github-release]

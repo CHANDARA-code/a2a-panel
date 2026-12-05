@@ -567,7 +567,17 @@ async function handleButton(query, cfg) {
 
 const knownTasks = new Map();
 const knownRuns = new Map();
+const MAX_KNOWN_TASKS = 1000;
+const MAX_KNOWN_RUNS = 500;
 let baselineAt = 0;
+
+function trimMap(map, maxEntries) {
+  while (map.size > maxEntries) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
 
 function markBaseline() {
   baselineAt = Date.now();
@@ -604,6 +614,7 @@ function tasksChanged(changed) {
     if (before === undefined && Date.parse(task.startedAt) < baselineAt) continue;
     finished.push(task);
   }
+  trimMap(knownTasks, MAX_KNOWN_TASKS);
   if (!cfg.notifyTasks || !finished.length) return;
   const skip = cfg.notifyRuns ? teamTaskIds() : new Set();
   for (const task of finished) {
@@ -636,6 +647,7 @@ function runsChanged() {
       notify(lines.join('\n'));
     }
   }
+  trimMap(knownRuns, MAX_KNOWN_RUNS);
 }
 
 function sleep(ms, signal) {

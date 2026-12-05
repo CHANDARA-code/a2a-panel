@@ -1,0 +1,38 @@
+[package]
+name = "a2a-panel-desktop"
+version = "0.6.0-rc.1"
+description = "Lightweight native desktop wrapper for a2a-panel"
+authors = ["leavchandara"]
+license = "MIT"
+repository = "https://github.com/CHANDARA-code/a2a-panel"
+edition = "2021"
+rust-version = "1.88"
+resolver = "3"
+
+[lib]
+name = "a2a_panel_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "a2a-panel-desktop"
+path = "src/main.rs"
+
+[build-dependencies]
+sha2 = "0.10"
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+# Disable `compression` (brotli) and `dynamic-acl` to shave ~400-600 KB off the
+# binary while keeping native WebView + tray support across macOS, Ubuntu, and Windows.
+tauri = { version = "2", default-features = false, features = ["wry", "tray-icon", "image-png", "common-controls-v6", "x11", "dbus"] }
+
+[profile.release]
+# Optimize aggressively for smallest binary size and fastest cold start.
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

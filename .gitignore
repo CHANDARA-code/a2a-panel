@@ -13,3 +13,8 @@ teams/
 settings.json
 telegram-state.json
 telegram-inbox.json
+desktop/target/
+desktop/gen/
+desktop/resources/backend/*
+!desktop/resources/backend/.gitkeep
+

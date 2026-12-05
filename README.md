@@ -1,7 +1,13 @@
-# a2a-panel
+<p align="center">
+  <img src="desktop/icons/icon.png" alt="A2A Panel logo" width="96" height="96" />
+</p>
 
-[![npm version](https://img.shields.io/npm/v/a2a-panel?logo=npm&color=cb3837)](https://www.npmjs.com/package/a2a-panel)
-[![npm downloads](https://img.shields.io/npm/dm/a2a-panel?logo=npm&color=cb3837)](https://www.npmjs.com/package/a2a-panel)
+<h1 align="center">a2a-panel</h1>
+
+<p align="center">
+  <a href="https://www.npmjs.com/package/a2a-panel"><img src="https://img.shields.io/npm/v/a2a-panel?logo=npm&color=cb3837" alt="npm version" /></a>
+  <a href="https://www.npmjs.com/package/a2a-panel"><img src="https://img.shields.io/npm/dm/a2a-panel?logo=npm&color=cb3837" alt="npm downloads" /></a>
+</p>
 
 Delegate coding work from **Claude Code** to a team of **Google Antigravity** (`agy`) specialists, or to teams that mix Antigravity, Claude Code and Codex accounts, and watch and control it from a web panel or from Telegram.
 
@@ -16,8 +22,9 @@ https://github.com/user-attachments/assets/9fc3335d-5e1a-44a3-8db2-5e69468beff8
 ## Features
 
 - **13 specialist roles**: `solution-architect`, `web-engineer`, `api-engineer`, `mobile-engineer`, `desktop-engineer`, `lead-software-engineer`, `test-engineer`, `bug-triager`, `code-reviewer`, `security-auditor`, `web-performance-auditor`, `devops-engineer`, `release-manager`.
+- **Desktop App (Rust + Tauri v2)**: tiny native binary (~2–3 MB) with system tray, auto-managed local server, macOS Homebrew Cask, Ubuntu `.deb` / `AppImage`, and Windows `.exe` / `.msi` / Scoop support.
 - **Web panel**: live logs, dispatch, cancel and re-run, with light and dark themes.
-- **Accounts**: several Antigravity, Claude Code and Codex sign-ins, each isolated, plus API key accounts (DeepSeek, Kimi, GLM, Qwen, OpenRouter, OpenAI and more).
+- **Accounts & open-source routers**: several Antigravity, Claude Code and Codex sign-ins, cloud API keys (DeepSeek, Kimi, GLM, Qwen, OpenRouter, OpenAI), plus first-class local proxy support for **Free Claude Code**, **9Router**, **Claude Code Router**, **LiteLLM**, **Ollama**, and custom gateways with live `/v1/models` discovery.
 - **Teams**: a leader account plans, member accounts build, each on its own quota.
 - **Token usage and budgets**: per task, role and account, with provider quota windows.
 - **Presets**: your coding style and stack as markdown, sent to the specialists they apply to.
@@ -34,8 +41,74 @@ https://github.com/user-attachments/assets/9fc3335d-5e1a-44a3-8db2-5e69468beff8
 
 ## Install
 
+Choose either the **Desktop App** (includes the native Rust/Tauri app + `a2a-panel` backend) or the **CLI & Web Panel** via npm.
+
+### macOS
+
+**With Homebrew (recommended):**
+
+```bash
+# Stable release (installs A2A Panel.app + a2a-panel CLI + Node.js)
+brew install --cask --no-quarantine CHANDARA-code/tap/a2a-panel
+
+# Or beta / release candidate
+brew install --cask --no-quarantine CHANDARA-code/tap/a2a-panel-beta
+```
+
+**Or manually:** download `A2A.Panel_<version>_aarch64.dmg` (Apple Silicon) or `A2A.Panel_<version>_x64.dmg` (Intel) from [GitHub Releases](https://github.com/CHANDARA-code/a2a-panel/releases), drag **A2A Panel** into `/Applications`, and if Gatekeeper warns about an unsigned app run once:
+
+```bash
+xattr -dr com.apple.quarantine "/Applications/A2A Panel.app"
+```
+
+### Ubuntu / Debian Linux
+
+Download the `.deb` package or portable `.AppImage` from [GitHub Releases](https://github.com/CHANDARA-code/a2a-panel/releases):
+
+```bash
+# Option A: .deb package (installs desktop launcher and dependencies)
+sudo apt install ./A2A.Panel_<version>_amd64.deb
+
+# Option B: portable AppImage
+chmod +x A2A.Panel_<version>_amd64.AppImage
+./A2A.Panel_<version>_amd64.AppImage
+```
+
+### Windows (10 / 11)
+
+**Option A — 3-click installer (recommended):**
+1. Download `A2A.Panel_<version>_x64-setup.exe` (or `.msi`) from [GitHub Releases](https://github.com/CHANDARA-code/a2a-panel/releases).
+2. Double-click the installer (**Next → Install → Finish** — no Admin prompt needed). If Windows SmartScreen appears on an unsigned build, click **More info → Run anyway**.
+3. Ensure Node.js 18+ is installed (`winget install OpenJS.NodeJS.LTS`), then launch **A2A Panel** from the Start Menu.
+
+**Option B — Scoop:**
+
+```powershell
+scoop install https://github.com/CHANDARA-code/a2a-panel/releases/latest/download/a2a-panel-scoop.json
+```
+
+### CLI & Web Panel only (macOS, Linux, Windows via npm)
+
 ```bash
 npm install -g a2a-panel
+```
+
+### Verify download integrity (optional)
+
+Every GitHub Release includes `SHA256SUMS.txt` and Sigstore build provenance attestations (Homebrew and Scoop verify SHA-256 automatically):
+
+```bash
+# Cryptographic provenance verification (GitHub CLI)
+gh attestation verify <downloaded-installer> --repo CHANDARA-code/a2a-panel
+
+# Or verify SHA-256 checksum
+shasum -a 256 -c SHA256SUMS.txt --ignore-missing      # macOS
+sha256sum -c SHA256SUMS.txt --ignore-missing          # Ubuntu / Linux
+```
+
+### First-time setup
+
+```bash
 a2a-panel doctor              # checks Node, agy, sign-in, git and Claude Code
 a2a-panel init                # registers the MCP server with Claude Code
 a2a-panel autostart enable    # optional: start the server and panel at login
@@ -108,6 +181,8 @@ Watch progress in the panel (`a2a-panel dashboard`) or from Telegram, and cancel
 | Page | What's in it |
 |---|---|
 | [Claude Code and the command line](docs/claude-code-and-cli.md) | MCP tools and every CLI command |
+| [Desktop app (Rust + Tauri)](docs/desktop.md) | Native macOS (Homebrew), Ubuntu (`.deb` / `AppImage`) & Windows (`.exe` / `.msi` / Scoop) desktop app |
+| [Open-source routers & local gateways](docs/gateways.md) | Free Claude Code, 9Router, Claude Code Router, LiteLLM, Ollama setup |
 | [Web panel](docs/panel.md) | The panel, start at login, a full walkthrough with screenshots |
 | [Accounts](docs/accounts.md) | Multiple sign-ins, isolation, API key accounts, usage and budgets |
 | [Teams](docs/teams.md) | Leader and members, templates, plan-first runs, review |
@@ -120,8 +195,10 @@ Watch progress in the panel (`a2a-panel dashboard`) or from Telegram, and cancel
 ## Development
 
 ```bash
-npm test          # fake agents, temp folders; uses no agent quota
-npm run check     # roles, templates and package consistency
+npm run test:all     # consistency check + Node unit tests + React UI tests + Rust desktop tests
+npm run test:ui      # React UI component tests (Vitest + Testing Library)
+npm run test:desktop # Rust desktop unit tests
+npm run build:desktop # build optimized Rust/Tauri desktop binary
 ```
 
 See [CHANGELOG.md](CHANGELOG.md) for release notes. MIT licensed.
