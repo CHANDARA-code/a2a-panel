@@ -32,6 +32,7 @@ jobs:
           case "${version}" in *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;; *) echo "prerelease=false" >> "$GITHUB_OUTPUT" ;; esac
       - run: npm run check
       - run: npm --prefix panel ci
+      - run: npm --prefix panel run test
       - run: npm --prefix panel run build
       - run: npm test
       - name: Pack
@@ -41,17 +42,101 @@ jobs:
           name: package
           path: '*.tgz'
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: panel-dist
+          path: panel/dist
+          if-no-files-found: error
+
+  desktop-build:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            bundles: deb,appimage
+            artifact: desktop-ubuntu-x64
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            bundles: dmg
+            artifact: desktop-macos-arm64
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            bundles: dmg
+            artifact: desktop-macos-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: panel-dist
+          path: panel/dist
+      - name: Install Ubuntu desktop build dependencies
+        if: runner.os == 'Linux'
+        run: ./scripts/install-ubuntu-deps.sh
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop -> target
+      - name: Install tauri-cli
+        run: cargo install tauri-cli --version "^2" --locked
+      - name: Stage desktop backend resources
+        run: node scripts/prepare-desktop-bundle.js
+      - name: Run Rust unit tests
+        run: cargo test --manifest-path desktop/Cargo.toml
+      - name: Build Tauri bundles
+        working-directory: desktop
+        run: cargo tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+      - name: Collect installers
+        shell: bash
+        run: |
+          mkdir -p dist-release
+          find "desktop/target/${{ matrix.target }}/release/bundle" -type f \( -name '*.dmg' -o -name '*.deb' -o -name '*.AppImage' \) -exec cp {} dist-release/ \;
+          ls -lh dist-release/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist-release/*
+          if-no-files-found: error
 
   github-release:
-    needs: build
+    needs: [build, desktop-build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - uses: actions/download-artifact@v4
         with:
-          name: package
+          path: release-artifacts
+          merge-multiple: true
+      - name: Generate SHA256SUMS and Homebrew Cask
+        run: |
+          cd release-artifacts
+          sha256sum * > SHA256SUMS.txt
+          arm_dmg="$(ls *aarch64*.dmg 2>/dev/null | head -n1 || true)"
+          x64_dmg="$(ls *x64*.dmg 2>/dev/null | head -n1 || true)"
+          arm_sha=""
+          x64_sha=""
+          if [ -n "${arm_dmg}" ]; then arm_sha="$(sha256sum "${arm_dmg}" | awk '{print $1}')"; fi
+          if [ -n "${x64_dmg}" ]; then x64_sha="$(sha256sum "${x64_dmg}" | awk '{print $1}')"; fi
+          cp ../packaging/homebrew/a2a-panel.rb ./a2a-panel.rb
+          node ../scripts/update-homebrew-cask.js \
+            --version "${GITHUB_REF_NAME#v}" \
+            --arm64 "${arm_sha}" \
+            --x64 "${x64_sha}" \
+            --out ./a2a-panel.rb
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -69,7 +154,7 @@ jobs:
             const end = rest.search(/^## \[|^\[[^\]]+\]: /m);
             process.stdout.write((end === -1 ? rest : rest.slice(0, end)).trim() + "\n");
           ' "${GITHUB_REF_NAME#v}" > notes.md
-          gh release create "${GITHUB_REF_NAME}" ./*.tgz --verify-tag --notes-file notes.md --title "${GITHUB_REF_NAME}" ${flags}
+          gh release create "${GITHUB_REF_NAME}" release-artifacts/* --verify-tag --notes-file notes.md --title "${GITHUB_REF_NAME}" ${flags}
 
   npm-publish:
     needs: [build, github-release]

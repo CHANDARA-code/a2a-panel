@@ -360,6 +360,7 @@ function readApiKey(account) {
 }
 
 const API_KEY_PATTERN = /^[\x21-\x7e]{8,1024}$/;
+const LOCAL_KEY_PATTERN = /^[\x21-\x7e]{1,1024}$/;
 const LOOPBACK_URL = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?(\/|$)/;
 
 function validBaseUrl(value, service) {
@@ -378,8 +379,19 @@ function applyApiKey(record, { service: serviceId, key, baseUrl, fastModel }, { 
   const service = apiServices.getService(serviceId);
   if (!service) throw new AccountError(`Unknown API service "${serviceId}"`, 400);
   if (service.engine !== record.provider) throw new AccountError(`${service.name} runs with ${PROVIDERS[service.engine].name}, not ${PROVIDERS[record.provider].name}`, 400);
-  const trimmed = typeof key === 'string' ? key.trim() : '';
-  if (trimmed && !API_KEY_PATTERN.test(trimmed)) throw new AccountError('The API key must be 8 to 1024 characters without spaces', 400);
+  let trimmed = typeof key === 'string' ? key.trim() : '';
+  if (!trimmed && requireKey && service.keyOptional && service.defaultKey) {
+    trimmed = service.defaultKey;
+  }
+  const keyPattern = service.keyOptional ? LOCAL_KEY_PATTERN : API_KEY_PATTERN;
+  if (trimmed && !keyPattern.test(trimmed)) {
+    throw new AccountError(
+      service.keyOptional
+        ? 'The API key must be 1 to 1024 characters without spaces'
+        : 'The API key must be 8 to 1024 characters without spaces',
+      400
+    );
+  }
   if (!trimmed && requireKey) throw new AccountError('Paste the API key', 400);
   const previous = record.apiKey && record.apiKey.service === service.id ? record.apiKey : null;
   record.apiKey = {
@@ -389,7 +401,7 @@ function applyApiKey(record, { service: serviceId, key, baseUrl, fastModel }, { 
     last4: trimmed ? trimmed.slice(-4) : previous ? previous.last4 : ''
   };
   if (!record.model && service.models.main) record.model = service.models.main;
-  const needsModel = service.engine === 'codex' ? service.id !== 'openai' : service.id !== 'anthropic';
+  const needsModel = apiServices.serviceNeedsModel(service);
   if (needsModel && !record.model) throw new AccountError(`Choose the ${service.name} model this account uses`, 400);
   return { service, key: trimmed };
 }
@@ -941,5 +953,6 @@ module.exports = {
   getAvatarFileInfo,
   getAvatarUrl,
   saveAvatar,
-  deleteAvatar
+  deleteAvatar,
+  validBaseUrl
 };

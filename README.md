@@ -16,8 +16,9 @@ https://github.com/user-attachments/assets/9fc3335d-5e1a-44a3-8db2-5e69468beff8
 ## Features
 
 - **13 specialist roles**: `solution-architect`, `web-engineer`, `api-engineer`, `mobile-engineer`, `desktop-engineer`, `lead-software-engineer`, `test-engineer`, `bug-triager`, `code-reviewer`, `security-auditor`, `web-performance-auditor`, `devops-engineer`, `release-manager`.
+- **Desktop App (Rust + Tauri v2)**: tiny native binary (~3.2 MB) with system tray, auto-managed local server, macOS Homebrew Cask and Ubuntu `.deb` / `AppImage` support.
 - **Web panel**: live logs, dispatch, cancel and re-run, with light and dark themes.
-- **Accounts**: several Antigravity, Claude Code and Codex sign-ins, each isolated, plus API key accounts (DeepSeek, Kimi, GLM, Qwen, OpenRouter, OpenAI and more).
+- **Accounts & open-source routers**: several Antigravity, Claude Code and Codex sign-ins, cloud API keys (DeepSeek, Kimi, GLM, Qwen, OpenRouter, OpenAI), plus first-class local proxy support for **Free Claude Code**, **9Router**, **Claude Code Router**, **LiteLLM**, **Ollama**, and custom gateways with live `/v1/models` discovery.
 - **Teams**: a leader account plans, member accounts build, each on its own quota.
 - **Token usage and budgets**: per task, role and account, with provider quota windows.
 - **Presets**: your coding style and stack as markdown, sent to the specialists they apply to.
@@ -108,6 +109,8 @@ Watch progress in the panel (`a2a-panel dashboard`) or from Telegram, and cancel
 | Page | What's in it |
 |---|---|
 | [Claude Code and the command line](docs/claude-code-and-cli.md) | MCP tools and every CLI command |
+| [Desktop app (Rust + Tauri)](docs/desktop.md) | Native macOS (Homebrew) & Ubuntu (`.deb` / `AppImage`) desktop app |
+| [Open-source routers & local gateways](docs/gateways.md) | Free Claude Code, 9Router, Claude Code Router, LiteLLM, Ollama setup |
 | [Web panel](docs/panel.md) | The panel, start at login, a full walkthrough with screenshots |
 | [Accounts](docs/accounts.md) | Multiple sign-ins, isolation, API key accounts, usage and budgets |
 | [Teams](docs/teams.md) | Leader and members, templates, plan-first runs, review |
@@ -120,8 +123,10 @@ Watch progress in the panel (`a2a-panel dashboard`) or from Telegram, and cancel
 ## Development
 
 ```bash
-npm test          # fake agents, temp folders; uses no agent quota
-npm run check     # roles, templates and package consistency
+npm run test:all     # consistency check + Node unit tests + React UI tests + Rust desktop tests
+npm run test:ui      # React UI component tests (Vitest + Testing Library)
+npm run test:desktop # Rust desktop unit tests
+npm run build:desktop # build optimized Rust/Tauri desktop binary
 ```
 
 See [CHANGELOG.md](CHANGELOG.md) for release notes. MIT licensed.

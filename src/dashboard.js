@@ -1294,6 +1294,34 @@ async function handle(req, res, pathname, { token }) {
     return true;
   }
 
+  if (method === 'POST' && pathname === '/api/api-services/probe') {
+    try {
+      const body = await readJson(req);
+      const service = apiServices.getService(body && body.service);
+      if (!service) {
+        sendJson(res, 400, { error: `Unknown API service "${body && body.service}"` });
+        return true;
+      }
+      const normalized = accounts.validBaseUrl(body.baseUrl, service);
+      const effectiveBase = normalized || service.baseUrl;
+      const key = typeof body.key === 'string' ? body.key.trim() : '';
+      const result = await apiServices.probeEndpoint({ service, baseUrl: effectiveBase, key });
+      const models = result.models.filter((model) => providers.MODEL_PATTERN.test(model.id));
+      sendJson(res, 200, {
+        reachable: result.reachable,
+        state: result.state,
+        detail: result.detail,
+        url: result.url,
+        latencyMs: result.latencyMs ?? null,
+        models
+      });
+    } catch (err) {
+      const code = err instanceof accounts.AccountError ? err.code : (err.message === 'Payload too large' || err.message === 'Invalid JSON' ? 400 : 500);
+      sendJson(res, code, { error: err.message });
+    }
+    return true;
+  }
+
   if (method === 'GET' && pathname === '/api/team-templates') {
     sendJson(res, 200, { templates: teams.listTeamTemplates() });
     return true;

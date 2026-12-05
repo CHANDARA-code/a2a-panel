@@ -152,17 +152,114 @@ const SERVICES = [
     check: null
   },
   {
+    id: 'free-claude-code',
+    name: 'Free Claude Code',
+    category: 'gateway',
+    engine: 'claude',
+    region: 'Local',
+    baseUrl: 'http://127.0.0.1:8082',
+    baseUrlHelp: 'Local proxy from Alishahryar1/free-claude-code (fcc-server). Default: http://127.0.0.1:8082.',
+    keyVar: 'ANTHROPIC_AUTH_TOKEN',
+    keyOptional: true,
+    defaultKey: 'freecc',
+    keyHint: 'freecc (optional unless proxy auth is enabled)',
+    keyPage: null,
+    docs: 'https://github.com/Alishahryar1/free-claude-code',
+    models: { main: '', fast: '' },
+    needsModel: false,
+    env: { CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: '1' },
+    check: { path: '/v1/models', listsModels: true, dynamicBaseUrl: true }
+  },
+  {
+    id: '9router',
+    name: '9Router (Claude Code)',
+    category: 'gateway',
+    engine: 'claude',
+    region: 'Local',
+    baseUrl: 'http://localhost:20128',
+    baseUrlHelp: 'Local smart router from decolua/9router. Dashboard runs at http://localhost:20128.',
+    keyVar: 'ANTHROPIC_AUTH_TOKEN',
+    keyOptional: true,
+    defaultKey: '9router',
+    keyHint: '9Router API key (or leave blank when REQUIRE_API_KEY=false)',
+    keyPage: 'http://localhost:20128',
+    docs: 'https://github.com/decolua/9router',
+    models: { main: '', fast: '' },
+    needsModel: false,
+    env: { CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: '1' },
+    check: { path: '/v1/models', listsModels: true, dynamicBaseUrl: true }
+  },
+  {
+    id: 'claude-code-router',
+    name: 'Claude Code Router',
+    category: 'gateway',
+    engine: 'claude',
+    region: 'Local',
+    baseUrl: 'http://127.0.0.1:3456',
+    baseUrlHelp: 'Open-source local router (musistudio/claude-code-router). Default: http://127.0.0.1:3456.',
+    keyVar: 'ANTHROPIC_AUTH_TOKEN',
+    keyOptional: true,
+    defaultKey: 'ccr',
+    keyHint: 'Router APIKEY (optional if unset in config.json)',
+    keyPage: null,
+    docs: 'https://github.com/musistudio/claude-code-router',
+    models: { main: '', fast: '' },
+    needsModel: false,
+    env: { CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: '1' },
+    check: { path: '/v1/models', listsModels: true, dynamicBaseUrl: true }
+  },
+  {
+    id: 'litellm',
+    name: 'LiteLLM Proxy',
+    category: 'gateway',
+    engine: 'claude',
+    region: 'Local',
+    baseUrl: 'http://127.0.0.1:4000',
+    baseUrlHelp: 'Self-hosted LiteLLM gateway speaking the Anthropic Messages API.',
+    keyVar: 'ANTHROPIC_AUTH_TOKEN',
+    keyOptional: true,
+    defaultKey: 'sk-litellm',
+    keyHint: 'Virtual/master key (optional if proxy auth is off)',
+    keyPage: null,
+    docs: 'https://docs.litellm.ai/docs/tutorials/claude_responses_api',
+    models: { main: '', fast: '' },
+    needsModel: false,
+    env: { CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: '1' },
+    check: { path: '/v1/models', listsModels: true, dynamicBaseUrl: true }
+  },
+  {
+    id: 'ollama',
+    name: 'Ollama (Local)',
+    category: 'gateway',
+    engine: 'claude',
+    region: 'Local',
+    baseUrl: 'http://127.0.0.1:11434',
+    baseUrlHelp: 'Local Ollama server with native Anthropic Messages API compatibility.',
+    keyVar: 'ANTHROPIC_AUTH_TOKEN',
+    keyOptional: true,
+    defaultKey: 'ollama',
+    keyHint: 'ollama (local placeholder)',
+    keyPage: null,
+    docs: 'https://docs.ollama.com/integrations/claude-code',
+    models: { main: '', fast: '' },
+    needsModel: true,
+    env: { CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: '1' },
+    check: { path: '/v1/models', listsModels: true, dynamicBaseUrl: true }
+  },
+  {
     id: 'custom-anthropic',
     name: 'Other Anthropic-compatible API',
+    category: 'gateway',
     engine: 'claude',
     region: 'Any',
     baseUrl: '',
-    baseUrlHelp: 'The endpoint your provider gives for Claude Code (ANTHROPIC_BASE_URL), for example a LiteLLM gateway.',
+    baseUrlHelp: 'The endpoint your provider or open-source proxy gives for Claude Code (ANTHROPIC_BASE_URL), for example Free Claude Code, 9Router, LiteLLM or vLLM.',
     keyVar: 'ANTHROPIC_AUTH_TOKEN',
     keyHint: '',
     keyPage: null,
     docs: 'https://code.claude.com/docs/en/llm-gateway',
     models: { main: '', fast: '' },
+    probePath: '/v1/models',
     check: null
   },
   {
@@ -231,17 +328,37 @@ const SERVICES = [
     check: null
   },
   {
+    id: '9router-codex',
+    name: '9Router (Codex / OpenAI)',
+    category: 'gateway',
+    engine: 'codex',
+    region: 'Local',
+    baseUrl: 'http://localhost:20128/v1',
+    baseUrlHelp: 'Local smart router from decolua/9router OpenAI-compatible endpoint.',
+    keyVar: 'A2A_PROVIDER_API_KEY',
+    keyOptional: true,
+    defaultKey: '9router',
+    keyHint: '9Router API key (or leave blank when REQUIRE_API_KEY=false)',
+    keyPage: 'http://localhost:20128',
+    docs: 'https://github.com/decolua/9router',
+    models: { main: '', fast: '' },
+    needsModel: false,
+    check: { path: '/models', listsModels: true, dynamicBaseUrl: true }
+  },
+  {
     id: 'custom-openai',
     name: 'Other OpenAI Responses-compatible API',
+    category: 'gateway',
     engine: 'codex',
     region: 'Any',
     baseUrl: '',
-    baseUrlHelp: 'The base URL that ends before /responses, for example https://api.example.com/v1. Codex only speaks the Responses API.',
+    baseUrlHelp: 'The base URL that ends before /responses, for example http://localhost:20128/v1 or https://api.example.com/v1. Codex only speaks the Responses API.',
     keyVar: 'A2A_PROVIDER_API_KEY',
     keyHint: '',
     keyPage: null,
     docs: 'https://learn.chatgpt.com/docs/config-file/config-reference',
     models: { main: '', fast: '' },
+    probePath: '/models',
     check: null
   }
 ];
@@ -250,21 +367,31 @@ const BY_ID = new Map(SERVICES.map((service) => [service.id, service]));
 
 const getService = (id) => BY_ID.get(id) || null;
 
+const serviceNeedsModel = (service) => (
+  service.needsModel !== undefined
+    ? Boolean(service.needsModel)
+    : (service.engine === 'codex' ? service.id !== 'openai' : service.id !== 'anthropic')
+);
+
 function publicService(service) {
   return {
     id: service.id,
     name: service.name,
+    category: service.category || 'cloud',
     engine: service.engine,
     region: service.region,
     baseUrl: service.baseUrl,
     baseUrlHelp: service.baseUrlHelp || null,
     baseUrlRequired: service.baseUrl === '' || /\{/.test(service.baseUrl || ''),
     keyHint: service.keyHint || '',
+    keyOptional: Boolean(service.keyOptional),
+    defaultKey: service.defaultKey || null,
     keyPage: service.keyPage,
     docs: service.docs,
     models: service.models,
-    needsModel: service.engine === 'codex' ? service.id !== 'openai' : service.id !== 'anthropic',
-    checksKey: Boolean(service.check)
+    needsModel: serviceNeedsModel(service),
+    checksKey: Boolean(service.check),
+    probeSupported: Boolean((service.check && service.check.dynamicBaseUrl) || service.probePath)
   };
 }
 
@@ -329,13 +456,127 @@ function codexConfig(account) {
 
 const LOCAL_TEST_URL = /^http:\/\/127\.0\.0\.1:\d{1,5}\//;
 
-const checkUrl = (service) => (LOCAL_TEST_URL.test(process.env.A2A_API_CHECK_URL || '') ? process.env.A2A_API_CHECK_URL : service.check.url);
+function resolveModelsUrl(baseUrl, defaultPath = '/v1/models') {
+  const cleanBase = String(baseUrl || '').trim().replace(/\/+$/, '');
+  if (!cleanBase) return null;
+  if (defaultPath === '/v1/models' && /\/v1$/i.test(cleanBase)) return `${cleanBase}/models`;
+  return `${cleanBase}${defaultPath}`;
+}
+
+function checkUrl(service, baseUrl) {
+  if (service.check && service.check.dynamicBaseUrl) {
+    return resolveModelsUrl(baseUrl || service.baseUrl, service.check.path || '/v1/models');
+  }
+  return LOCAL_TEST_URL.test(process.env.A2A_API_CHECK_URL || '') ? process.env.A2A_API_CHECK_URL : service.check.url;
+}
+
+function extractListedModels(body) {
+  if (!body || typeof body !== 'object') return [];
+  const rawList = Array.isArray(body.data)
+    ? body.data
+    : Array.isArray(body.models)
+      ? body.models
+      : [];
+  return rawList
+    .map((model) => {
+      if (!model || typeof model !== 'object') return null;
+      const id = typeof model.id === 'string' ? model.id : (typeof model.name === 'string' ? model.name : '');
+      if (!id) return null;
+      return { id, name: model.display_name || model.name || id };
+    })
+    .filter(Boolean);
+}
+
+async function probeEndpoint({ service, baseUrl, key, timeoutMs = 8000 }) {
+  const effectiveBase = baseUrl || service.baseUrl;
+  const targetPath = (service.check && service.check.path) || service.probePath || '/v1/models';
+  const url = service.check && service.check.url && !service.check.dynamicBaseUrl
+    ? checkUrl(service, effectiveBase)
+    : resolveModelsUrl(effectiveBase, targetPath);
+  if (!url) return { reachable: false, state: 'error', detail: `${service.name} needs a base URL to test.`, url: null, models: [], body: null };
+
+  const effectiveKey = key || service.defaultKey || '';
+  const headers = {};
+  if (effectiveKey) {
+    if (service.check && service.check.header === 'x-api-key') {
+      headers['x-api-key'] = effectiveKey;
+      headers['anthropic-version'] = '2023-06-01';
+    } else {
+      headers.Authorization = `Bearer ${effectiveKey}`;
+      if (service.engine === 'claude') {
+        headers['x-api-key'] = effectiveKey;
+        headers['anthropic-version'] = '2023-06-01';
+      }
+    }
+  }
+
+  const started = Date.now();
+  let res;
+  try {
+    res = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
+  } catch (err) {
+    const localHint = service.category === 'gateway' ? ` Make sure ${service.name} is running at ${effectiveBase}.` : '';
+    return {
+      reachable: false,
+      state: 'error',
+      detail: `Could not reach ${service.name} at ${effectiveBase}.${localHint}`,
+      url,
+      models: [],
+      body: null,
+      latencyMs: Date.now() - started
+    };
+  }
+
+  const latencyMs = Date.now() - started;
+  if (res.ok) {
+    let body = null;
+    try {
+      body = await res.json();
+    } catch (err) {}
+    const models = extractListedModels(body);
+    const countText = models.length ? ` (${models.length} model${models.length === 1 ? '' : 's'} discovered)` : '';
+    return {
+      reachable: true,
+      state: 'signed-in',
+      detail: `${service.name} responded at ${effectiveBase}${countText}.`,
+      url,
+      models,
+      body,
+      latencyMs
+    };
+  }
+  if (res.status === 401 || res.status === 403) {
+    return {
+      reachable: true,
+      state: 'signed-out',
+      detail: `${service.name} rejected the API key at ${effectiveBase} (HTTP ${res.status}).`,
+      url,
+      models: [],
+      body: null,
+      latencyMs
+    };
+  }
+  return {
+    reachable: true,
+    state: 'error',
+    detail: `${service.name} answered HTTP ${res.status} at ${url}.`,
+    url,
+    models: [],
+    body: null,
+    latencyMs
+  };
+}
 
 async function checkKey(account, key) {
   const service = getService(account.apiKey.service);
   if (!service) return { state: 'error', detail: `Unknown API service "${account.apiKey.service}"` };
   const ending = `ending in ${account.apiKey.last4}`;
   if (!key) return { state: 'signed-out', detail: 'No API key saved. Add one with Change key.' };
+  if (service.check && service.check.dynamicBaseUrl) {
+    const effectiveBase = account.apiKey.baseUrl || service.baseUrl;
+    const probed = await probeEndpoint({ service, baseUrl: effectiveBase, key, timeoutMs: 10000 });
+    return { state: probed.state, detail: probed.detail, body: probed.body };
+  }
   if (account.apiKey.baseUrl) return { state: 'signed-in', detail: `${service.name} key ${ending} is saved for ${account.apiKey.baseUrl}. The first task proves it.` };
   if (!service.check) return { state: 'signed-in', detail: `${service.name} key ${ending} is saved. ${service.name} has no free check, so the first task proves it.` };
   const headers = service.check.header === 'x-api-key'
@@ -360,11 +601,11 @@ async function checkKey(account, key) {
 
 function modelsFrom(service, body) {
   const suggested = [service.models.main, service.models.fast].filter(Boolean).map((id) => ({ id, name: id, description: `Suggested in the ${service.name} guide` }));
-  const listed = service.check && service.check.listsModels && body && Array.isArray(body.data)
-    ? body.data.filter((model) => model && typeof model.id === 'string').map((model) => ({ id: model.id, name: model.display_name || model.id }))
+  const listed = (service.check && service.check.listsModels) || service.probePath
+    ? extractListedModels(body)
     : [];
   const seen = new Set();
   return [...suggested, ...listed].filter((model) => !seen.has(model.id) && seen.add(model.id));
 }
 
-module.exports = { SERVICES, getService, listServices, taskEnv, codexConfig, checkKey, modelsFrom };
+module.exports = { SERVICES, getService, listServices, serviceNeedsModel, taskEnv, codexConfig, checkKey, probeEndpoint, resolveModelsUrl, modelsFrom };

@@ -16,9 +16,10 @@ import {
   Typography,
   theme,
 } from "antd";
-import { CloudDownloadOutlined, MoonOutlined, PlusOutlined, ReloadOutlined, SettingOutlined, SunOutlined, ThunderboltOutlined } from "@ant-design/icons";
+import { CloudDownloadOutlined, DesktopOutlined, MoonOutlined, PlusOutlined, ReloadOutlined, SettingOutlined, SunOutlined, ThunderboltOutlined } from "@ant-design/icons";
 import { api } from "./api";
 import type { DispatchInput, Task, VersionInfo } from "./api";
+import { isDesktopApp } from "./desktop";
 import { formatUptime } from "./format";
 import { useServerConnection, useServerEvent } from "./events";
 import { darkAntdTheme, lightAntdTheme, useTheme } from "./theme";
@@ -244,6 +245,11 @@ function Panel() {
           {!isMobile && (
             <Tag color={offline ? "error" : "success"} style={{ marginInlineStart: 4 }}>
               {offline ? "Offline" : `Online${uptimeText ? ` · up ${uptimeText}` : ""}`}
+            </Tag>
+          )}
+          {!isMobile && isDesktopApp() && (
+            <Tag icon={<DesktopOutlined />} color="processing" style={{ marginInlineStart: 0 }}>
+              Desktop
             </Tag>
           )}
           {!isMobile && <div style={{ marginInlineStart: 12 }}>{viewSwitch}</div>}

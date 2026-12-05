@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, App as AntApp, Button, Card, Collapse, Dropdown, Empty, Flex, Form, Input, Modal, Select, Skeleton, Tag, Tooltip, Typography, theme } from "antd";
 import type { MenuProps } from "antd";
-import { DeleteOutlined, EditOutlined, KeyOutlined, LoginOutlined, LogoutOutlined, MoreOutlined, PictureOutlined, PlusOutlined, ReloadOutlined } from "@ant-design/icons";
+import { ApiOutlined, DeleteOutlined, EditOutlined, KeyOutlined, LoginOutlined, LogoutOutlined, MoreOutlined, PictureOutlined, PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import { accountDisplayName, accountEmail, api } from "../api";
 import type { Account, LoginSession, Provider, ProviderId } from "../api";
 import { useServerEvent } from "../events";
@@ -12,6 +12,7 @@ import { AvatarModal } from "./AvatarModal";
 import { ModelSelect } from "./ModelSelect";
 import { ProviderIcon } from "./ProviderIcon";
 import { ApiKeyModal } from "./ApiKeyModal";
+import type { ApiKeyModalMode } from "./ApiKeyModal";
 import { ServiceLogo } from "./ServiceLogo";
 
 interface AccountsViewProps {
@@ -74,7 +75,7 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
   const [loggingOutIds, setLoggingOutIds] = useState<Set<string>>(new Set());
   const [deletingIds, setDeletingIds] = useState<Set<string>>(new Set());
   const [avatarAccount, setAvatarAccount] = useState<Account | null>(null);
-  const [apiKeyTarget, setApiKeyTarget] = useState<{ account: Account | null } | null>(null);
+  const [apiKeyTarget, setApiKeyTarget] = useState<{ account: Account | null; mode?: ApiKeyModalMode } | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -715,7 +716,7 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
             hoverable
             onClick={() => {
               setAddOpen(false);
-              setApiKeyTarget({ account: null });
+              setApiKeyTarget({ account: null, mode: "gateway" });
             }}
             role="button"
             tabIndex={0}
@@ -723,7 +724,36 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
               if (e.key === "Enter" || e.key === " ") {
                 e.preventDefault();
                 setAddOpen(false);
-                setApiKeyTarget({ account: null });
+                setApiKeyTarget({ account: null, mode: "gateway" });
+              }
+            }}
+            style={{ border: `1px solid ${token.colorBorderSecondary}` }}
+            styles={{ body: { padding: "16px 18px" } }}
+          >
+            <Flex align="center" gap={14}>
+              <ApiOutlined style={{ fontSize: 28, color: token.colorPrimary }} />
+              <div>
+                <Typography.Text strong style={{ fontSize: 16, display: "block" }}>Connect an open-source router or local proxy</Typography.Text>
+                <Typography.Text type="secondary" style={{ fontSize: 13 }}>
+                  Free Claude Code, 9Router, Claude Code Router, LiteLLM, Ollama and other local Anthropic or OpenAI-compatible gateways.
+                </Typography.Text>
+              </div>
+            </Flex>
+          </Card>
+
+          <Card
+            hoverable
+            onClick={() => {
+              setAddOpen(false);
+              setApiKeyTarget({ account: null, mode: "api-key" });
+            }}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                setAddOpen(false);
+                setApiKeyTarget({ account: null, mode: "api-key" });
               }
             }}
             style={{ border: `1px solid ${token.colorBorderSecondary}` }}
@@ -837,6 +867,7 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
         accounts={accounts}
         installed={installedProviders.map((p) => p.id)}
         isMobile={isMobile}
+        mode={apiKeyTarget?.mode ?? "api-key"}
         onClose={() => setApiKeyTarget(null)}
         onSaved={() => {
           setApiKeyTarget(null);
