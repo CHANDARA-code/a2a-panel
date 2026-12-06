@@ -5,6 +5,7 @@ server.err
 node_modules/
 panel/node_modules/
 panel/dist/
+coverage/
 .DS_Store
 server.pid
 presets/

@@ -27,7 +27,7 @@ jobs:
           npm pack --dry-run --ignore-scripts --json > pack.json
           node -e "
             const files = JSON.parse(require('fs').readFileSync('pack.json', 'utf8'))[0].files.map((f) => f.path);
-            const banned = files.filter((f) => /^(test|logs|scripts|presets|accounts|teams|desktop|packaging|\.github)\//.test(f) || /(^|\/)(token|server\.(log|err|pid))$/.test(f));
+            const banned = files.filter((f) => /^(test|logs|scripts|presets|accounts|teams|desktop|packaging|coverage|\.github)\//.test(f) || /(^|\/)(token|server\.(log|err|pid))$/.test(f));
             if (banned.length) { console.error('Files that must not be published:', banned); process.exit(1); }
             for (const need of ['cli.js', 'server.js', 'mcp-server.js', 'src/cli.js', 'src/server.js', 'src/dispatcher.js', 'src/presets.js', 'src/updates.js', 'src/settings.js', 'src/telegram.js', 'src/api-services.js', 'agent-card.json', 'LICENSE', 'personas/web-engineer.md', 'preset-templates/nestjs-react/preset.json']) {
               if (!files.includes(need)) { console.error('Missing from package:', need); process.exit(1); }
@@ -45,8 +45,27 @@ jobs:
           cache: npm
           cache-dependency-path: panel/package-lock.json
       - run: npm --prefix panel ci
-      - name: UI tests
-        run: npm --prefix panel run test
+      - name: UI tests with coverage
+        run: |
+          npm --prefix panel run test:coverage
+          node -e '
+            const t = require("./coverage/panel/coverage-summary.json").total;
+            const md = [
+              "### React Panel UI Coverage",
+              "",
+              `**Lines:** ${t.lines.pct}% (${t.lines.covered}/${t.lines.total}) · **Statements:** ${t.statements.pct}% · **Functions:** ${t.functions.pct}% · **Branches:** ${t.branches.pct}%`,
+              ""
+            ].join("\n");
+            require("fs").appendFileSync(process.env.GITHUB_STEP_SUMMARY, md);
+          '
+      - name: Upload UI coverage artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-panel
+          path: |
+            coverage/panel/lcov.info
+            coverage/panel/coverage-summary.json
+          retention-days: 14
       - name: Typecheck and build
         run: npm --prefix panel run build
       - uses: actions/upload-artifact@v7
@@ -72,7 +91,23 @@ jobs:
         with:
           name: panel-dist
           path: panel/dist
-      - run: npm test
+      - name: Run tests with V8 coverage
+        if: matrix.os == 'ubuntu-latest' && matrix.node == 22
+        run: |
+          node scripts/run-coverage.js --min-lines 70 --markdown coverage/node-summary.md
+          cat coverage/node-summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload Node coverage artifact
+        if: matrix.os == 'ubuntu-latest' && matrix.node == 22
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-node
+          path: |
+            coverage/lcov.info
+            coverage/coverage-summary.json
+          retention-days: 14
+      - name: Run tests
+        if: !(matrix.os == 'ubuntu-latest' && matrix.node == 22)
+        run: npm test
 
   desktop:
     needs: panel
@@ -96,17 +131,40 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt, clippy
+          components: rustfmt, clippy, llvm-tools-preview
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop -> target
+      - name: Install cargo-llvm-cov
+        if: runner.os == 'Linux'
+        uses: taiki-e/install-action@cargo-llvm-cov
       - name: Stage desktop backend resources
         run: node scripts/prepare-desktop-bundle.js
       - name: Rust formatting check
         run: cargo fmt --manifest-path desktop/Cargo.toml -- --check
       - name: Rust clippy lint
         run: cargo clippy --manifest-path desktop/Cargo.toml --all-targets -- -D warnings
+      - name: Rust unit tests with LLVM coverage
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p coverage/desktop
+          cargo llvm-cov --manifest-path desktop/Cargo.toml --lcov --output-path coverage/desktop/lcov.info
+          {
+            echo "### Rust Desktop Coverage"
+            echo ""
+            echo '```text'
+            cargo llvm-cov report --manifest-path desktop/Cargo.toml --summary-only
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload Rust coverage artifact
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-desktop
+          path: coverage/desktop/lcov.info
+          retention-days: 14
       - name: Rust unit tests
+        if: runner.os != 'Linux'
         run: cargo test --manifest-path desktop/Cargo.toml
       - name: Optimized release binary build and size check
         shell: bash
