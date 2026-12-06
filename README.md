@@ -49,17 +49,19 @@ Choose either the **Desktop App** (includes the native Rust/Tauri app + `a2a-pan
 
 ```bash
 # Stable release (installs A2A Panel.app + a2a-panel CLI + Node.js)
-brew install --cask --no-quarantine CHANDARA-code/tap/a2a-panel
+brew install --cask CHANDARA-code/tap/a2a-panel
 
 # Or beta / release candidate
-brew install --cask --no-quarantine CHANDARA-code/tap/a2a-panel-beta
+brew install --cask CHANDARA-code/tap/a2a-panel-beta
 ```
 
-**Or manually:** download `A2A.Panel_<version>_aarch64.dmg` (Apple Silicon) or `A2A.Panel_<version>_x64.dmg` (Intel) from [GitHub Releases](https://github.com/CHANDARA-code/a2a-panel/releases), drag **A2A Panel** into `/Applications`, and if Gatekeeper warns about an unsigned app run once:
+If macOS Gatekeeper warns about an unsigned app, run once:
 
 ```bash
 xattr -dr com.apple.quarantine "/Applications/A2A Panel.app"
 ```
+
+**Or manually:** download `A2A.Panel_<version>_aarch64.dmg` (Apple Silicon) or `A2A.Panel_<version>_x64.dmg` (Intel) from [GitHub Releases](https://github.com/CHANDARA-code/a2a-panel/releases) and drag **A2A Panel** into `/Applications`.
 
 ### Ubuntu / Debian Linux
 
