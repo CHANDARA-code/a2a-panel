@@ -78,10 +78,11 @@ chmod +x A2A.Panel_<version>_amd64.AppImage
 
 **Option A — 3-click installer (recommended):**
 1. Download `A2A.Panel_<version>_x64-setup.exe` (or `.msi`) from [GitHub Releases](https://github.com/CHANDARA-code/a2a-panel/releases).
-2. Double-click the installer (**Next → Install → Finish** — no Admin prompt needed). If Windows SmartScreen appears on an unsigned build, click **More info → Run anyway**.
+2. Double-click the installer (**Next → Install → Finish** — no Admin prompt needed).
+   > **Note (unsigned beta builds):** Until Windows Authenticode signing is enabled, Windows Defender SmartScreen shows *"Windows protected your PC"*. Click **More info → Run anyway** (you can verify the file hash against `SHA256SUMS.txt` or `gh attestation verify` first).
 3. Ensure Node.js 18+ is installed (`winget install OpenJS.NodeJS.LTS`), then launch **A2A Panel** from the Start Menu.
 
-**Option B — Scoop:**
+**Option B — Scoop (auto-verifies SHA-256, no browser SmartScreen prompt):**
 
 ```powershell
 scoop install https://github.com/CHANDARA-code/a2a-panel/releases/latest/download/a2a-panel-scoop.json

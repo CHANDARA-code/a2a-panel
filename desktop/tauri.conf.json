@@ -40,6 +40,8 @@
       "resources/backend": "backend"
     },
     "category": "DeveloperTool",
+    "publisher": "CHANDARA-code",
+    "copyright": "Copyright (c) 2026 CHANDARA-code",
     "shortDescription": "Multi-agent task panel for Claude Code, Antigravity, Codex, and open-source routers",
     "longDescription": "Delegate coding work across Antigravity, Claude Code, Codex, and local open-source routers (Free Claude Code, 9Router, LiteLLM, Ollama) from a lightweight native desktop app.",
     "macOS": {
@@ -56,6 +58,8 @@
       }
     },
     "windows": {
+      "digestAlgorithm": "sha256",
+      "timestampUrl": "http://timestamp.digicert.com",
       "webviewInstallMode": {
         "type": "embedBootstrapper"
       },
