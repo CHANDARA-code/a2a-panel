@@ -106,7 +106,7 @@ jobs:
             coverage/coverage-summary.json
           retention-days: 14
       - name: Run tests
-        if: !(matrix.os == 'ubuntu-latest' && matrix.node == 22)
+        if: matrix.os != 'ubuntu-latest' || matrix.node != 22
         run: npm test
 
   desktop:
