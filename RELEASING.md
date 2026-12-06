@@ -35,6 +35,25 @@ Publishing is off until you set it up, and the first two steps are safe to skip 
 
 Without `NPM_TOKEN` the `npm-publish` job prints a notice and does nothing.
 
+## Code signing (removes Windows SmartScreen & macOS Gatekeeper warnings)
+
+Without an Authenticode / Apple Developer certificate, Windows shows **"Windows protected your PC" (Microsoft Defender SmartScreen)** and macOS shows a Gatekeeper warning on downloaded installers. The release workflow activates signing automatically once secrets are added:
+
+### Windows (Authenticode)
+- **Free for open-source projects:** Apply to [SignPath Foundation](https://signpath.org/) (free trusted Windows code signing for public OSI-licensed repos).
+- **Or Microsoft Cloud (~$9.99/mo):** [Azure Trusted Signing](https://azure.microsoft.com/en-us/products/trusted-signing) (Microsoft-issued certs with fast SmartScreen reputation).
+- **Or standard `.pfx` certificate (Certum Open Source / Sectigo / DigiCert):**
+  1. Base64-encode your `.pfx` file (`base64 -i cert.pfx | pbcopy` on macOS, or `[Convert]::ToBase64String([IO.File]::ReadAllBytes("cert.pfx"))` in PowerShell).
+  2. Add GitHub Actions secrets **`WINDOWS_CERT_BASE64`** and **`WINDOWS_CERT_PASSWORD`**.
+  3. `release.yml` automatically imports the certificate into the runner's `CurrentUser\My` store, signs both `a2a-panel-desktop.exe` and the NSIS/MSI installer with SHA-256 + DigiCert RFC 3161 timestamp, and deletes the temporary `.pfx`.
+
+### macOS (Developer ID + Notarization)
+Add these GitHub Actions secrets (Tauri v2 picks them up automatically during `tauri build`):
+- **`APPLE_CERTIFICATE`** (base64-encoded `.p12` Developer ID Application certificate)
+- **`APPLE_CERTIFICATE_PASSWORD`**
+- **`APPLE_SIGNING_IDENTITY`** (e.g. `Developer ID Application: Your Name (TEAMID)`)
+- **`APPLE_ID`**, **`APPLE_PASSWORD`** (app-specific password), and **`APPLE_TEAM_ID`** for Apple Notarization
+
 ## If a release fails
 
 - Failed before the GitHub Release: fix the problem, delete the tag (`git push origin :refs/tags/v0.2.0` and `git tag -d v0.2.0`), and tag again.

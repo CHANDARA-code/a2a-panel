@@ -96,15 +96,47 @@ jobs:
         run: node scripts/prepare-desktop-bundle.js
       - name: Run Rust unit tests
         run: cargo test --manifest-path desktop/Cargo.toml
+      - name: Import Windows code-signing certificate (optional)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_BASE64)) {
+            Write-Host "WINDOWS_CERT_BASE64 not set; building unsigned Windows installer."
+            exit 0
+          }
+          $pfxPath = Join-Path $env:RUNNER_TEMP "a2a-panel-sign.pfx"
+          try {
+            [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_CERT_BASE64))
+            $secPwd = ConvertTo-SecureString $env:WINDOWS_CERT_PASSWORD -AsPlainText -Force
+            $cert = Import-PfxCertificate -FilePath $pfxPath -CertStoreLocation Cert:\CurrentUser\My -Password $secPwd
+            "WINDOWS_CERT_THUMBPRINT=$($cert.Thumbprint)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            Write-Host "Imported Windows Authenticode certificate ($($cert.Thumbprint))."
+          } finally {
+            if (Test-Path $pfxPath) { Remove-Item $pfxPath -Force }
+          }
       - name: Build Tauri bundles
         working-directory: desktop
         shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           BUNDLES="${{ matrix.bundles }}"
           if [ "${{ needs.build.outputs.prerelease }}" = "true" ] && [ "${{ matrix.os }}" = "windows-latest" ]; then
             BUNDLES="nsis"
           fi
-          tauri build --target ${{ matrix.target }} --bundles "${BUNDLES}"
+          EXTRA_ARGS=()
+          if [ "${RUNNER_OS}" = "Windows" ] && [ -n "${WINDOWS_CERT_THUMBPRINT:-}" ]; then
+            EXTRA_ARGS+=(--config "{\"bundle\":{\"windows\":{\"certificateThumbprint\":\"${WINDOWS_CERT_THUMBPRINT}\"}}}")
+          fi
+          tauri build --target ${{ matrix.target }} --bundles "${BUNDLES}" "${EXTRA_ARGS[@]}"
       - name: Collect installers
         shell: bash
         run: |
