@@ -21,12 +21,13 @@
     "node": ">=18"
   },
   "scripts": {
-    "test": "node --test test/server.test.js test/accounts.test.js test/teams.test.js test/usage.test.js test/provider-icons.test.js test/events.test.js test/updates.test.js test/team-templates.test.js test/settings.test.js test/telegram.test.js test/api-keys.test.js test/gateways.test.js test/release-readiness.test.js test/stress-scale.test.js",
+    "test": "node --test test/server.test.js test/accounts.test.js test/teams.test.js test/usage.test.js test/provider-icons.test.js test/events.test.js test/updates.test.js test/team-templates.test.js test/settings.test.js test/telegram.test.js test/api-keys.test.js test/gateways.test.js test/release-readiness.test.js test/stress-scale.test.js test/coverage-gate.test.js",
     "test:ui": "npm --prefix panel run test",
     "test:desktop": "cargo test --manifest-path desktop/Cargo.toml",
     "test:coverage": "node scripts/run-coverage.js",
     "test:coverage:ui": "npm --prefix panel run test:coverage",
     "test:coverage:desktop": "cargo llvm-cov --manifest-path desktop/Cargo.toml --summary-only",
+    "test:coverage:diff": "node scripts/check-diff-coverage.js --base origin/main --min 95 --lcov coverage/lcov.info --lcov coverage/panel/lcov.info --lcov coverage/desktop/lcov.info",
     "test:coverage:all": "npm run test:coverage && npm run test:coverage:ui",
     "test:all": "npm run check && npm test && npm run test:ui && npm run test:desktop",
     "check": "node scripts/check-consistency.js",

@@ -189,3 +189,52 @@ jobs:
         uses: taiki-e/install-action@cargo-audit
       - name: Rust dependency security audit (RustSec)
         run: cargo audit --file desktop/Cargo.lock
+
+  coverage-gate:
+    needs: [panel, test, desktop]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v8
+        with:
+          name: coverage-node
+          path: coverage/node
+      - uses: actions/download-artifact@v8
+        with:
+          name: coverage-panel
+          path: coverage/panel
+      - uses: actions/download-artifact@v8
+        with:
+          name: coverage-desktop
+          path: coverage/desktop
+      - name: Enforce 95% diff code coverage on changed lines
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          BASE_SHA=""
+          if [ "${EVENT_NAME}" = "pull_request" ] && [ -n "${PR_BASE_SHA}" ]; then
+            BASE_SHA="${PR_BASE_SHA}"
+          elif [ -n "${PUSH_BEFORE_SHA}" ] && [ "${PUSH_BEFORE_SHA}" != "0000000000000000000000000000000000000000" ]; then
+            BASE_SHA="${PUSH_BEFORE_SHA}"
+          else
+            BASE_SHA="HEAD~1"
+          fi
+          status=0
+          node scripts/check-diff-coverage.js \
+            --base "${BASE_SHA}" \
+            --min 95 \
+            --lcov coverage/node/lcov.info \
+            --lcov coverage/panel/lcov.info \
+            --lcov coverage/desktop/lcov.info \
+            --markdown coverage/diff-summary.md || status=$?
+          if [ -f coverage/diff-summary.md ]; then
+            cat coverage/diff-summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "${status}"

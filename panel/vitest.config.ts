@@ -15,6 +15,9 @@ export default defineConfig({
       reportsDirectory: "../coverage/panel",
       include: ["src/**/*.{ts,tsx}"],
       exclude: ["src/__tests__/**", "src/test/**", "src/main.tsx"],
+      thresholds: {
+        lines: 35,
+      },
     },
   },
 });
