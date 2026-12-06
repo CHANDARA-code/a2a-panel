@@ -1,0 +1,67 @@
+name: Feature Request
+description: Suggest a new feature, provider/router integration, or improvement for a2a-panel
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve **a2a-panel**! Please describe the feature or workflow you'd like to see.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which part of a2a-panel does this feature belong to?
+      options:
+        - Desktop App (macOS / Windows / Ubuntu)
+        - Web Panel UI
+        - Teams & Multi-Agent Orchestration
+        - MCP Server / CLI
+        - Accounts & Open-Source Routers (Free Claude Code / 9Router / LiteLLM / Ollama)
+        - Usage, Quotas & Budgets
+        - Telegram Remote Control
+        - Security & Packaging (Homebrew / Scoop / .deb / .dmg / .exe)
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What workflow is missing, slow, or frustrating today?
+      placeholder: e.g., I want Codex or Antigravity to auto-register with `a2a-panel init` just like Claude Code...
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: How should this feature work from the user's perspective?
+      placeholder: Describe the UI, CLI command, API, or MCP behavior you have in mind.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: targets
+    attributes:
+      label: Relevant platforms / providers
+      description: Check any that apply.
+      options:
+        - label: macOS
+        - label: Windows
+        - label: Ubuntu / Linux
+        - label: Claude Code
+        - label: Antigravity (agy)
+        - label: Codex
+        - label: Open-source router / local gateway
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered or additional context
+      description: Links, mockups, screenshots, or workarounds you currently use.
+    validations:
+      required: false
