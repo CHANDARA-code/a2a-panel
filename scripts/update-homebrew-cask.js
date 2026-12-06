@@ -33,8 +33,16 @@ if (x64 && !/^[a-f0-9]{64}$/i.test(x64)) {
 
 let content = fs.readFileSync(caskPath, 'utf-8');
 content = content.replace(/version "[^"]+"/, `version "${version}"`);
-if (arm64) content = content.replace(/(arm:\s*)"[^"]+"/, `$1"${arm64.toLowerCase()}"`);
-if (x64) content = content.replace(/(intel:\s*)"[^"]+"/, `$1"${x64.toLowerCase()}"`);
+if (arm64 || x64) {
+  content = content.replace(
+    /(sha256\s+arm:\s*)"([^"]+)"(,\s*\n\s*intel:\s*)"([^"]+)"/,
+    (_, armPrefix, prevArm, intelPrefix, prevIntel) => {
+      const nextArm = arm64 ? arm64.toLowerCase() : prevArm;
+      const nextIntel = x64 ? x64.toLowerCase() : prevIntel;
+      return `${armPrefix}"${nextArm}"${intelPrefix}"${nextIntel}"`;
+    }
+  );
+}
 
 fs.writeFileSync(caskPath, content, 'utf-8');
 console.log(`Updated ${caskPath} to v${version}`);

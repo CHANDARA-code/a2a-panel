@@ -319,3 +319,21 @@ test('legacy ~/.agy-bridge user upgrade keeps existing data directory', async ()
 
   proc.kill('SIGTERM');
 });
+
+test('update-homebrew-cask.js updates sha256 without corrupting arch line', () => {
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-cask-test-'));
+  cleanups.push(() => fs.rmSync(sandbox, { recursive: true, force: true }));
+  const caskOut = path.join(sandbox, 'a2a-panel.rb');
+  fs.copyFileSync(path.join(ROOT, 'packaging', 'homebrew', 'a2a-panel.rb'), caskOut);
+  const armSha = 'a'.repeat(64);
+  const x64Sha = 'b'.repeat(64);
+  execFileSync(
+    process.execPath,
+    [path.join(ROOT, 'scripts', 'update-homebrew-cask.js'), '--version', '0.6.0-rc.1', '--arm64', armSha, '--x64', x64Sha, '--out', caskOut],
+    { stdio: 'pipe' }
+  );
+  const rendered = fs.readFileSync(caskOut, 'utf-8');
+  assert.ok(rendered.includes('arch arm: "aarch64", intel: "x64"'), 'arch mapping must remain intact');
+  assert.ok(rendered.includes(`sha256 arm:   "${armSha}"`), 'arm64 sha256 must be replaced');
+  assert.ok(rendered.includes(`intel: "${x64Sha}"`), 'x64 sha256 must be replaced');
+});
