@@ -417,3 +417,145 @@ test('case f: With A2A_MAX_EVENT_CLIENTS=1, a second concurrent GET /api/events 
     controller2.abort();
   }
 });
+
+test('dashboard clearTasks reports 500 on unremovable companion entry and SSE prunes clients whose writes throw', async () => {
+  const { EventEmitter } = require('node:events');
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-dash-err-'));
+  const logsDir = path.join(sandbox, 'logs');
+  const accountsDir = path.join(sandbox, 'accounts');
+  const teamsDir = path.join(sandbox, 'teams');
+  fs.mkdirSync(logsDir, { recursive: true });
+  fs.mkdirSync(accountsDir, { recursive: true });
+  fs.mkdirSync(teamsDir, { recursive: true });
+
+  const taskId = 'a2a_dirfail_1';
+  const now = new Date().toISOString();
+  fs.writeFileSync(
+    path.join(logsDir, `${taskId}.log`),
+    `=== A2A TASK ${taskId} ===\nRole: web-engineer\nWorkspace: ${sandbox}\nStarted: ${now}\nPrompt:\nhi\n=== TASK FINISHED: Exit code 0 (completed) ===\n`
+  );
+  fs.mkdirSync(path.join(logsDir, `${taskId}.verify`));
+  fs.writeFileSync(path.join(logsDir, `${taskId}.verify`, 'keep'), 'x');
+
+  const prevLogs = process.env.A2A_LOGS_DIR;
+  const prevAccounts = process.env.A2A_ACCOUNTS_DIR;
+  const prevTeams = process.env.A2A_TEAMS_DIR;
+  const prevMaxClients = process.env.A2A_MAX_EVENT_CLIENTS;
+  const prevClaudeBin = process.env.CLAUDE_BIN;
+  process.env.A2A_LOGS_DIR = logsDir;
+  process.env.A2A_ACCOUNTS_DIR = accountsDir;
+  process.env.A2A_TEAMS_DIR = teamsDir;
+  process.env.A2A_MAX_EVENT_CLIENTS = '1';
+  process.env.CLAUDE_BIN = path.join(sandbox, 'missing-claude-bin');
+
+  const toReset = [
+    require.resolve('../src/dispatcher'),
+    require.resolve('../src/dashboard'),
+    require.resolve('../src/account-login'),
+    require.resolve('../src/accounts'),
+    require.resolve('../src/providers'),
+    require.resolve('../src/teams')
+  ];
+  for (const mod of toReset) delete require.cache[mod];
+
+  let accountLogin;
+  const openReqs = [];
+  try {
+    const dashboard = require('../src/dashboard');
+    accountLogin = require('../src/account-login');
+
+    const makeMockRes = (failOnWriteNumber = 0) => {
+      const res = new EventEmitter();
+      res.writableEnded = false;
+      res.destroyed = false;
+      res.statusCode = null;
+      res.headers = null;
+      res.chunks = [];
+      res.failWrites = false;
+      let writeCalls = 0;
+      res.setTimeout = () => {};
+      res.writeHead = (code, headers) => {
+        res.statusCode = code;
+        res.headers = headers;
+      };
+      res.write = (chunk) => {
+        writeCalls++;
+        if (res.failWrites || (failOnWriteNumber > 0 && writeCalls >= failOnWriteNumber)) {
+          throw new Error('simulated EPIPE');
+        }
+        res.chunks.push(String(chunk));
+        return true;
+      };
+      res.end = (chunk) => {
+        if (chunk !== undefined) res.chunks.push(String(chunk));
+        res.writableEnded = true;
+      };
+      return res;
+    };
+
+    const logReq = new EventEmitter();
+    logReq.method = 'GET';
+    logReq.url = `/api/tasks/${taskId}/log/stream`;
+    logReq.headers = {};
+    logReq.setTimeout = () => {};
+    const logRes = makeMockRes(2);
+    await dashboard.handle(logReq, logRes, `/api/tasks/${taskId}/log/stream`, { token: TOKEN });
+    assert.strictEqual(logRes.statusCode, 200);
+    assert.strictEqual(logRes.chunks.length, 1);
+    logReq.emit('close');
+
+    const clearReq = new EventEmitter();
+    clearReq.method = 'DELETE';
+    clearReq.url = '/api/tasks';
+    clearReq.headers = { 'content-type': 'application/json', 'x-a2a-token': TOKEN };
+    clearReq.destroy = () => {};
+    const clearRes = makeMockRes(0);
+    const clearPromise = dashboard.handle(clearReq, clearRes, '/api/tasks', { token: TOKEN });
+    clearReq.emit('data', Buffer.from(JSON.stringify({ ids: [taskId] })));
+    clearReq.emit('end');
+    await clearPromise;
+    assert.strictEqual(clearRes.statusCode, 500);
+    assert.match(JSON.parse(clearRes.chunks.join('')).error, /Could not remove every task/);
+
+    const evReq = new EventEmitter();
+    evReq.method = 'GET';
+    evReq.url = '/api/events';
+    evReq.headers = {};
+    evReq.setTimeout = () => {};
+    openReqs.push(evReq);
+    const evRes = makeMockRes(0);
+    await dashboard.handle(evReq, evRes, '/api/events', { token: TOKEN });
+    assert.strictEqual(evRes.statusCode, 200);
+    evRes.failWrites = true;
+
+    const accounts = require('../src/accounts');
+    accounts.createAccount({ id: 'ev-dead-client', provider: 'claude' });
+    const session = accountLogin.startLogin('ev-dead-client', 'browser');
+    accountLogin.cancelLogin(session.id);
+
+    const evReq2 = new EventEmitter();
+    evReq2.method = 'GET';
+    evReq2.url = '/api/events';
+    evReq2.headers = {};
+    evReq2.setTimeout = () => {};
+    openReqs.push(evReq2);
+    const evRes2 = makeMockRes(0);
+    await dashboard.handle(evReq2, evRes2, '/api/events', { token: TOKEN });
+    assert.strictEqual(evRes2.statusCode, 200);
+  } finally {
+    for (const r of openReqs) r.emit('close');
+    if (accountLogin) accountLogin.stopAllLogins();
+    if (prevLogs === undefined) delete process.env.A2A_LOGS_DIR;
+    else process.env.A2A_LOGS_DIR = prevLogs;
+    if (prevAccounts === undefined) delete process.env.A2A_ACCOUNTS_DIR;
+    else process.env.A2A_ACCOUNTS_DIR = prevAccounts;
+    if (prevTeams === undefined) delete process.env.A2A_TEAMS_DIR;
+    else process.env.A2A_TEAMS_DIR = prevTeams;
+    if (prevMaxClients === undefined) delete process.env.A2A_MAX_EVENT_CLIENTS;
+    else process.env.A2A_MAX_EVENT_CLIENTS = prevMaxClients;
+    if (prevClaudeBin === undefined) delete process.env.CLAUDE_BIN;
+    else process.env.CLAUDE_BIN = prevClaudeBin;
+    for (const mod of toReset) delete require.cache[mod];
+    fs.rmSync(sandbox, { recursive: true, force: true });
+  }
+});

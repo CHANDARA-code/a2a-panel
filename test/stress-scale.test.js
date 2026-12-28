@@ -343,3 +343,157 @@ test('24/7 SSE churn: 40 connect/disconnect cycles never leak into 503', async (
     await reader.cancel().catch(() => {});
   }
 });
+
+test('usage rotation handles missing file, malformed lines, recent-only half-split, cache hits, and unreadable paths', () => {
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-usage-edges-'));
+  cleanups.push(() => fs.rmSync(sandbox, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const logsDir = path.join(sandbox, 'logs');
+  const accountsDir = path.join(sandbox, 'accounts');
+  fs.mkdirSync(logsDir, { recursive: true });
+  fs.mkdirSync(accountsDir, { recursive: true });
+
+  const prevLogs = process.env.A2A_LOGS_DIR;
+  const prevMax = process.env.A2A_USAGE_LOG_MAX_BYTES;
+  const prevAccounts = process.env.A2A_ACCOUNTS_DIR;
+  const prevToken = process.env.A2A_TOKEN_FILE;
+  process.env.A2A_LOGS_DIR = logsDir;
+  process.env.A2A_USAGE_LOG_MAX_BYTES = '1024';
+  process.env.A2A_ACCOUNTS_DIR = accountsDir;
+  process.env.A2A_TOKEN_FILE = path.join(sandbox, 'fresh-token');
+
+  const dispPath = require.resolve('../src/dispatcher');
+  const usagePath = require.resolve('../src/usage');
+  const secPath = require.resolve('../src/security');
+  delete require.cache[dispPath];
+  delete require.cache[usagePath];
+  delete require.cache[secPath];
+
+  try {
+    const security = require('../src/security');
+    const createdToken = security.loadOrCreateToken();
+    assert.strictEqual(createdToken.length, 64);
+    assert.strictEqual(fs.readFileSync(process.env.A2A_TOKEN_FILE, 'utf-8').trim(), createdToken);
+
+    const dispatcher = require('../src/dispatcher');
+    assert.strictEqual(dispatcher.rotateUsageLogIfNeeded(), false);
+    const emptyTotals = dispatcher.readUsageTotals();
+    assert.strictEqual(emptyTotals.tasks, 0);
+    assert.strictEqual(emptyTotals.total_tokens, 0);
+
+    const recentIso = new Date().toISOString();
+    const usageFile = path.join(logsDir, 'usage.jsonl');
+    const lines = ['{malformed-json-line'];
+    for (let i = 0; i < 30; i++) {
+      lines.push(JSON.stringify({ taskId: `rec_${i}`, account: 'agy', provider: 'agy', at: recentIso, usage: { total_tokens: 100 } }));
+    }
+    fs.writeFileSync(usageFile, lines.join('\n') + '\n');
+
+    assert.strictEqual(dispatcher.rotateUsageLogIfNeeded(), true);
+    const kept = fs.readFileSync(usageFile, 'utf-8').trim().split('\n').filter(Boolean);
+    assert.strictEqual(kept.length, 15);
+    const stamp = new Date().toISOString().slice(0, 7);
+    const archiveFile = path.join(logsDir, `usage.archive.${stamp}.jsonl`);
+    const archived = fs.readFileSync(archiveFile, 'utf-8').trim().split('\n').filter(Boolean);
+    assert.strictEqual(archived.length, 15);
+
+    const firstTotals = dispatcher.readUsageTotals();
+    const secondTotals = dispatcher.readUsageTotals();
+    assert.strictEqual(firstTotals, secondTotals);
+    assert.strictEqual(secondTotals.tasks, 15);
+    assert.strictEqual(secondTotals.total_tokens, 1500);
+
+    fs.rmSync(archiveFile, { force: true });
+    fs.mkdirSync(archiveFile);
+    fs.writeFileSync(usageFile, lines.join('\n') + '\n');
+    assert.strictEqual(dispatcher.rotateUsageLogIfNeeded(), false);
+
+    fs.rmSync(usageFile, { force: true });
+    fs.mkdirSync(usageFile);
+    const usage = require('../src/usage');
+    const report = usage.getAccountsUsageReport({ days: 7 });
+    assert.strictEqual(report.totals.tasks, 0);
+    assert.strictEqual(report.totals.total_tokens, 0);
+  } finally {
+    if (prevLogs === undefined) delete process.env.A2A_LOGS_DIR;
+    else process.env.A2A_LOGS_DIR = prevLogs;
+    if (prevMax === undefined) delete process.env.A2A_USAGE_LOG_MAX_BYTES;
+    else process.env.A2A_USAGE_LOG_MAX_BYTES = prevMax;
+    if (prevAccounts === undefined) delete process.env.A2A_ACCOUNTS_DIR;
+    else process.env.A2A_ACCOUNTS_DIR = prevAccounts;
+    if (prevToken === undefined) delete process.env.A2A_TOKEN_FILE;
+    else process.env.A2A_TOKEN_FILE = prevToken;
+    delete require.cache[dispPath];
+    delete require.cache[usagePath];
+    delete require.cache[secPath];
+  }
+});
+
+test('dashboard summaryCache and teams runFileCache evict oldest entries cleanly past their caps', () => {
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-cache-caps-'));
+  cleanups.push(() => fs.rmSync(sandbox, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const logsDir = path.join(sandbox, 'logs');
+  const runsDir = path.join(logsDir, 'team-runs');
+  const teamsDir = path.join(sandbox, 'teams');
+  fs.mkdirSync(runsDir, { recursive: true });
+  fs.mkdirSync(teamsDir, { recursive: true });
+
+  const baseMs = Date.parse('2026-06-01T00:00:00.000Z');
+  for (let i = 0; i < 405; i++) {
+    const id = `a2a_cap_${String(i).padStart(4, '0')}`;
+    const started = new Date(baseMs + i * 1000).toISOString();
+    const content = [
+      `=== A2A TASK ${id} ===`,
+      `Role: web-engineer`,
+      `Workspace: ${sandbox}`,
+      `Mode: plan | Effort: medium`,
+      `Account: agy | Provider: agy`,
+      `Started: ${started}`,
+      `--- PROMPT ---`,
+      `Task ${i}`,
+      `--- OUTPUT ---`,
+      `Done`,
+      `=== FINISHED (exit 0) at ${started} ===`
+    ].join('\n') + '\n';
+    fs.writeFileSync(path.join(logsDir, `${id}.log`), content);
+  }
+
+  for (let i = 0; i < 205; i++) {
+    const id = `run_1700000${String(i).padStart(3, '0')}_abc${String(i).padStart(3, '0')}`;
+    const startedAt = new Date(baseMs + i * 1000).toISOString();
+    fs.writeFileSync(
+      path.join(runsDir, `${id}.json`),
+      JSON.stringify({ id, teamId: 'dev-team', teamName: 'Dev', goal: `Goal ${i}`, status: 'completed', startedAt, tasks: [] })
+    );
+  }
+
+  const prevLogs = process.env.A2A_LOGS_DIR;
+  const prevTeams = process.env.A2A_TEAMS_DIR;
+  process.env.A2A_LOGS_DIR = logsDir;
+  process.env.A2A_TEAMS_DIR = teamsDir;
+  const dispPath = require.resolve('../src/dispatcher');
+  const dashPath = require.resolve('../src/dashboard');
+  const teamsPath = require.resolve('../src/teams');
+  delete require.cache[dispPath];
+  delete require.cache[dashPath];
+  delete require.cache[teamsPath];
+
+  try {
+    const dashboard = require('../src/dashboard');
+    const tasks = dashboard.listTasks();
+    assert.strictEqual(tasks.length, 200);
+    assert.strictEqual(tasks[0].id, 'a2a_cap_0404');
+
+    const teams = require('../src/teams');
+    const runs = teams.listRuns({ limit: 50 });
+    assert.strictEqual(runs.length, 50);
+    assert.strictEqual(runs[0].id, 'run_1700000204_abc204');
+  } finally {
+    if (prevLogs === undefined) delete process.env.A2A_LOGS_DIR;
+    else process.env.A2A_LOGS_DIR = prevLogs;
+    if (prevTeams === undefined) delete process.env.A2A_TEAMS_DIR;
+    else process.env.A2A_TEAMS_DIR = prevTeams;
+    delete require.cache[dispPath];
+    delete require.cache[dashPath];
+    delete require.cache[teamsPath];
+  }
+});

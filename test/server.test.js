@@ -929,3 +929,124 @@ test('the engineering-practices template sends the core file to every role and e
   const release = await api(instance, 'POST', '/api/prompt-preview', { role: 'release-manager', preset: 'practices', prompt: 'x', workspace: instance.workspace });
   assert.match(release.body.prompt, /### YOUR ROLE \(release-manager\)\n# Release manager/);
 });
+
+test('server handles recoverable and fatal uncaughtException, rejects >10MB RPC bodies, and handles request stream errors', async () => {
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-srv-err-'));
+  const tokenFile = path.join(sandbox, 'token');
+  const logsDir = path.join(sandbox, 'logs');
+  fs.mkdirSync(logsDir, { recursive: true });
+  fs.writeFileSync(tokenFile, TOKEN + '\n', { mode: 0o600 });
+  const port = await freePort();
+  const baseEnv = {
+    ...process.env,
+    A2A_PORT: String(port),
+    A2A_HOME: sandbox,
+    A2A_LOGS_DIR: logsDir,
+    A2A_TOKEN_FILE: tokenFile,
+    A2A_ACCOUNTS_DIR: path.join(sandbox, 'accounts'),
+    A2A_PRESETS_DIR: path.join(sandbox, 'presets'),
+    A2A_TEAMS_DIR: path.join(sandbox, 'teams'),
+    A2A_UPDATE_CHECK: '0'
+  };
+
+  try {
+    const recoverableScript = [
+      "const { EventEmitter } = require('events');",
+      `const { server } = require(${JSON.stringify(path.join(ROOT, 'src', 'server.js'))});`,
+      'const makeRes = () => {',
+      '  const out = { status: null, body: "" };',
+      '  let done;',
+      '  const ended = new Promise((r) => { done = r; });',
+      '  return { out, ended, writeHead(c) { out.status = c; }, end(b) { out.body = String(b || ""); done(); } };',
+      '};',
+      'const reqBig = new EventEmitter();',
+      'reqBig.method = "POST";',
+      'reqBig.url = "/rpc";',
+      `reqBig.headers = { host: "127.0.0.1:${port}", "x-a2a-token": ${JSON.stringify(TOKEN)} };`,
+      'reqBig.destroyed = false;',
+      'reqBig.destroy = () => { reqBig.destroyed = true; };',
+      'const resBig = makeRes();',
+      'server.emit("request", reqBig, resBig);',
+      'setImmediate(() => reqBig.emit("data", Buffer.alloc(10 * 1024 * 1024 + 32, 97)));',
+      'const reqErr = new EventEmitter();',
+      'reqErr.method = "POST";',
+      'reqErr.url = "/rpc";',
+      `reqErr.headers = { host: "127.0.0.1:${port}", "x-a2a-token": ${JSON.stringify(TOKEN)} };`,
+      'reqErr.destroy = () => {};',
+      'const resErr = makeRes();',
+      'server.emit("request", reqErr, resErr);',
+      'setImmediate(() => reqErr.emit("error", new Error("stream reset")));',
+      'Promise.all([resBig.ended, resErr.ended]).then(() => {',
+      '  const e = new Error("broken pipe");',
+      '  e.code = "EPIPE";',
+      '  setImmediate(() => { throw e; });',
+      '  setImmediate(() => {',
+      '    console.log(JSON.stringify({ bigDestroyed: reqBig.destroyed, bigStatus: resBig.out.status, bigBody: resBig.out.body, errStatus: resErr.out.status, errBody: resErr.out.body, alive: true }));',
+      '    process.exit(0);',
+      '  });',
+      '});'
+    ].join('\n');
+
+    const okRun = spawnSync(process.execPath, ['-e', recoverableScript], { env: baseEnv, encoding: 'utf-8', timeout: 10000 });
+    assert.strictEqual(okRun.status, 0, okRun.stderr);
+    assert.match(okRun.stderr, /Ignored transient stream error: EPIPE/);
+    const report = JSON.parse(okRun.stdout.trim());
+    assert.strictEqual(report.alive, true);
+    assert.strictEqual(report.bigDestroyed, true);
+    assert.strictEqual(report.bigStatus, 500);
+    assert.match(report.bigBody, /Payload too large/);
+    assert.strictEqual(report.errStatus, 500);
+    assert.match(report.errBody, /stream reset/);
+
+    const fatalScript = [
+      `require(${JSON.stringify(path.join(ROOT, 'src', 'server.js'))});`,
+      'setImmediate(() => { throw new Error("fatal-boom-test"); });'
+    ].join('\n');
+    const fatalRun = spawnSync(process.execPath, ['-e', fatalScript], { env: baseEnv, encoding: 'utf-8', timeout: 10000 });
+    assert.strictEqual(fatalRun.status, 1);
+    assert.match(fatalRun.stderr, /Fatal uncaught exception/);
+    assert.match(fatalRun.stderr, /fatal-boom-test/);
+  } finally {
+    fs.rmSync(sandbox, { recursive: true, force: true });
+  }
+});
+
+test('workspace-changes handles deleted tracked files and falls back to --untracked-files=normal when =all fails', () => {
+  const { snapshotWorkspace, describeChanges } = require('../src/workspace-changes');
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-wschanges-'));
+  const fakeBinDir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-fakegit-'));
+  const prevPath = process.env.PATH;
+  try {
+    execFileSync('git', ['init'], { cwd: repo, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repo, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: repo, stdio: 'ignore' });
+    fs.writeFileSync(path.join(repo, 'tracked.txt'), 'hello\n');
+    execFileSync('git', ['add', 'tracked.txt'], { cwd: repo, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: repo, stdio: 'ignore' });
+
+    const before = snapshotWorkspace(repo);
+    assert.ok(before);
+    fs.unlinkSync(path.join(repo, 'tracked.txt'));
+    const summary = describeChanges(repo, before);
+    assert.match(summary, /D tracked\.txt/);
+
+    if (process.platform !== 'win32') {
+      const realGit = execFileSync('which', ['git'], { encoding: 'utf-8' }).trim();
+      const wrapper = path.join(fakeBinDir, 'git');
+      fs.writeFileSync(
+        wrapper,
+        `#!/bin/sh\nfor arg in "$@"; do\n  if [ "$arg" = "--untracked-files=all" ]; then exit 1; fi\ndone\nexec "${realGit}" "$@"\n`,
+        { mode: 0o755 }
+      );
+      process.env.PATH = `${fakeBinDir}${path.delimiter}${prevPath}`;
+      fs.writeFileSync(path.join(repo, 'untracked.txt'), 'new\n');
+      const fallbackSnap = snapshotWorkspace(repo);
+      assert.ok(fallbackSnap);
+      assert.ok(fallbackSnap.files.has('untracked.txt'));
+    }
+  } finally {
+    process.env.PATH = prevPath;
+    fs.rmSync(repo, { recursive: true, force: true });
+    fs.rmSync(fakeBinDir, { recursive: true, force: true });
+  }
+});

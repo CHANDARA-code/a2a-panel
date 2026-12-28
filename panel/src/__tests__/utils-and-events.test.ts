@@ -147,4 +147,90 @@ describe("events SSE 24/7 reconnection", () => {
     unmount();
     expect(MockEventSource.instances[1].closed).toBe(true);
   });
+
+  it("closes on hidden tab, reconnects on visible, and recovers on online event", async () => {
+    vi.resetModules();
+    const { useServerConnection } = await import("../events");
+    const originalHidden = Object.getOwnPropertyDescriptor(document, "hidden");
+    const setHidden = (value: boolean) => {
+      Object.defineProperty(document, "hidden", { configurable: true, value });
+    };
+
+    try {
+      setHidden(false);
+      const { result, unmount } = renderHook(() => useServerConnection());
+      expect(MockEventSource.instances.length).toBe(1);
+      const first = MockEventSource.instances[0];
+
+      act(() => {
+        first.onopen?.();
+      });
+      expect(result.current.connected).toBe(true);
+
+      act(() => {
+        setHidden(true);
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(first.closed).toBe(true);
+
+      act(() => {
+        setHidden(false);
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(MockEventSource.instances.length).toBe(2);
+      const second = MockEventSource.instances[1];
+
+      act(() => {
+        second.onerror?.();
+      });
+      expect(result.current.failed).toBe(true);
+
+      act(() => {
+        window.dispatchEvent(new Event("online"));
+      });
+      expect(second.closed).toBe(true);
+      expect(MockEventSource.instances.length).toBe(3);
+
+      unmount();
+      expect(MockEventSource.instances[2].closed).toBe(true);
+    } finally {
+      if (originalHidden) Object.defineProperty(document, "hidden", originalHidden);
+      else delete (document as { hidden?: boolean }).hidden;
+    }
+  });
+});
+
+describe("api.probeApiService", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("posts probe payload to /api/api-services/probe and returns parsed result", async () => {
+    const expected = {
+      reachable: true,
+      state: "signed-in" as const,
+      detail: "Ollama responded at http://127.0.0.1:11434 (1 model discovered).",
+      url: "http://127.0.0.1:11434/api/tags",
+      latencyMs: 5,
+      models: [{ id: "qwen2.5-coder:32b", name: "qwen2.5-coder:32b" }],
+    };
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => expected,
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { api } = await import("../api");
+    const result = await api.probeApiService({ service: "ollama", baseUrl: "http://127.0.0.1:11434" });
+
+    expect(result).toEqual(expected);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/api-services/probe",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ service: "ollama", baseUrl: "http://127.0.0.1:11434" }),
+      }),
+    );
+  });
 });

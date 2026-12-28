@@ -1,10 +1,11 @@
 import { App as AntApp } from "antd";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { api } from "../api";
 import type { Account, ApiService } from "../api";
 import { ApiKeyModal } from "../components/ApiKeyModal";
+import { ServiceLogo } from "../components/ServiceLogo";
 
 const MOCK_SERVICES: ApiService[] = [
   {
@@ -193,5 +194,125 @@ describe("ApiKeyModal (open-source gateway & API key UI)", () => {
 
     expect(screen.getByDisplayValue("http://localhost:20128")).toBeInTheDocument();
     expect(screen.getByDisplayValue("9router-1")).toBeInTheDocument();
+  });
+
+  it("handles probe errors, submit errors, cloud service selection, and placeholder URL validation", async () => {
+    const user = userEvent.setup();
+    const servicesWithAlibaba: ApiService[] = [
+      ...MOCK_SERVICES,
+      {
+        id: "alibaba",
+        name: "Alibaba Cloud",
+        category: "cloud",
+        engine: "claude",
+        region: "China",
+        baseUrl: "https://{WorkspaceId}.ap-southeast-1.maas.aliyuncs.com/apps/anthropic",
+        baseUrlHelp: "Replace {WorkspaceId}",
+        baseUrlRequired: true,
+        keyHint: "sk-…",
+        keyOptional: false,
+        defaultKey: null,
+        keyPage: null,
+        docs: "https://help.aliyun.com",
+        models: { main: "qwen3-coder-plus", fast: "" },
+        needsModel: true,
+        checksKey: false,
+        probeSupported: false,
+      },
+    ];
+    vi.spyOn(api, "apiServices").mockResolvedValue(servicesWithAlibaba);
+    vi.spyOn(api, "probeApiService").mockRejectedValue(new Error("Gateway refused connection"));
+    const createSpy = vi.spyOn(api, "createAccount").mockRejectedValue(new Error("Account already exists"));
+    const onSaved = vi.fn();
+
+    const { rerender } = render(
+      <AntApp>
+        <ApiKeyModal
+          open
+          account={null}
+          accounts={[]}
+          installed={["claude", "codex"]}
+          isMobile={false}
+          mode="gateway"
+          onClose={vi.fn()}
+          onSaved={onSaved}
+        />
+      </AntApp>,
+    );
+
+    const fccBtn = await screen.findByRole("button", { name: /Free Claude Code/i });
+    await user.click(fccBtn);
+    await user.click(screen.getByRole("button", { name: /Test & discover/i }));
+    expect(await screen.findByText("Gateway refused connection")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Connect and check/i }));
+    await waitFor(() => {
+      expect(createSpy).toHaveBeenCalled();
+    });
+    expect(await screen.findByText("Account already exists")).toBeInTheDocument();
+    expect(onSaved).not.toHaveBeenCalled();
+
+    rerender(
+      <AntApp>
+        <ApiKeyModal
+          open={false}
+          account={null}
+          accounts={[]}
+          installed={["claude", "codex"]}
+          isMobile={false}
+          mode="api-key"
+          onClose={vi.fn()}
+          onSaved={onSaved}
+        />
+      </AntApp>,
+    );
+
+    rerender(
+      <AntApp>
+        <ApiKeyModal
+          open
+          account={null}
+          accounts={[]}
+          installed={["claude", "codex"]}
+          isMobile={false}
+          mode="api-key"
+          onClose={vi.fn()}
+          onSaved={onSaved}
+        />
+      </AntApp>,
+    );
+
+    expect(await screen.findByText("Add an API key account")).toBeInTheDocument();
+    const serviceCombobox = screen.getByRole("combobox", { name: /Service/i });
+    fireEvent.mouseDown(serviceCombobox);
+    const deepseekOption = await screen.findByText("DeepSeek");
+    await user.click(deepseekOption);
+    expect(await screen.findByDisplayValue("https://api.deepseek.com/anthropic")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("deepseek-flash[1m]")).toBeInTheDocument();
+
+    fireEvent.mouseDown(serviceCombobox);
+    const alibabaOption = await screen.findByText("Alibaba Cloud");
+    await user.click(alibabaOption);
+    expect(await screen.findByDisplayValue("https://{WorkspaceId}.ap-southeast-1.maas.aliyuncs.com/apps/anthropic")).toBeInTheDocument();
+
+    const keyInput = screen.getByLabelText(/^API key$/i);
+    await user.type(keyInput, "sk-valid-key-12345678");
+    createSpy.mockClear();
+    await user.click(screen.getByRole("button", { name: /Add and check the key/i }));
+    expect(await screen.findByText("Replace the {placeholder} with your value")).toBeInTheDocument();
+    expect(createSpy).not.toHaveBeenCalled();
+  });
+
+  it("renders distinct ServiceLogo icons for gateway providers", () => {
+    const { container } = render(
+      <div>
+        <ServiceLogo service="claude-code-router" size={16} />
+        <ServiceLogo service="litellm" size={16} />
+        <ServiceLogo service="ollama" size={16} />
+      </div>,
+    );
+    expect(container.querySelector(".anticon-node-index")).toBeInTheDocument();
+    expect(container.querySelector(".anticon-rocket")).toBeInTheDocument();
+    expect(container.querySelector(".anticon-cloud-server")).toBeInTheDocument();
   });
 });

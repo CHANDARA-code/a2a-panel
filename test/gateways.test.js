@@ -139,10 +139,27 @@ before(async () => {
   main = await startInstance();
 });
 
-after(() => {
-  try {
-    main.proc.kill('SIGKILL');
-  } catch (err) {}
+after(async () => {
+  if (main && main.proc && main.proc.exitCode === null) {
+    await new Promise((resolve) => {
+      const killTimer = setTimeout(() => {
+        try {
+          main.proc.kill('SIGKILL');
+        } catch (err) {}
+        resolve();
+      }, 2000);
+      main.proc.once('exit', () => {
+        clearTimeout(killTimer);
+        resolve();
+      });
+      try {
+        main.proc.kill('SIGTERM');
+      } catch (err) {
+        clearTimeout(killTimer);
+        resolve();
+      }
+    });
+  }
   fs.rmSync(main.sandbox, { recursive: true, force: true });
   fakeFcc.close();
   fake9Router.close();
@@ -314,4 +331,88 @@ test('OWASP A05 & A10: blocks cloud metadata SSRF, embedded credentials, HTTP re
   assert.strictEqual(dash.headers.get('cross-origin-resource-policy'), 'same-origin');
   assert.match(dash.headers.get('permissions-policy') || '', /camera=\(\)/);
   assert.match(dash.headers.get('content-security-policy') || '', /object-src 'none'/);
+});
+
+test('probe validation, HTTP error/empty-body handling, x-api-key header, optional key spaces, and CLI missing key', async () => {
+  const unknownSvc = await post('/api/api-services/probe', { service: 'nonexistent-service', baseUrl: fakeFcc.baseUrl });
+  assert.strictEqual(unknownSvc.status, 400);
+  assert.match(unknownSvc.body.error, /Unknown API service/);
+
+  const invalidUrl = await post('/api/api-services/probe', { service: 'custom-anthropic', baseUrl: 'https://example.com:99999' });
+  assert.strictEqual(invalidUrl.status, 400);
+  assert.match(invalidUrl.body.error, /not a valid URL/);
+
+  const badGatewayKey = await post('/api/accounts', {
+    id: 'fcc-bad-key',
+    apiKey: { service: 'free-claude-code', baseUrl: fakeFcc.baseUrl, key: 'bad key' }
+  });
+  assert.strictEqual(badGatewayKey.status, 400);
+  assert.match(badGatewayKey.body.error, /1 to 1024 characters without spaces/);
+
+  let mode = 'empty';
+  const receivedHeaders = [];
+  const edgeServer = http.createServer((req, res) => {
+    receivedHeaders.push(req.headers);
+    if (mode === 'empty') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+    if (mode === 'status503') {
+      res.writeHead(503, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'unavailable' }));
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ data: [{ id: 'claude-sonnet-4-6', display_name: 'Claude Sonnet 4.6' }] }));
+  });
+  await new Promise((resolve) => edgeServer.listen(0, '127.0.0.1', resolve));
+  const edgeBase = `http://127.0.0.1:${edgeServer.address().port}`;
+  const prevCheckUrl = process.env.A2A_API_CHECK_URL;
+  try {
+    const emptyProbe = await post('/api/api-services/probe', { service: 'free-claude-code', baseUrl: edgeBase });
+    assert.strictEqual(emptyProbe.status, 200);
+    assert.strictEqual(emptyProbe.body.reachable, true);
+    assert.strictEqual(emptyProbe.body.state, 'signed-in');
+    assert.deepStrictEqual(emptyProbe.body.models, []);
+
+    mode = 'status503';
+    const errProbe = await post('/api/api-services/probe', { service: 'free-claude-code', baseUrl: edgeBase });
+    assert.strictEqual(errProbe.status, 200);
+    assert.strictEqual(errProbe.body.reachable, true);
+    assert.strictEqual(errProbe.body.state, 'error');
+    assert.match(errProbe.body.detail, /answered HTTP 503/);
+
+    mode = 'anthropic';
+    process.env.A2A_API_CHECK_URL = `${edgeBase}/v1/models`;
+    const apiServices = require('../src/api-services');
+    const anthropicProbe = await apiServices.probeEndpoint({
+      service: apiServices.getService('anthropic'),
+      baseUrl: null,
+      key: 'sk-ant-test-key-123456'
+    });
+    assert.strictEqual(anthropicProbe.reachable, true);
+    assert.strictEqual(anthropicProbe.state, 'signed-in');
+    assert.deepStrictEqual(anthropicProbe.models, [{ id: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6' }]);
+    const lastHeaders = receivedHeaders[receivedHeaders.length - 1];
+    assert.strictEqual(lastHeaders['x-api-key'], 'sk-ant-test-key-123456');
+    assert.strictEqual(lastHeaders['anthropic-version'], '2023-06-01');
+  } finally {
+    if (prevCheckUrl === undefined) delete process.env.A2A_API_CHECK_URL;
+    else process.env.A2A_API_CHECK_URL = prevCheckUrl;
+    edgeServer.close();
+  }
+
+  const cliEnv = { ...main.env };
+  delete cliEnv.A2A_API_KEY;
+  const cliResult = await new Promise((resolve) => {
+    const child = spawn(process.execPath, [path.join(ROOT, 'cli.js'), 'accounts', 'add', 'ds-missing-key', '--service', 'deepseek'], { env: cliEnv });
+    let out = '';
+    child.stdout.on('data', (c) => (out += c));
+    child.stderr.on('data', (c) => (out += c));
+    child.on('close', (code) => resolve({ code, out }));
+    child.stdin.end('');
+  });
+  assert.notStrictEqual(cliResult.code, 0);
+  assert.match(cliResult.out, /Pipe the API key in/);
 });

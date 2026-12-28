@@ -36,4 +36,27 @@ describe("desktop bridge", () => {
 
     delete window.__TAURI_INTERNALS__;
   });
+
+  it("falls back safely when Tauri invoke rejects or outside Tauri", async () => {
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+    try {
+      delete window.__TAURI_INTERNALS__;
+      await openExternalUrl("https://example.com/docs");
+      expect(openSpy).toHaveBeenCalledWith("https://example.com/docs", "_blank", "noopener,noreferrer");
+
+      const failingInvoke = vi.fn(async () => {
+        throw new Error("bridge unavailable");
+      });
+      window.__TAURI_INTERNALS__ = {
+        invoke: failingInvoke as <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>,
+      };
+      expect(await getDesktopInfo()).toBeNull();
+      openSpy.mockClear();
+      await openExternalUrl("https://example.com/fallback");
+      expect(openSpy).toHaveBeenCalledWith("https://example.com/fallback", "_blank", "noopener,noreferrer");
+    } finally {
+      delete window.__TAURI_INTERNALS__;
+      openSpy.mockRestore();
+    }
+  });
 });

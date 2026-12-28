@@ -1,10 +1,11 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App as AntApp, ConfigProvider } from "antd";
 import { UsageView } from "../components/UsageView";
 import { api } from "../api";
 import type { AccountUsageEntry, AccountUsageReport } from "../api";
+import { useServerEvent } from "../events";
 
 vi.mock("../events", () => ({
   useServerEvent: vi.fn(),
@@ -85,5 +86,68 @@ describe("UsageView pagination and zero-usage truncation", () => {
     await waitFor(() => {
       expect(screen.getByText("Active Account 27")).toBeInTheDocument();
     });
+  });
+
+  it("debounces usage SSE bursts and clears pending refetch timer on unmount", async () => {
+    vi.useFakeTimers();
+    try {
+      const handlers = new Map<string, (data: unknown) => void>();
+      vi.mocked(useServerEvent).mockImplementation((name, handler) => {
+        handlers.set(name, handler as (data: unknown) => void);
+      });
+
+      const report: AccountUsageReport = {
+        days: 30,
+        from: "2026-11-06",
+        to: "2026-12-05",
+        generatedAt: "2026-12-05T12:00:00.000Z",
+        totals: { tasks: 5, total_tokens: 1500, cost_usd: 0.05 },
+        accounts: [makeEntry(0, true)],
+      };
+
+      const usageSpy = vi.spyOn(api, "usage").mockResolvedValue(report);
+      vi.spyOn(api, "accounts").mockResolvedValue({ accounts: [], providers: [] });
+
+      const { unmount } = render(
+        <ConfigProvider>
+          <AntApp>
+            <UsageView isMobile={false} />
+          </AntApp>
+        </ConfigProvider>,
+      );
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(usageSpy).toHaveBeenCalledTimes(1);
+
+      const onUsage = handlers.get("usage");
+      expect(onUsage).toBeTypeOf("function");
+
+      act(() => {
+        onUsage?.({});
+        onUsage?.({});
+      });
+      expect(usageSpy).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        vi.advanceTimersByTime(1500);
+        await Promise.resolve();
+      });
+      expect(usageSpy).toHaveBeenCalledTimes(2);
+
+      act(() => {
+        onUsage?.({});
+      });
+      unmount();
+
+      await act(async () => {
+        vi.advanceTimersByTime(2000);
+        await Promise.resolve();
+      });
+      expect(usageSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

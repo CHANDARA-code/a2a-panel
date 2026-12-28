@@ -135,5 +135,91 @@ describe("AccountsView gateway entry point", () => {
     await user.type(search, "claude-scale-999");
     expect(await screen.findByText("Scale Claude 999")).toBeInTheDocument();
     expect(screen.queryByText("Scale Claude 0")).not.toBeInTheDocument();
+
+    await user.clear(search);
+    expect(await screen.findByText("Scale Claude 0")).toBeInTheDocument();
+    const page2 = screen.getByRole("listitem", { name: "2" });
+    await user.click(page2);
+    expect(await screen.findByText("Scale Claude 24")).toBeInTheDocument();
+    expect(screen.queryByText("Scale Claude 0")).not.toBeInTheDocument();
+  });
+
+  it("opens gateway modal via keyboard and API key modal via click and keyboard", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "accounts").mockResolvedValue({
+      accounts: [],
+      providers: [
+        { id: "agy", name: "Antigravity", installed: true, bin: "agy", loginMethods: ["browser"], canLogout: false },
+        { id: "claude", name: "Claude Code", installed: true, bin: "claude", loginMethods: ["browser"], canLogout: true },
+        { id: "codex", name: "Codex", installed: true, bin: "codex", loginMethods: ["browser"], canLogout: true },
+      ],
+    });
+    vi.spyOn(api, "apiServices").mockResolvedValue([
+      {
+        id: "deepseek",
+        name: "DeepSeek",
+        category: "cloud",
+        engine: "claude",
+        region: "Global",
+        baseUrl: "https://api.deepseek.com/anthropic",
+        baseUrlHelp: null,
+        baseUrlRequired: false,
+        keyHint: "sk-…",
+        keyOptional: false,
+        defaultKey: null,
+        keyPage: "https://platform.deepseek.com/api_keys",
+        docs: "https://api-docs.deepseek.com",
+        models: { main: "deepseek-flash[1m]", fast: "deepseek-flash" },
+        needsModel: true,
+        checksKey: true,
+        probeSupported: false,
+      },
+      {
+        id: "free-claude-code",
+        name: "Free Claude Code",
+        category: "gateway",
+        engine: "claude",
+        region: "Local",
+        baseUrl: "http://127.0.0.1:8082",
+        baseUrlHelp: "Local proxy",
+        baseUrlRequired: false,
+        keyHint: "freecc",
+        keyOptional: true,
+        defaultKey: "freecc",
+        keyPage: null,
+        docs: "https://github.com/Alishahryar1/free-claude-code",
+        models: { main: "", fast: "" },
+        needsModel: false,
+        checksKey: true,
+        probeSupported: true,
+      },
+    ]);
+
+    render(
+      <AntApp>
+        <AccountsView isMobile={false} />
+      </AntApp>,
+    );
+
+    const addButton = await screen.findByRole("button", { name: /Add account/i });
+    await user.click(addButton);
+
+    const gatewayBtn = (await screen.findByText("Connect an open-source router or local proxy")).closest("[role='button']") as HTMLElement;
+    gatewayBtn.focus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByText("Quick-pick open-source gateway")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Cancel/i }));
+
+    await user.click(addButton);
+    const apiKeyCard = await screen.findByText("Use an API key");
+    await user.click(apiKeyCard);
+    expect(await screen.findByText("Add an API key account")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Cancel/i }));
+
+    await user.click(addButton);
+    const apiKeyBtn = (await screen.findByText("Use an API key")).closest("[role='button']") as HTMLElement;
+    apiKeyBtn.focus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByText("Add an API key account")).toBeInTheDocument();
   });
 });
