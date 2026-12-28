@@ -1,3 +1,4 @@
+const { AsyncLocalStorage } = require('async_hooks');
 const fs = require('fs');
 const path = require('path');
 const settings = require('./settings');
@@ -52,6 +53,7 @@ function connect(next) {
 }
 
 const teams = () => require('./teams');
+const replyThread = new AsyncLocalStorage();
 
 function config() {
   return {
@@ -63,6 +65,8 @@ function config() {
     workspace: settings.get('A2A_TELEGRAM_WORKSPACE'),
     notifyTasks: settings.get('A2A_TELEGRAM_NOTIFY_TASKS'),
     notifyRuns: settings.get('A2A_TELEGRAM_NOTIFY_RUNS'),
+    terminals: settings.get('A2A_TELEGRAM_TERMINALS'),
+    notifySessions: settings.get('A2A_TELEGRAM_NOTIFY_SESSIONS'),
     api: settings.get('A2A_TELEGRAM_API').replace(/\/+$/, '')
   };
 }
@@ -114,6 +118,42 @@ async function call(method, params = {}, { token, api, signal, timeoutMs = 15000
     throw new TelegramError(`Telegram: ${description}`, res.status === 401 || res.status === 404 ? 400 : res.status === 409 ? 409 : 502);
   }
   return body.result;
+}
+
+async function upload(method, params, { field, name, data }) {
+  const cfg = config();
+  const form = new FormData();
+  for (const [key, value] of Object.entries(params)) if (value !== undefined) form.append(key, String(value));
+  form.append(field, new Blob([data]), name);
+  let body = null;
+  try {
+    const res = await fetch(`${cfg.api}/bot${cfg.token}/${method}`, { method: 'POST', body: form, signal: AbortSignal.timeout(120000) });
+    body = await res.json();
+  } catch (err) {
+    throw new TelegramError('The file could not be sent to Telegram');
+  }
+  if (!body.ok) throw new TelegramError(`Telegram: ${body.description || 'the file was refused'}`);
+  return body.result;
+}
+
+async function download(filePath, maxBytes) {
+  const cfg = config();
+  if (!/^[\w./-]+$/.test(filePath || '') || filePath.includes('..')) throw new TelegramError('Telegram sent an unexpected file path');
+  let res;
+  try {
+    res = await fetch(`${cfg.api}/file/bot${cfg.token}/${filePath}`, { redirect: 'error', signal: AbortSignal.timeout(120000) });
+  } catch (err) {
+    throw new TelegramError('The file could not be downloaded from Telegram');
+  }
+  if (!res.ok) throw new TelegramError('The file could not be downloaded from Telegram');
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of res.body) {
+    size += chunk.length;
+    if (size > maxBytes) throw new TelegramError('This file is too large', 413);
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
 }
 
 function safeCut(line, max) {
@@ -172,13 +212,15 @@ function chunkText(text, maxEscaped) {
   return chunks;
 }
 
-async function sendParts(parts, { buttons, chatId, token, api } = {}) {
+async function sendParts(parts, { buttons, chatId, token, api, threadId } = {}) {
   const target = chatId || config().chatId;
   if (!target) throw new TelegramError('Add the chat id first', 400);
+  const thread = threadId || (replyThread.getStore() || {}).threadId;
+  const topic = thread ? { message_thread_id: thread } : {};
   let last = null;
   for (let i = 0; i < parts.length; i++) {
     const markup = buttons && buttons.length && i === parts.length - 1 ? { reply_markup: { inline_keyboard: buttons } } : {};
-    last = await call('sendMessage', { chat_id: target, text: parts[i], parse_mode: 'HTML', disable_web_page_preview: true, ...markup }, { token, api });
+    last = await call('sendMessage', { chat_id: target, text: parts[i], parse_mode: 'HTML', disable_web_page_preview: true, ...topic, ...markup }, { token, api });
   }
   return last;
 }
@@ -186,6 +228,9 @@ async function sendParts(parts, { buttons, chatId, token, api } = {}) {
 const send = (html, options) => sendParts(splitMessage(html), options);
 const sendPlain = (text, options) => sendParts(chunkText(text, MAX_MESSAGE).map(escapeHtml), options);
 const sendPre = (text, options) => sendParts(chunkText(text, MAX_MESSAGE - 20).map((chunk) => `<pre>${escapeHtml(chunk)}</pre>`), options);
+
+const sessions = require('./telegram-sessions').create({ call, upload, download, send, sendPlain, escapeHtml, oneLine, config, ErrorType: TelegramError });
+const allCommands = (cfg) => (sessions.isOn(cfg) ? [...COMMANDS.slice(0, -1), ...sessions.COMMANDS, COMMANDS[COMMANDS.length - 1]] : COMMANDS);
 
 const OUTBOX_LIMIT = 50;
 let outbox = [];
@@ -367,7 +412,7 @@ function runButtons(run, cfg) {
 
 function helpText(cfg) {
   const lines = ['<b>a2a-panel remote</b>', ''];
-  for (const [command, description] of COMMANDS) lines.push(`/${command} ${escapeHtml(description)}`);
+  for (const [command, description] of allCommands(cfg)) lines.push(`/${command} ${escapeHtml(description)}`);
   lines.push('', 'Any other text goes to your team leader (Claude Code or Antigravity) when it calls <code>a2a_wait_for_user</code>.');
   if (!cfg.allowRun) lines.push('', 'Starting work (/run, /team, Build) is off. Turn on "Allow starting work from Telegram" in Settings.');
   return lines.join('\n');
@@ -497,12 +542,22 @@ function queueForLeader(text, message) {
   return send(delivered ? '📨 Delivered to your team leader.' : '📨 Saved for your team leader. It gets it the next time it calls <code>a2a_wait_for_user</code>.');
 }
 
-async function handleMessage(message, cfg) {
+function handleMessage(message, cfg) {
+  return replyThread.run({ threadId: message.is_topic_message ? message.message_thread_id : undefined }, () => receive(message, cfg));
+}
+
+async function receive(message, cfg) {
   if (!isAllowed(message.chat, message.from, cfg)) {
     setStatus({ ignored: status.ignored + 1 });
     return;
   }
   if (Date.now() / 1000 - message.date > STALE_COMMAND_SECONDS) return;
+  try {
+    if (await sessions.handleMessage(message, cfg)) return;
+  } catch (err) {
+    await send(`⚠️ ${escapeHtml(err.message)}`).catch(() => {});
+    return;
+  }
   const text = String(message.text || '').trim();
   if (!text) return;
   const command = text.match(/^\/([a-z_]+)(?:@(\w+))?(?:\s+([\s\S]*))?$/i);
@@ -529,6 +584,7 @@ async function handleButton(query, cfg) {
   const [action, ...rest] = String(query.data || '').split(':');
   const value = rest.join(':');
   try {
+    if (sessions.handlesButton(action)) return await sessions.handleButton(action, value, query, answer);
     if (action === 'build') {
       requireRun(cfg);
       const run = teams().executeRun(value);
@@ -665,9 +721,10 @@ async function prepare(cfg, signal) {
   const hook = await call('getWebhookInfo', {}, { token: cfg.token, api: cfg.api, signal });
   if (hook && hook.url) throw new TelegramError('This bot delivers its messages to a webhook, so a2a-panel cannot read them. Remove the webhook or create a separate bot for a2a-panel.', 409);
   await call('setMyCommands', {
-    commands: COMMANDS.map(([command, description]) => ({ command, description })),
+    commands: allCommands(cfg).map(([command, description]) => ({ command, description })),
     scope: { type: 'chat', chat_id: Number(cfg.chatId) }
   }, { token: cfg.token, api: cfg.api, signal });
+  await sessions.prepare(cfg, bot, signal);
   return bot;
 }
 
@@ -709,13 +766,14 @@ async function pollLoop(cfg, signal) {
 let loop = null;
 
 function configKey(cfg) {
-  return cfg.enabled && cfg.token && cfg.chatId ? `${cfg.api}|${cfg.token}|${cfg.chatId}` : '';
+  return cfg.enabled && cfg.token && cfg.chatId ? `${cfg.api}|${cfg.token}|${cfg.chatId}|${sessions.isOn(cfg)}` : '';
 }
 
 function reconfigure() {
   const cfg = config();
   const key = configKey(cfg);
   if (loop && loop.key === key) return;
+  sessions.stopAll();
   if (loop) {
     loop.controller.abort();
     loop = null;
@@ -790,6 +848,7 @@ module.exports = {
   isActive,
   tasksChanged,
   runsChanged,
+  sessionsChanged: (list) => sessions.changed(list),
   waitForUser,
   requeue,
   test,

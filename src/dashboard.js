@@ -13,6 +13,7 @@ const updates = require('./updates');
 const settings = require('./settings');
 const telegram = require('./telegram');
 const apiServices = require('./api-services');
+const sessionApi = require('./session-api');
 
 const BASE_PATH = '/dashboard';
 const DIST_DIR = path.join(PACKAGE_ROOT, 'panel', 'dist');
@@ -1166,6 +1167,11 @@ accountLogin.onLoginChange((evt) => {
   broadcastEvent('login', { id: evt.id, state: evt.state });
 });
 
+sessionApi.onChange((sessions) => {
+  broadcastEvent('sessions', { sessions });
+  telegram.sessionsChanged(sessions);
+});
+
 updates.onUpdateChange((info) => {
   broadcastEvent('version', info);
 });
@@ -1194,6 +1200,7 @@ function handleEvents(req, res) {
   writeClient(res, `event: tasks\ndata: ${JSON.stringify({ tasks: listTasks(), removed: [], full: true })}\n\n`);
   writeClient(res, `event: teams\ndata: {}\n\n`);
   writeClient(res, `event: usage\ndata: {}\n\n`);
+  writeClient(res, `event: sessions\ndata: ${JSON.stringify({ sessions: sessionApi.latest() })}\n\n`);
   updates.checkForUpdate().then((info) => writeClient(res, `event: version\ndata: ${JSON.stringify(info)}\n\n`)).catch(() => {});
 
   const client = { req, res };
@@ -1220,6 +1227,11 @@ async function handle(req, res, pathname, { token }) {
   }
 
   if (!pathname.startsWith('/api/')) return false;
+
+  if (sessionApi.handles(pathname)) {
+    await sessionApi.handle(req, res, pathname, { token, sendJson, readJson });
+    return true;
+  }
 
   if (method === 'GET' && pathname === '/api/events') {
     handleEvents(req, res);

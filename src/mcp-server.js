@@ -9,6 +9,7 @@ const presets = require('./presets');
 const accounts = require('./accounts');
 const providers = require('./providers');
 const teams = require('./teams');
+const sessionTools = require('./session-tools');
 
 const rl = readline.createInterface({
   input: process.stdin,
@@ -424,6 +425,7 @@ const TOOLS = [
       }
     }
   },
+  ...sessionTools.TOOLS,
   {
     name: 'a2a_account_usage',
     description: 'Show token usage, quota windows, and budget room across configured accounts so a leader can pick an account with capacity.',
@@ -544,6 +546,11 @@ rl.on('line', async (line) => {
         const text = messages.length
           ? messages.map((m) => `[${m.at}] ${m.kind === 'button' ? 'tapped' : 'wrote'}${m.from ? ` (${m.from})` : ''}: ${m.text}`).join('\n')
           : `No message from the user in ${seconds} seconds.`;
+        return sendRpcResponse(id, { content: [{ type: 'text', text }] });
+      }
+
+      if (sessionTools.handles(toolName)) {
+        const text = await sessionTools.run(toolName, args);
         return sendRpcResponse(id, { content: [{ type: 'text', text }] });
       }
 
