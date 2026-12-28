@@ -4,6 +4,8 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.7.0-rc.1] - 2026-12-28
+
 ### Added
 
 - **Terminal sessions**: shells, Claude Code, Codex and Antigravity in terminals that keep running when the panel is closed, restarted or updated. Use them on the new Sessions page, with `a2a-panel session` or from Telegram. For macOS and Linux; Windows cannot run sessions yet. See [docs/sessions.md](docs/sessions.md).
@@ -200,7 +202,8 @@ First release on npm.
 - Task logs show each tool call with its argument, failed tool steps, and actions `agy` denied.
 - `GET /tasks/:id` and JSON-RPC `tasks/get` return usage, verification, conversation id and changes for async tasks.
 
-[Unreleased]: https://github.com/CHANDARA-code/a2a-panel/compare/v0.6.0-rc.2...HEAD
+[Unreleased]: https://github.com/CHANDARA-code/a2a-panel/compare/v0.7.0-rc.1...HEAD
+[0.7.0-rc.1]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.7.0-rc.1
 [0.6.0-rc.2]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.6.0-rc.2
 [0.6.0-rc.1]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.6.0-rc.1
 [0.5.2]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.5.2
