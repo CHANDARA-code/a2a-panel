@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { Button, Card, Empty, Flex, Popconfirm, Table, Tag, Tooltip, Typography } from "antd";
+import { Button, Card, Checkbox, Empty, Flex, Popconfirm, Table, Tag, Tooltip, Typography } from "antd";
 import type { TableColumnsType } from "antd";
-import { StopOutlined } from "@ant-design/icons";
+import { DeleteOutlined, StopOutlined } from "@ant-design/icons";
 import type { Task } from "../api";
 import { formatAgo, formatDateTime } from "../format";
 import { LiveDuration } from "./LiveDuration";
@@ -15,6 +15,7 @@ interface TaskListProps {
   cancelling: Set<string>;
   onOpen: (task: Task) => void;
   onCancel: (task: Task) => void;
+  onRemove: (ids: string[]) => Promise<void>;
 }
 
 function CancelButton({ task, busy, onCancel, compact }: { task: Task; busy: boolean; onCancel: (task: Task) => void; compact?: boolean }) {
@@ -42,19 +43,84 @@ function CancelButton({ task, busy, onCancel, compact }: { task: Task; busy: boo
   );
 }
 
-const MOBILE_PAGE_SIZE = 20;
+interface SelectionBarProps {
+  selected: string[];
+  selectable: string[];
+  onSelect: (ids: string[]) => void;
+  onRemove: (ids: string[]) => Promise<void>;
+}
 
-export function TaskList({ tasks, loading, isMobile, cancelling, onOpen, onCancel }: TaskListProps) {
+function SelectionBar({ selected, selectable, onSelect, onRemove }: SelectionBarProps) {
+  const [removing, setRemoving] = useState(false);
+  const count = selected.length;
+
+  const remove = async () => {
+    setRemoving(true);
+    await onRemove(selected);
+    setRemoving(false);
+  };
+
+  return (
+    <Flex justify="space-between" align="center" gap={12} style={{ minHeight: 40, marginBottom: 8 }}>
+      <Checkbox
+        checked={count === selectable.length}
+        indeterminate={count > 0 && count < selectable.length}
+        onChange={(event) => onSelect(event.target.checked ? selectable : [])}
+        style={{ paddingBlock: 9 }}
+      >
+        {count ? `${count} of ${selectable.length} selected` : `Select all ${selectable.length}`}
+      </Checkbox>
+      <Popconfirm
+        title={`Remove ${count} ${count === 1 ? "task" : "tasks"} from the history?`}
+        description="Their logs are deleted for good. Token usage totals stay."
+        okText="Remove"
+        cancelText="Keep"
+        placement="topRight"
+        okButtonProps={{ danger: true }}
+        disabled={!count}
+        onConfirm={() => void remove()}
+      >
+        <Button danger icon={<DeleteOutlined />} disabled={!count} loading={removing}>
+          Remove selected
+        </Button>
+      </Popconfirm>
+    </Flex>
+  );
+}
+
+const MOBILE_PAGE_SIZE = 20;
+const isSelectable = (task: Task) => task.status !== "running";
+const selectLabel = (task: Task) => `Select ${task.role} task, ${formatDateTime(task.startedAt)}`;
+
+export function TaskList({ tasks, loading, isMobile, cancelling, onOpen, onCancel, onRemove }: TaskListProps) {
   const [shown, setShown] = useState(MOBILE_PAGE_SIZE);
+  const [ticked, setTicked] = useState<string[]>([]);
+  const selectable = tasks.filter(isSelectable).map((task) => task.id);
+  const selected = selectable.filter((id) => ticked.includes(id));
+  const selectionBar = selectable.length > 0 && (
+    <SelectionBar selected={selected} selectable={selectable} onSelect={setTicked} onRemove={onRemove} />
+  );
 
   if (isMobile) {
     if (!loading && tasks.length === 0) return <Empty description="No tasks match" />;
     return (
       <Flex vertical gap={10}>
+        {selectionBar}
         {tasks.slice(0, shown).map((task) => (
           <Card key={task.id} size="small" hoverable onClick={() => onOpen(task)} styles={{ body: { padding: 14 } }}>
             <Flex justify="space-between" align="center" gap={8}>
-              <StatusTag task={task} />
+              <Flex align="center" gap={10}>
+                {isSelectable(task) && (
+                  <Checkbox
+                    aria-label={selectLabel(task)}
+                    checked={selected.includes(task.id)}
+                    onClick={(event) => event.stopPropagation()}
+                    onChange={(event) => setTicked(event.target.checked ? [...selected, task.id] : selected.filter((id) => id !== task.id))}
+                    style={{ padding: 14, margin: -14 }}
+                  />
+                )}
+                <StatusTag task={task} />
+              </Flex>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                 {formatAgo(task.startedAt)} · <LiveDuration task={task} />
               </Typography.Text>
@@ -146,16 +212,32 @@ export function TaskList({ tasks, loading, isMobile, cancelling, onOpen, onCance
   ];
 
   return (
-    <Table<Task>
-      rowKey="id"
-      size="middle"
-      columns={columns}
-      dataSource={tasks}
-      loading={loading}
-      pagination={{ pageSize: 10, hideOnSinglePage: true, showSizeChanger: false }}
-      rowClassName="task-row"
-      onRow={(task) => ({ onClick: () => onOpen(task) })}
-      locale={{ emptyText: <Empty description="No tasks match" /> }}
-    />
+    <div>
+      {selectionBar}
+      <Table<Task>
+        rowKey="id"
+        size="middle"
+        columns={columns}
+        dataSource={tasks}
+        loading={loading}
+        pagination={{ pageSize: 10, hideOnSinglePage: true, showSizeChanger: false }}
+        rowSelection={{
+          selectedRowKeys: selected,
+          onChange: (keys) => setTicked(keys.map(String)),
+          preserveSelectedRowKeys: true,
+          hideSelectAll: true,
+          columnWidth: 48,
+          getCheckboxProps: (task) => ({
+            disabled: !isSelectable(task),
+            title: isSelectable(task) ? undefined : "Still running. Cancel it first.",
+            "aria-label": selectLabel(task),
+          }),
+          onCell: () => ({ onClick: (event) => event.stopPropagation() }),
+        }}
+        rowClassName="task-row"
+        onRow={(task) => ({ onClick: () => onOpen(task) })}
+        locale={{ emptyText: <Empty description="No tasks match" /> }}
+      />
+    </div>
   );
 }

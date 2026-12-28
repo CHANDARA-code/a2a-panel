@@ -549,6 +549,36 @@ test('through MCP a failed task shows its error, and a running one shows its las
   }
 });
 
+test('chosen tasks are removed from the history, running ones and token usage are kept', async () => {
+  const instance = await startInstance({ FAKE_AGY_MODE: 'stream' });
+  const remove = async (ids) => {
+    const res = await fetch(`${instance.base}/api/tasks`, { method: 'DELETE', headers: authed(), body: JSON.stringify({ ids }) });
+    return { status: res.status, body: await res.json() };
+  };
+  const listed = async () => (await (await fetch(`${instance.base}/api/tasks`)).json()).tasks.map((task) => task.id).sort();
+  const done = [];
+  for (let i = 0; i < 3; i++) done.push((await dispatch(instance)).body.taskId);
+  await waitFor(async () => (await Promise.all(done.map((id) => taskOf(instance, id)))).every((task) => task.status === 'completed'));
+  const running = 'a2a_1_running';
+  fs.writeFileSync(path.join(instance.logsDir, `${running}.log`), `Role: web-engineer\nStarted: ${new Date().toISOString()}\n`);
+  const usageBefore = fs.readFileSync(path.join(instance.logsDir, 'usage.jsonl'), 'utf-8');
+  fs.writeFileSync(path.join(instance.logsDir, `${done[0]}.cancelled`), '');
+
+  for (const ids of [undefined, [], 'a2a_x', ['../token'], [done[0], 5], Array(1001).fill('a2a_x')]) {
+    assert.strictEqual((await remove(ids)).status, 400, JSON.stringify(ids)?.slice(0, 40));
+  }
+  assert.strictEqual((await listed()).length, 4);
+
+  const { status, body } = await remove([done[0], done[1], done[1], running, 'a2a_unknown']);
+  assert.strictEqual(status, 200);
+  assert.deepStrictEqual(body, { removed: [done[0], done[1]], running: [running], missing: ['a2a_unknown'] });
+  assert.deepStrictEqual(await listed(), [running, done[2]].sort());
+  assert.deepStrictEqual(fs.readdirSync(instance.logsDir).filter((name) => name.includes(done[0]) || name.includes(done[1])), []);
+  assert.strictEqual(fs.readFileSync(path.join(instance.logsDir, 'usage.jsonl'), 'utf-8'), usageBefore);
+  assert.strictEqual((await fetch(`${instance.base}/tasks/${done[0]}`)).status, 404);
+  assert.strictEqual((await fetch(`${instance.base}/tasks/${done[2]}`)).status, 200);
+});
+
 test('conversation_id and model reject values that could act as flags', () => {
   const script = `
     const { runAgyTask } = require(${JSON.stringify(path.join(ROOT, 'src', 'dispatcher.js'))});

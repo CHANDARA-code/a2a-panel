@@ -6,6 +6,7 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 
 ### Added
 
+- Clear task history: tick tasks on the Tasks page, or select all that match the current filter and search, and remove them with their logs. Running tasks are kept, and so are token usage totals. `DELETE /api/tasks` does the same.
 - xAI (Grok) as an API key service. It runs with Claude Code and offers only the built-in tools xAI accepts, because xAI refuses a whole request when one tool definition has no `required` list. Accounts that reach `https://api.x.ai` through "Other Anthropic-compatible API" get the same tools.
 - `a2a_get_task_status` shows what a running task did last (`lastActivity`), how long it has been quiet (`silentSeconds`) and where its complete output is (`logFile`).
 

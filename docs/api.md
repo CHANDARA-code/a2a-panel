@@ -18,6 +18,7 @@ When running `a2a-panel server start`:
   - `login`: `{"id": <loginId>, "state": <state>}` whenever an account login session updates (session details are fetched separately via `GET /api/accounts/logins/:id`).
   - `: ping`: periodic comment sent every 25 seconds while idle to keep the connection alive.
   - The panel opens one stream per visible tab, closes it while the tab is hidden, and reconnects on its own; at most 32 streams are served at once (`A2A_MAX_EVENT_CLIENTS`).
+- **Clear task history** (panel API, token required): `DELETE /api/tasks` with `{"ids": ["a2a_..."]}` (1 to 1000 ids) deletes those tasks and their logs. Returns `{"removed": [], "running": [], "missing": []}`; running tasks are kept.
 - **Live task log**: `GET /api/tasks/:id/log?from=<byte offset>` returns `{"text", "next", "reset"}` with the output after that offset (`reset: true` means the text replaces what you have, starting with the newest 30 KB). `GET /api/tasks/:id/log/stream?from=<offset>` pushes the same chunks as `log` events while the task writes; each event's `id` is the next offset, so a reconnecting `EventSource` continues where it stopped.
 - **JSON-RPC 2.0**: `POST http://127.0.0.1:5188/rpc` with `message/send`, `tasks/get`, `tasks/list` and `tasks/cancel`. Streaming and push notifications are not implemented; the agent card says so.
 
