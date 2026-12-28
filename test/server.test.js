@@ -567,6 +567,7 @@ test('chosen tasks are removed from the history, running ones and token usage ar
   for (const ids of [undefined, [], 'a2a_x', ['../token'], [done[0], 5], Array(1001).fill('a2a_x')]) {
     assert.strictEqual((await remove(ids)).status, 400, JSON.stringify(ids)?.slice(0, 40));
   }
+  assert.strictEqual((await fetch(`${instance.base}/api/tasks`, { method: 'DELETE', headers: authed(), body: '{"ids": [' })).status, 400);
   assert.strictEqual((await listed()).length, 4);
 
   const { status, body } = await remove([done[0], done[1], done[1], running, 'a2a_unknown']);
@@ -577,6 +578,29 @@ test('chosen tasks are removed from the history, running ones and token usage ar
   assert.strictEqual(fs.readFileSync(path.join(instance.logsDir, 'usage.jsonl'), 'utf-8'), usageBefore);
   assert.strictEqual((await fetch(`${instance.base}/tasks/${done[0]}`)).status, 404);
   assert.strictEqual((await fetch(`${instance.base}/tasks/${done[2]}`)).status, 200);
+});
+
+test('a direct reply over REST, JSON-RPC and the CLI says why the task failed', async () => {
+  const instance = await startInstance({ FAKE_AGY_MODE: 'quota' });
+  const reason = /Resource has been exhausted \(check quota or rate limit, resets in 1h\)/;
+  const task = { role: 'web-engineer', prompt: 'do it', workspace: instance.workspace, mode: 'plan' };
+  const rest = await (await fetch(`${instance.base}/tasks/send`, { method: 'POST', headers: authed(), body: JSON.stringify(task) })).json();
+  assert.strictEqual(rest.status, 'failed');
+  assert.match(rest.error, reason);
+  const rpc = await instanceRpc(instance, 'message/send', task);
+  assert.strictEqual(rpc.result.status, 'failed');
+  assert.match(rpc.result.error, reason);
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-cli-run-'));
+  try {
+    const out = execFileSync(process.execPath, [path.join(ROOT, 'cli.js'), 'run', 'web-engineer', 'do it', '--workspace', instance.workspace, '--mode', 'plan'], {
+      encoding: 'utf-8',
+      env: { ...process.env, HOME: sandbox, USERPROFILE: sandbox, A2A_HOME: sandbox, A2A_LOGS_DIR: path.join(sandbox, 'logs'), AGY_BIN: FAKE_AGENT, FAKE_AGY_MODE: 'quota' }
+    });
+    assert.match(out, /Status: FAILED/);
+    assert.match(out, new RegExp(`^Error: .*${reason.source}`, 'm'));
+  } finally {
+    fs.rmSync(sandbox, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
 });
 
 test('conversation_id and model reject values that could act as flags', () => {
