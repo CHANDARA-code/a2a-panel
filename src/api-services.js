@@ -3,6 +3,10 @@ const THIRD_PARTY_CLAUDE_ENV = {
   CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: '1'
 };
 
+// api.x.ai refuses a request when any tool has no "required" list, which several built-in Claude Code tools lack.
+const XAI_HOST = 'api.x.ai';
+const XAI_CLAUDE_TOOLS = ['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'NotebookEdit', 'WebFetch', 'TodoWrite'];
+
 const SERVICES = [
   {
     id: 'anthropic',
@@ -137,6 +141,19 @@ const SERVICES = [
     models: { main: '~anthropic/claude-sonnet-latest[1m]', fast: '~anthropic/claude-haiku-latest' },
     env: { ANTHROPIC_API_KEY: '' },
     check: { url: 'https://openrouter.ai/api/v1/key', listsModels: false }
+  },
+  {
+    id: 'xai',
+    name: 'xAI (Grok)',
+    engine: 'claude',
+    region: 'Global',
+    baseUrl: 'https://api.x.ai',
+    keyVar: 'ANTHROPIC_AUTH_TOKEN',
+    keyHint: 'xai-…',
+    keyPage: 'https://console.x.ai',
+    docs: 'https://docs.x.ai/docs/overview',
+    models: { main: 'grok-4.7', fast: 'grok-4.7' },
+    check: { url: 'https://api.x.ai/v1/models', listsModels: true }
   },
   {
     id: 'volcengine',
@@ -434,6 +451,13 @@ function taskEnv(account, key, env) {
   return env;
 }
 
+function claudeTools(account) {
+  const service = account.apiKey && getService(account.apiKey.service);
+  if (!service || service.engine !== 'claude') return null;
+  const baseUrl = account.apiKey.baseUrl || service.baseUrl;
+  return baseUrl && new URL(baseUrl).hostname === XAI_HOST ? XAI_CLAUDE_TOOLS : null;
+}
+
 const tomlString = (value) => JSON.stringify(String(value));
 
 function codexConfig(account) {
@@ -619,4 +643,4 @@ function modelsFrom(service, body) {
   return [...suggested, ...listed].filter((model) => !seen.has(model.id) && seen.add(model.id));
 }
 
-module.exports = { SERVICES, getService, listServices, serviceNeedsModel, taskEnv, codexConfig, checkKey, probeEndpoint, resolveModelsUrl, modelsFrom };
+module.exports = { SERVICES, getService, listServices, serviceNeedsModel, taskEnv, claudeTools, codexConfig, checkKey, probeEndpoint, resolveModelsUrl, modelsFrom };

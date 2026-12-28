@@ -137,6 +137,28 @@ switch (mode) {
     console.log('{"type":"turn.failed","error":{"message":"Codex syntax failure"}}');
     process.exit(1);
     break;
+  case 'reconnect':
+    console.log('{"type":"thread.started","thread_id":"codex-thread-reconnect"}');
+    console.log('{"type":"turn.started"}');
+    console.log('{"type":"error","message":"Reconnecting... 1/5 (stream disconnected before completion: stream closed before response.completed)"}');
+    console.log('{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"Recovered and done."}}');
+    console.log('{"type":"turn.completed","usage":{"input_tokens":5,"cached_input_tokens":0,"output_tokens":1,"reasoning_output_tokens":0}}');
+    process.exit(0);
+    break;
+  case 'provider-refusal':
+    console.log('{"type":"thread.started","thread_id":"codex-thread-refusal"}');
+    console.log('{"type":"turn.started"}');
+    console.log('{"type":"error","message":"Reconnecting... 5/5 (unexpected status 422 Unprocessable Entity)"}');
+    console.log('{"type":"turn.failed","error":{"message":"unexpected status 422 Unprocessable Entity: invalid \\"reasoning\\" item"}}');
+    process.exit(1);
+    break;
+  case 'crash':
+    process.stderr.write('Reading prompt from stdin...\nError: config.toml is not valid\n');
+    process.exit(2);
+    break;
+  case 'silent-crash':
+    process.exit(3);
+    break;
   case 'auth-expired':
     console.log('{"type":"error","message":"Your access token could not be refreshed. Please log out and sign in again."}');
     process.exit(1);

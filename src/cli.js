@@ -361,6 +361,7 @@ async function handleRun(args) {
     onDone: (taskRecord) => {
       console.log(`\n------------------------------------------------------------------------`);
       console.log(`\x1b[32m[A2A Finished]\x1b[0m Status: ${taskRecord.status.toUpperCase()} (Exit code: ${taskRecord.exitCode})`);
+      if (taskRecord.error) console.log(`Error: ${taskRecord.error}`);
     },
     onError: (err) => {
       console.error(`\n\x1b[31m[A2A Error]\x1b[0m ${err.message}`);

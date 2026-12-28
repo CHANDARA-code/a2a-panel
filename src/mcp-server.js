@@ -62,6 +62,7 @@ function formatUsage(usage, accountId, providerName) {
 
 function resultFooter(taskRecord) {
   const lines = [];
+  if (taskRecord.error) lines.push(`Error: ${taskRecord.error}`);
   const accountId = taskRecord.account || 'agy';
   const providerKey = taskRecord.provider || 'agy';
   const providerName = (providers.PROVIDERS[providerKey] && providers.PROVIDERS[providerKey].name) || providerKey;
@@ -79,7 +80,7 @@ function resultFooter(taskRecord) {
   const usage = formatUsage(taskRecord.usage, accountId, providerName);
   if (usage) lines.push(usage);
   if (taskRecord.conversationId) lines.push(`Conversation: ${taskRecord.conversationId} (pass as conversation_id to continue it)`);
-  if (taskRecord.changes) lines.push(`Workspace changes:\n${taskRecord.changes}`);
+  if (taskRecord.changes) lines.push(`Workspace changes during this task:\n${taskRecord.changes}`);
   return lines.length ? '\n\n' + lines.join('\n') : '';
 }
 
@@ -298,7 +299,7 @@ const TOOLS = [
   },
   {
     name: 'a2a_get_task_status',
-    description: 'Check the status, output, or error of a background task dispatched to an Antigravity developer.',
+    description: 'Check the status, output, or error of a background task dispatched to an Antigravity developer. While it runs, lastActivity and silentSeconds show what it did last and how long it has been quiet; logFile has the complete output.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -576,6 +577,9 @@ rl.on('line', async (line) => {
                 finishedAt: task.finishedAt,
                 exitCode: task.exitCode,
                 error: task.error || undefined,
+                lastActivity: task.lastActivity || undefined,
+                silentSeconds: task.status === 'running' ? Math.round((Date.now() - task.lastOutputAt) / 1000) : undefined,
+                logFile: task.logFile,
                 usage: task.usage || undefined,
                 verification: task.verification || undefined,
                 conversationId: task.conversationId || undefined,

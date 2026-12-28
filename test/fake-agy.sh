@@ -108,6 +108,14 @@ case "$MODE" in
     yes 'line of agent output' | head -n 5000
     exit 0
     ;;
+  edit)
+    exec node "$(dirname "$0")/fake-agy.js" "$@"
+    ;;
+  tool-then-quiet)
+    echo '{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"npm test"}}}}'
+    sleep 300 &
+    wait
+    ;;
   echo-home)
     echo "HOME=$HOME"
     exit 0

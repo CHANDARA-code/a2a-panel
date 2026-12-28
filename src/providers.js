@@ -45,7 +45,7 @@ function resolveBin(providerId) {
   return resolveExecutable(providerId, extraDirs);
 }
 
-function buildCommand(providerId, { prompt, mode, effort, model, conversationId, workspace }) {
+function buildCommand(providerId, { prompt, mode, effort, model, conversationId, workspace, tools }) {
   const bin = resolveBin(providerId);
   if (providerId === 'agy') {
     const args = [
@@ -77,6 +77,7 @@ function buildCommand(providerId, { prompt, mode, effort, model, conversationId,
     } else {
       args.push('--dangerously-skip-permissions');
     }
+    if (tools) args.push('--tools', tools.join(','));
     args.push('--effort', effort || 'high');
     if (model) args.push('--model', model);
     if (conversationId) args.push('--resume', conversationId);

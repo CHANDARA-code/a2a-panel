@@ -282,6 +282,7 @@ const server = http.createServer(async (req, res) => {
               verification: taskRecord.verification,
               conversationId: taskRecord.conversationId,
               changes: taskRecord.changes,
+              error: taskRecord.error,
               status: taskRecord.status,
               skill: taskRecord.role,
               workspace: taskRecord.workspace,
@@ -402,6 +403,7 @@ const server = http.createServer(async (req, res) => {
                   verification: taskRecord.verification,
                   conversationId: taskRecord.conversationId,
                   changes: taskRecord.changes,
+                  error: taskRecord.error,
                   status: taskRecord.status,
                   skill: taskRecord.role,
                   message: {

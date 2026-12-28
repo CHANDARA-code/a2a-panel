@@ -4,6 +4,17 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- xAI (Grok) as an API key service. It runs with Claude Code and offers only the built-in tools xAI accepts, because xAI refuses a whole request when one tool definition has no `required` list. Accounts that reach `https://api.x.ai` through "Other Anthropic-compatible API" get the same tools.
+- `a2a_get_task_status` shows what a running task did last (`lastActivity`), how long it has been quiet (`silentSeconds`) and where its complete output is (`logFile`).
+
+### Fixed
+
+- A task whose agent stopped with an error code now says why, in the MCP result, the API, the CLI, Telegram and the panel. Before, the result was "(No output returned)" and the reason was dropped.
+- A Codex task that lost its connection for a moment, reconnected and finished is completed. Before, it was marked failed. Reconnects are now written to the task log.
+- Workspace changes list only what changed while the task ran. Before, edits that were already there were listed as if the agent had made them, even for a read-only review.
+
 ## [0.6.0-rc.1] - 2026-12-05
 
 ### Added
