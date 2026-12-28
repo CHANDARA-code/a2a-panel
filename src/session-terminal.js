@@ -11,6 +11,11 @@ const STATUS_STATES = new Set(['idle', 'working', 'done', 'blocked', 'error', 'c
 const STATUS_KINDS = new Set(['permission', 'question', 'auth']);
 const STATUS_MAX_LENGTH = 4096;
 const STATUS_MAX_MESSAGE = 2732;
+const CHOICE_LINES = 24;
+const CURSOR_LINE = /^[\s│|]*[❯›▸>](?:\s|$)/;
+const CHOICE_START = /^[\s│|]*[❯›▸>]\s*\d+[.)]\s/;
+const CHOICE_HINT = /\benter (?:to )?(?:confirm|select|continue|submit)\b/i;
+const YES_NO = /[[(]y(?:es)?\/no?[\])][\s:?]*$/i;
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f]/;
 const INVISIBLE_FORMATTING = /[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
 
@@ -165,12 +170,12 @@ class SessionTerminal {
     return true;
   }
 
-  type(text, { submit = true, paste = false } = {}) {
+  type(text, { submit = true, paste = false, mayPressEnter = async () => true } = {}) {
     const clean = cleanTyped(text);
     const wrapped = paste || this.screen.modes.bracketedPasteMode;
     if (!this.write(wrapped ? `\x1b[200~${clean}\x1b[201~` : clean.replace(/\n/g, '\r'))) return Promise.resolve(false);
     if (!submit) return Promise.resolve(true);
-    return new Promise((resolve) => setTimeout(() => resolve(this.write('\r')), wrapped ? 150 : 0));
+    return new Promise((resolve) => setTimeout(async () => resolve((await mayPressEnter()) && this.write('\r')), wrapped ? 150 : 0));
   }
 
   resize(cols, rows) {
@@ -223,6 +228,17 @@ class SessionTerminal {
     return lines.slice(-maxLines).join('\n');
   }
 
+  async showsChoice({ typed = '' } = {}) {
+    const flat = (text) => text.replace(/[\s│|]+/g, ' ').trim();
+    const own = flat(cleanTyped(typed));
+    const isOwn = (line) => own && own.includes(flat(line.replace(CURSOR_LINE, '')));
+    const lines = (await this.text(this.rows)).split('\n').filter((line) => line.trim()).slice(-CHOICE_LINES);
+    if (!lines.length) return false;
+    const cursor = lines.findLastIndex((line) => CURSOR_LINE.test(line));
+    const below = lines.slice(Math.max(cursor, 0)).filter((line) => !isOwn(line));
+    return (cursor >= 0 && CHOICE_START.test(below[0] || '')) || below.some((line) => CHOICE_HINT.test(line)) || YES_NO.test(lines.at(-1));
+  }
+
   signal(name) {
     if (!this.pid) return;
     for (const target of [-this.pid, this.pid]) {
@@ -248,4 +264,4 @@ class SessionTerminal {
   }
 }
 
-module.exports = { SessionTerminal, support, terminalTool, parseProgramStatus, cleanTyped, shellQuote };
+module.exports = { SessionTerminal, STOP_GRACE_MS, support, terminalTool, parseProgramStatus, cleanTyped, shellQuote };

@@ -427,9 +427,9 @@ function readToken(): string {
   return import.meta.env.VITE_A2A_TOKEN ?? "";
 }
 
-async function request<T>(path: string, init: RequestInit = {}, parse: "json" | "text" = "json"): Promise<T> {
+async function request<T>(path: string, init: RequestInit = {}, parse: "json" | "text" = "json", alwaysAuth = false): Promise<T> {
   const headers = new Headers(init.headers);
-  if (init.method && init.method !== "GET") {
+  if (alwaysAuth || (init.method && init.method !== "GET")) {
     headers.set("X-A2A-Token", readToken());
     if (init.body) headers.set("Content-Type", "application/json");
   }
@@ -554,6 +554,306 @@ export interface TeamDraft {
   template: string;
 }
 
+export type SessionKind = "shell" | "claude" | "codex" | "agy";
+
+export type SessionAutonomy = "ask" | "plan" | "auto";
+
+export type SessionState = "starting" | "working" | "blocked" | "idle" | "done" | "error" | "stopped";
+
+export interface Session {
+  id: string;
+  name: string;
+  kind: SessionKind;
+  account: string | null;
+  workspace: string;
+  host: string | null;
+  goal: string;
+  autonomy: SessionAutonomy;
+  model: string | null;
+  state: SessionState;
+  estimated: boolean;
+  message: string;
+  lastAnswer: string;
+  allowAgentInput: boolean;
+  queued: number;
+  exitCode: number | null;
+  cols: number;
+  rows: number;
+  createdAt: string;
+  startedAt: string | null;
+  updatedAt: string;
+  stoppedAt: string | null;
+  resumable: boolean;
+}
+
+export interface SessionHost {
+  label: string;
+  target: string;
+}
+
+export interface RemoteLockStatus {
+  configured: boolean;
+  unlocked: boolean;
+  blockedUntil: string | null;
+}
+
+export interface RemoteLockSetup {
+  secret: string;
+  url: string;
+}
+
+export interface SessionNote {
+  id: string;
+  at: string;
+  from: string;
+  text: string;
+}
+
+export interface SessionsResponse {
+  supported: boolean;
+  reason: string | null;
+  sessions: Session[];
+  hosts: SessionHost[];
+}
+
+export interface CreateSessionInput {
+  name: string;
+  kind: SessionKind;
+  account?: string | null;
+  workspace: string;
+  host?: string | null;
+  goal?: string;
+  autonomy?: SessionAutonomy;
+  model?: string | null;
+  prompt?: string;
+}
+
+export interface UpdateSessionInput {
+  name?: string;
+  goal?: string;
+  allowAgentInput?: boolean;
+}
+
+export type SessionStreamEvent =
+  | { type: "snapshot"; data: string; cols: number; rows: number }
+  | { type: "data"; data: string }
+  | { type: "resize"; cols: number; rows: number }
+  | { type: "end" };
+
+export type SessionStreamStatus = "connecting" | "connected" | "reconnecting" | "ended" | "error";
+
+export interface SessionStreamOptions {
+  signal: AbortSignal;
+  onEvent: (event: SessionStreamEvent) => void;
+  onStatusChange?: (status: SessionStreamStatus, error?: string) => void;
+  initialBackoffMs?: number;
+  maxBackoffMs?: number;
+}
+
+function parseSessionStreamEvent(eventName: string, dataText: string): SessionStreamEvent | null {
+  const kind = eventName || "message";
+  if (kind === "end") return { type: "end" };
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(dataText) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  if (kind === "snapshot") {
+    return {
+      type: "snapshot",
+      data: typeof parsed.data === "string" ? parsed.data : "",
+      cols: typeof parsed.cols === "number" ? parsed.cols : 0,
+      rows: typeof parsed.rows === "number" ? parsed.rows : 0,
+    };
+  }
+  if (kind === "data") {
+    return {
+      type: "data",
+      data: typeof parsed.data === "string" ? parsed.data : "",
+    };
+  }
+  if (kind === "resize") {
+    return {
+      type: "resize",
+      cols: typeof parsed.cols === "number" ? parsed.cols : 0,
+      rows: typeof parsed.rows === "number" ? parsed.rows : 0,
+    };
+  }
+  return null;
+}
+
+function waitWithSignal(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      window.clearTimeout(timer);
+      resolve();
+    };
+    const timer = window.setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+export async function streamSession(id: string, options: SessionStreamOptions): Promise<void> {
+  const { signal, onEvent, onStatusChange, initialBackoffMs = 500, maxBackoffMs = 15000 } = options;
+  const path = `/api/sessions/${encodeURIComponent(id)}/stream`;
+  let attempt = 0;
+
+  while (!signal.aborted) {
+    onStatusChange?.(attempt === 0 ? "connecting" : "reconnecting");
+    let response: Response;
+    try {
+      response = await fetch(path, {
+        method: "GET",
+        headers: {
+          "X-A2A-Token": readToken(),
+          Accept: "text/event-stream",
+        },
+        cache: "no-store",
+        signal,
+      });
+    } catch {
+      if (signal.aborted) return;
+      const delay = Math.min(maxBackoffMs, initialBackoffMs * 2 ** Math.min(attempt, 5));
+      attempt += 1;
+      onStatusChange?.("reconnecting", "Server unreachable.");
+      await waitWithSignal(delay, signal);
+      continue;
+    }
+
+    if (!response.ok) {
+      let message = `Request failed (${response.status})`;
+      try {
+        const body = await response.json();
+        if (body?.error) message = String(body.error);
+      } catch {}
+      if (response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429) {
+        onStatusChange?.("error", message);
+        return;
+      }
+      const delay = Math.min(maxBackoffMs, initialBackoffMs * 2 ** Math.min(attempt, 5));
+      attempt += 1;
+      onStatusChange?.("reconnecting", message);
+      await waitWithSignal(delay, signal);
+      continue;
+    }
+
+    const reader = response.body?.getReader();
+    if (!reader) {
+      const delay = Math.min(maxBackoffMs, initialBackoffMs * 2 ** Math.min(attempt, 5));
+      attempt += 1;
+      onStatusChange?.("reconnecting", "Stream body was empty.");
+      await waitWithSignal(delay, signal);
+      continue;
+    }
+
+    onStatusChange?.("connected");
+
+    const decoder = new TextDecoder("utf-8");
+    let buffer = "";
+    let eventName = "";
+    let dataLines: string[] = [];
+    let ended = false;
+
+    const dispatchEvent = () => {
+      if (!eventName && dataLines.length === 0) return;
+      const parsed = parseSessionStreamEvent(eventName, dataLines.join("\n"));
+      eventName = "";
+      dataLines = [];
+      if (!parsed) return;
+      attempt = 0;
+      onEvent(parsed);
+      if (parsed.type === "end") {
+        ended = true;
+      }
+    };
+
+    const processLine = (line: string) => {
+      if (line === "") {
+        dispatchEvent();
+        return;
+      }
+      if (line.startsWith(":")) return;
+      const colon = line.indexOf(":");
+      const field = colon === -1 ? line : line.slice(0, colon);
+      let value = colon === -1 ? "" : line.slice(colon + 1);
+      if (value.startsWith(" ")) value = value.slice(1);
+      if (field === "event") eventName = value;
+      else if (field === "data") dataLines.push(value);
+    };
+
+    const consumeText = (text: string, flush: boolean) => {
+      buffer += text;
+      let start = 0;
+      for (let i = 0; i < buffer.length; i += 1) {
+        const ch = buffer[i];
+        if (ch === "\n") {
+          processLine(buffer.slice(start, i));
+          start = i + 1;
+        } else if (ch === "\r") {
+          if (i + 1 < buffer.length) {
+            processLine(buffer.slice(start, i));
+            if (buffer[i + 1] === "\n") i += 1;
+            start = i + 1;
+          } else if (flush) {
+            processLine(buffer.slice(start, i));
+            start = i + 1;
+          } else {
+            break;
+          }
+        }
+        if (ended) break;
+      }
+      buffer = buffer.slice(start);
+      if (flush && !ended) {
+        if (buffer.length > 0) {
+          processLine(buffer);
+          buffer = "";
+        }
+        dispatchEvent();
+      }
+    };
+
+    const onAbort = () => {
+      reader.cancel().catch(() => {});
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+
+    try {
+      while (!signal.aborted && !ended) {
+        const { done, value } = await reader.read();
+        if (done) {
+          consumeText(decoder.decode(), true);
+          break;
+        }
+        if (value) {
+          consumeText(decoder.decode(value, { stream: true }), false);
+        }
+      }
+    } catch {
+      if (signal.aborted) return;
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+      reader.cancel().catch(() => {});
+    }
+
+    if (signal.aborted) return;
+    if (ended) {
+      onStatusChange?.("ended");
+      return;
+    }
+
+    const delay = Math.min(maxBackoffMs, initialBackoffMs * 2 ** Math.min(attempt, 5));
+    attempt += 1;
+    onStatusChange?.("reconnecting", "Connection closed.");
+    await waitWithSignal(delay, signal);
+  }
+}
+
 export const api = {
   health: () => request<Health>("/api/health"),
   version: (refresh = false) => request<VersionInfo>(`/api/version${refresh ? "?refresh=1" : ""}`),
@@ -646,4 +946,40 @@ export const api = {
     request<{ run: TeamRun }>(`/api/team-runs/${runId}/execute`, { method: "POST" }).then((r) => r.run),
   cancelTeamRun: (runId: string) =>
     request<{ run: TeamRun }>(`/api/team-runs/${runId}/cancel`, { method: "POST" }).then((r) => r.run),
+  sessions: () => request<SessionsResponse>("/api/sessions", {}, "json", true),
+  createSession: (input: CreateSessionInput) =>
+    request<{ session: Session }>("/api/sessions", { method: "POST", body: JSON.stringify(input) }, "json", true).then((r) => r.session),
+  updateSession: (id: string, input: UpdateSessionInput) =>
+    request<{ session: Session }>(`/api/sessions/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(input) }, "json", true).then((r) => r.session),
+  deleteSession: (id: string) =>
+    request<{ ok: true }>(`/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE" }, "json", true),
+  sendSessionMessage: (id: string, text: string) =>
+    request<{ ok: true }>(`/api/sessions/${encodeURIComponent(id)}/send`, { method: "POST", body: JSON.stringify({ text }) }, "json", true),
+  sendSessionInput: (id: string, data: string) =>
+    request<{ ok: true }>(`/api/sessions/${encodeURIComponent(id)}/input`, { method: "POST", body: JSON.stringify({ data }) }, "json", true),
+  resizeSession: (id: string, cols: number, rows: number) =>
+    request<{ ok: true }>(`/api/sessions/${encodeURIComponent(id)}/resize`, { method: "POST", body: JSON.stringify({ cols, rows }) }, "json", true),
+  markSessionSeen: (id: string) =>
+    request<{ session: Session }>(`/api/sessions/${encodeURIComponent(id)}/seen`, { method: "POST" }, "json", true).then((r) => r.session),
+  stopSession: (id: string) =>
+    request<{ session: Session }>(`/api/sessions/${encodeURIComponent(id)}/stop`, { method: "POST" }, "json", true).then((r) => r.session),
+  resumeSession: (id: string) =>
+    request<{ session: Session }>(`/api/sessions/${encodeURIComponent(id)}/resume`, { method: "POST" }, "json", true).then((r) => r.session),
+  sessionNotes: (workspace: string) =>
+    request<{ notes: SessionNote[] }>(`/api/session-notes?workspace=${encodeURIComponent(workspace)}`, {}, "json", true).then((r) => r.notes),
+  createSessionNote: (workspace: string, text: string) =>
+    request<{ note: SessionNote }>("/api/session-notes", { method: "POST", body: JSON.stringify({ workspace, text }) }, "json", true).then((r) => r.note),
+  deleteSessionNote: (id: string) =>
+    request<{ ok: true }>(`/api/session-notes/${encodeURIComponent(id)}`, { method: "DELETE" }, "json", true),
+  saveSessionHosts: (hosts: SessionHost[]) =>
+    request<{ hosts: SessionHost[] }>("/api/session-hosts", { method: "PUT", body: JSON.stringify({ hosts }) }, "json", true).then((r) => r.hosts),
+  remoteLock: () => request<RemoteLockStatus>("/api/remote-lock", {}, "json", true),
+  setupRemoteLock: () =>
+    request<RemoteLockSetup>("/api/remote-lock/setup", { method: "POST" }, "json", true),
+  confirmRemoteLock: (code: string) =>
+    request<{ configured: true }>("/api/remote-lock/confirm", { method: "POST", body: JSON.stringify({ code }) }, "json", true),
+  lockRemoteLock: () =>
+    request<RemoteLockStatus>("/api/remote-lock/lock", { method: "POST" }, "json", true),
+  deleteRemoteLock: () =>
+    request<{ configured: false }>("/api/remote-lock", { method: "DELETE" }, "json", true),
 };

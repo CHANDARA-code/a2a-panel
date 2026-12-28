@@ -59,6 +59,15 @@ textarea.preset-editor {
   white-space: nowrap;
 }
 
+.session-terminal-host .xterm {
+  height: 100%;
+}
+
+.session-terminal-host .xterm .xterm-viewport {
+  overflow-y: auto;
+  background-color: transparent;
+}
+
 @media (max-width: 767px) {
   .ant-drawer-body {
     padding: 12px;

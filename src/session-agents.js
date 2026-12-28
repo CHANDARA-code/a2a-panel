@@ -73,7 +73,7 @@ function autonomyArgs(kind, autonomy) {
     return ['--ask-for-approval', 'on-request', '--sandbox', autonomy === 'plan' ? 'read-only' : 'workspace-write'];
   }
   if (autonomy === 'auto') return ['--dangerously-skip-permissions'];
-  return autonomy === 'plan' ? ['--mode', 'plan'] : [];
+  return ['--mode', autonomy === 'plan' ? 'plan' : 'accept-edits'];
 }
 
 function modelArgs(kind, model) {

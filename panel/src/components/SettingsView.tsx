@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { Alert, App as AntApp, Badge, Button, Card, Flex, Input, InputNumber, Skeleton, Switch, Tag, Tooltip, Typography } from "antd";
-import { SearchOutlined, SendOutlined, UndoOutlined } from "@ant-design/icons";
+import { Alert, App as AntApp, Badge, Button, Card, Flex, Input, InputNumber, Popconfirm, Skeleton, Switch, Tag, Tooltip, Typography } from "antd";
+import { DeleteOutlined, KeyOutlined, LockOutlined, SearchOutlined, SendOutlined, UndoOutlined } from "@ant-design/icons";
 import { api } from "../api";
-import type { SettingEntry, SettingValue, TelegramChat, TelegramStatus } from "../api";
+import type { RemoteLockStatus, SettingEntry, SettingValue, TelegramChat, TelegramStatus } from "../api";
 import { useServerEvent } from "../events";
+import { formatDateTime } from "../format";
+import { RemoteLockModal } from "./RemoteLockModal";
 
 interface SettingsViewProps {
   isMobile: boolean;
@@ -84,10 +86,11 @@ interface FieldProps {
   onChange: (value: SettingValue) => void;
   onReset: () => void;
   extra?: ReactNode;
+  disabled?: boolean;
 }
 
-function SettingField({ entry, value, onChange, onReset, extra }: FieldProps) {
-  const locked = entry.source === "env";
+function SettingField({ entry, value, onChange, onReset, extra, disabled }: FieldProps) {
+  const locked = entry.source === "env" || Boolean(disabled);
   let input: ReactNode;
   if (entry.type === "bool") {
     input = <Switch checked={Boolean(value)} disabled={locked} onChange={onChange} aria-label={entry.label} />;
@@ -171,6 +174,10 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
   const [chats, setChats] = useState<TelegramChat[] | null>(null);
   const [finding, setFinding] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [remoteLock, setRemoteLock] = useState<RemoteLockStatus | null>(null);
+  const [remoteLockError, setRemoteLockError] = useState<string | null>(null);
+  const [lockModalOpen, setLockModalOpen] = useState(false);
+  const [lockActionBusy, setLockActionBusy] = useState<"lock" | "delete" | null>(null);
   const entriesRef = useRef<SettingEntry[]>([]);
   const draftRef = useRef<Draft>({});
   draftRef.current = draft;
@@ -188,17 +195,34 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
     }
   }, []);
 
+  const loadRemoteLock = useCallback(async () => {
+    try {
+      const next = await api.remoteLock();
+      setRemoteLock(next);
+      setRemoteLockError(null);
+    } catch (err) {
+      setRemoteLockError(err instanceof Error ? err.message : "Could not load unlock code status.");
+    }
+  }, []);
+
   useEffect(() => {
     load();
     api.telegramStatus().then(setStatus).catch(() => {});
-  }, [load]);
+    loadRemoteLock();
+  }, [load, loadRemoteLock]);
 
-  useServerEvent("settings", () => load());
+  useServerEvent("settings", () => {
+    load();
+    loadRemoteLock();
+  });
   useServerEvent("telegram", (next: TelegramStatus) => setStatus(next));
 
   const byKey = useMemo(() => new Map((entries ?? []).map((entry) => [entry.key, entry])), [entries]);
 
-  const change = (key: string, value: SettingValue) => setDraft((current) => ({ ...current, [key]: value }));
+  const change = (key: string, value: SettingValue) => {
+    if (key === "A2A_TELEGRAM_TERMINALS" && value === true && !remoteLock?.configured) return;
+    setDraft((current) => ({ ...current, [key]: value }));
+  };
 
   const save = async (group: Group, values: Record<string, SettingValue | null>) => {
     if (!Object.keys(values).length) return;
@@ -233,7 +257,7 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
     return values;
   };
 
-  const field = (key: string, extra?: ReactNode) => {
+  const field = (key: string, extra?: ReactNode, disabled?: boolean) => {
     const entry = byKey.get(key);
     if (!entry) return null;
     return (
@@ -244,6 +268,7 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
         onChange={(value) => change(key, value)}
         onReset={() => save(entry.group, { [key]: null })}
         extra={extra}
+        disabled={disabled}
       />
     );
   };
@@ -296,6 +321,34 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
       message.error(err instanceof Error ? err.message : "Test failed");
     } finally {
       setTesting(false);
+    }
+  };
+
+  const handleLockNow = async () => {
+    setLockActionBusy("lock");
+    try {
+      const next = await api.lockRemoteLock();
+      setRemoteLock(next);
+      message.success("Terminal control locked.");
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : "Could not lock terminal control.");
+    } finally {
+      setLockActionBusy(null);
+    }
+  };
+
+  const handleRemoveLock = async () => {
+    setLockActionBusy("delete");
+    try {
+      await api.deleteRemoteLock();
+      setRemoteLock({ configured: false, unlocked: false, blockedUntil: null });
+      setDraft((current) => ({ ...current, A2A_TELEGRAM_TERMINALS: false }));
+      await load();
+      message.success("Unlock code removed. Telegram can no longer control terminals.");
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : "Could not remove the unlock code.");
+    } finally {
+      setLockActionBusy(null);
     }
   };
 
@@ -423,7 +476,94 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
               {field("A2A_TELEGRAM_ENABLED")}
               {field("A2A_TELEGRAM_NOTIFY_TASKS")}
               {field("A2A_TELEGRAM_NOTIFY_RUNS")}
+              {field("A2A_TELEGRAM_NOTIFY_SESSIONS")}
             </div>
+          </Flex>
+
+          <Flex vertical gap={12}>
+            <StepTitle index={5}>Control terminal sessions</StepTitle>
+            {remoteLockError && <Alert type="error" showIcon title={remoteLockError} />}
+            <div style={grid}>
+              <Flex vertical gap={10}>
+                {field(
+                  "A2A_TELEGRAM_TERMINALS",
+                  !remoteLock?.configured ? (
+                    <Button icon={<KeyOutlined />} onClick={() => setLockModalOpen(true)}>
+                      Set up unlock code
+                    </Button>
+                  ) : undefined,
+                  !remoteLock?.configured,
+                )}
+                <Alert
+                  type="warning"
+                  showIcon
+                  title="Whoever has your Telegram account and your unlock code can run any command on this computer and on your saved SSH computers. Terminal text passes through Telegram's servers and is not end-to-end encrypted."
+                />
+              </Flex>
+              {field("A2A_TELEGRAM_UNLOCK_MINUTES")}
+            </div>
+
+            {remoteLock?.configured && (
+              <Card size="small">
+                <Flex vertical gap={12}>
+                  <Flex justify="space-between" align={isMobile ? "flex-start" : "center"} vertical={isMobile} gap={8}>
+                    <Flex align="center" gap={8} wrap>
+                      <Typography.Text strong>Unlock code is set up</Typography.Text>
+                      <Tag color={remoteLock.unlocked ? "warning" : "success"} style={{ marginInlineEnd: 0 }}>
+                        {remoteLock.unlocked ? "Open" : "Locked"}
+                      </Tag>
+                      <Typography.Text type="secondary">
+                        {remoteLock.unlocked ? "Terminals are open now." : "Terminals are locked now."}
+                      </Typography.Text>
+                    </Flex>
+                    <Flex gap={8} wrap>
+                      <Button
+                        size="small"
+                        icon={<LockOutlined />}
+                        loading={lockActionBusy === "lock"}
+                        onClick={() => void handleLockNow()}
+                      >
+                        Lock now
+                      </Button>
+                      <Button
+                        size="small"
+                        icon={<KeyOutlined />}
+                        disabled={lockActionBusy !== null}
+                        onClick={() => setLockModalOpen(true)}
+                      >
+                        Replace code
+                      </Button>
+                      <Popconfirm
+                        title="Remove unlock code?"
+                        description="Telegram can then no longer control terminals until you set up a new unlock code."
+                        okText="Remove code"
+                        cancelText="Cancel"
+                        okButtonProps={{ danger: true }}
+                        onConfirm={() => void handleRemoveLock()}
+                      >
+                        <Button
+                          size="small"
+                          danger
+                          aria-label="Remove unlock code"
+                          icon={<DeleteOutlined />}
+                          loading={lockActionBusy === "delete"}
+                        >
+                          Remove code
+                        </Button>
+                      </Popconfirm>
+                    </Flex>
+                  </Flex>
+                  {remoteLock.blockedUntil && (
+                    <Alert
+                      type="warning"
+                      showIcon
+                      title="Unlocking is temporarily blocked."
+                      description={`Too many wrong codes were entered. Unlocking is blocked until ${formatDateTime(remoteLock.blockedUntil)}.`}
+                    />
+                  )}
+                </Flex>
+              </Card>
+            )}
           </Flex>
 
           <Flex justify="space-between" align={isMobile ? "stretch" : "center"} vertical={isMobile} gap={8}>
@@ -457,6 +597,18 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
           />
         </Flex>
       </Card>
+
+      {lockModalOpen && (
+        <RemoteLockModal
+          open={lockModalOpen}
+          replacing={Boolean(remoteLock?.configured)}
+          onClose={() => setLockModalOpen(false)}
+          onConfirmed={() => {
+            setLockModalOpen(false);
+            void loadRemoteLock();
+          }}
+        />
+      )}
     </Flex>
   );
 }

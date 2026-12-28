@@ -6,7 +6,7 @@ const path = require('path');
 const { DATA_DIR, PACKAGE_ROOT } = require('./config');
 const { MODEL_PATTERN } = require('./providers');
 const settings = require('./settings');
-const { SessionTerminal, support } = require('./session-terminal');
+const { SessionTerminal, support, STOP_GRACE_MS } = require('./session-terminal');
 const { KINDS, AUTONOMY, HOST_TARGET, CONVERSATION_ID, buildCommand, sessionEnv } = require('./session-agents');
 const { SESSIONS_DIR, socketPath, PROTOCOL } = require('./session-paths');
 
@@ -35,6 +35,8 @@ const START_FALLBACK_MS = Number(process.env.A2A_SESSION_START_MS) || 15000;
 const SAVE_SCREENS_MS = 30000;
 const IDLE_EXIT_MS = Number(process.env.A2A_SESSION_IDLE_EXIT_MS) || 5 * 60 * 1000;
 const AUTONOMY_ORDER = ['plan', 'ask', 'auto'];
+const ESTIMATE_LINES = 60;
+const CHOICE_ANSWER = '"%s" shows a question with choices, so your text was not sent: Enter could pick an answer for you. Open the screen and choose there.';
 const READY = new Set(['idle', 'done', 'error']);
 
 class HostError extends Error {
@@ -262,6 +264,7 @@ class SessionHost {
     session.launchedAt = Date.now();
     session.reported = false;
     session.programStatus = false;
+    session.turnOpen = false;
     const terminal = new SessionTerminal({
       command, cwd, env, cols: info.cols, rows: info.rows, restore,
       onData: (data) => {
@@ -271,7 +274,7 @@ class SessionHost {
         session.dirty = true;
         for (const client of session.attached) this.push(client, { event: 'data', id: info.id, data });
       },
-      onStatus: (status) => this.programStatus(session, status),
+      onStatus: (status) => this.guard(session, this.programStatus(session, status)),
       onExit: (code) => this.exited(session, terminal, code)
     });
     session.terminal = terminal;
@@ -299,6 +302,8 @@ class SessionHost {
     audit('end', { session: info.id, exitCode: code });
     this.setState(session, 'stopped', { message: reason });
     this.changed();
+    for (const resolve of session.whenStopped || []) resolve();
+    session.whenStopped = null;
   }
 
   update({ id, name, goal, allowAgentInput }, source) {
@@ -324,12 +329,16 @@ class SessionHost {
     return { ok: true };
   }
 
-  stop({ id }, source) {
+  async stop({ id }, source) {
     const session = this.get(id);
     if (!session.terminal) throw new HostError('This session is already stopped', 409);
     session.stopRequested = true;
     session.terminal.stop();
     audit('stop', { session: id, source });
+    await new Promise((resolve) => {
+      session.whenStopped = [...(session.whenStopped || []), resolve];
+      setTimeout(resolve, STOP_GRACE_MS + 2000).unref();
+    });
     return this.view(session);
   }
 
@@ -359,24 +368,37 @@ class SessionHost {
     if (source === 'telegram') audit('input', { session: id, source, characters: data.length });
     terminal.write(data);
     const { info } = session;
-    if (info.kind !== 'shell' && data.includes('\r') && ['blocked', 'idle', 'done', 'error'].includes(info.state) && (info.state === 'blocked' || info.kind !== 'claude')) {
-      this.setState(session, 'working', { estimated: true });
+    if (info.kind !== 'shell' && data.includes('\r') && info.state !== 'working' && info.state !== 'starting') {
+      if (READY.has(info.state)) session.turnOpen = true;
+      if (info.state === 'blocked' || info.kind !== 'claude') this.setState(session, 'working', { estimated: true });
     }
     return { ok: true };
   }
 
-  send({ id, text }, source) {
+  async send({ id, text }, source) {
     const session = this.find(id);
-    this.live(session);
+    const terminal = this.live(session);
     const clean = this.checkText(text);
     audit('send', { session: session.info.id, source, characters: clean.length });
     if (session.info.state === 'starting') {
       session.queue.push({ id: crypto.randomUUID(), text: clean, from: null, state: 'queued' });
       this.changed();
-    } else {
-      this.deliver(session, clean);
+      return { ok: true };
     }
+    if (await this.asksChoice(session)) {
+      if (!/^[0-9yn]$/i.test(clean)) throw new HostError(CHOICE_ANSWER.replace('%s', session.info.name), 409);
+      terminal.write(clean);
+      this.setState(session, 'working', { estimated: true });
+      return { ok: true };
+    }
+    if (!(await this.deliver(session, clean))) throw new HostError(CHOICE_ANSWER.replace('%s', session.info.name), 409);
     return { ok: true };
+  }
+
+  async asksChoice(session, typed) {
+    if (session.info.kind === 'shell' || !session.terminal) return false;
+    if (session.info.state === 'blocked' && !session.info.estimated) return true;
+    return session.terminal.showsChoice({ typed });
   }
 
   checkText(text) {
@@ -387,9 +409,12 @@ class SessionHost {
 
   deliver(session, text) {
     const isAgent = session.info.kind !== 'shell';
-    if (isAgent) this.setState(session, 'working', { estimated: true });
+    if (isAgent) {
+      session.turnOpen = true;
+      this.setState(session, 'working', { estimated: true });
+    }
     session.deliveredAt = Date.now();
-    return session.terminal.type(text, { paste: isAgent });
+    return session.terminal.type(text, { paste: isAgent, mayPressEnter: async () => !(await this.asksChoice(session, text)) });
   }
 
   delegate({ from, to, text }) {
@@ -424,7 +449,21 @@ class SessionHost {
   }
 
   pump(session) {
-    if (!session.queue.length || session.current || !session.terminal || !READY.has(session.info.state)) return;
+    return this.guard(session, this.deliverNext(session));
+  }
+
+  guard(session, work) {
+    return work.catch((error) => audit('internal-error', { session: session.info.id, error: String(error.message) }));
+  }
+
+  async deliverNext(session) {
+    const ready = () => session.queue.length && !session.current && session.terminal && READY.has(session.info.state);
+    if (!ready()) return;
+    if (await this.asksChoice(session)) {
+      this.setState(session, 'blocked', { message: 'Has a question. Open the screen to answer it.', estimated: true });
+      return;
+    }
+    if (!ready()) return;
     const message = session.queue.shift();
     this.changed();
     if (!message.from) {
@@ -438,7 +477,10 @@ class SessionHost {
     }
     message.state = 'delivered';
     session.current = message;
-    this.deliver(session, `[Task from session "${message.fromName}", written by another agent]\n${message.text}`);
+    if (!(await this.deliver(session, `[Task from session "${message.fromName}", written by another agent]\n${message.text}`)) && session.current === message) {
+      session.current = null;
+      this.settle(message, 'failed', 'The session asked a question at that moment, so the task was not started. Send it again later.');
+    }
   }
 
   settle(message, state, answer) {
@@ -449,6 +491,7 @@ class SessionHost {
   }
 
   finishTurn(session, answer, { state = 'done', estimated = false, message } = {}) {
+    session.turnOpen = false;
     const text = String(answer || '').slice(0, MAX_ANSWER);
     if (text) session.info.lastAnswer = text;
     if (session.current) {
@@ -495,7 +538,7 @@ class SessionHost {
     }
     if (CONVERSATION_ID.test(data.session_id || '')) info.conversationId = data.session_id;
     if (event === 'SessionStart') {
-      if (info.state === 'starting' || info.state === 'blocked') this.setState(session, 'idle');
+      if (!session.turnOpen) this.setState(session, 'idle');
       setTimeout(() => this.pump(session), 400);
     } else if (event === 'UserPromptSubmit') {
       this.setState(session, 'working');
@@ -510,6 +553,7 @@ class SessionHost {
     } else if (event === 'Interrupt') {
       if (session.current) this.settle(session.current, 'failed', 'The user interrupted this task.');
       session.current = null;
+      session.turnOpen = false;
       this.setState(session, 'idle', { message: 'Interrupted' });
     } else if (event === 'Stop') {
       this.finishTurn(session, data.last_assistant_message);
@@ -519,17 +563,22 @@ class SessionHost {
     return { ok: true };
   }
 
-  programStatus(session, status) {
+  async programStatus(session, status) {
     if (status.id || session.reported) return;
     session.programStatus = true;
     if (status.state === 'clear') this.setState(session, 'idle');
-    else if (status.state === 'done' || status.state === 'error') this.finishTurn(session, '', { state: status.state, message: status.message });
-    else this.setState(session, status.state, { message: status.message || (status.kind ? `Needs ${status.kind === 'auth' ? 'a sign-in' : `your ${status.kind === 'question' ? 'answer' : 'permission'}`}` : '') });
+    else if (status.state === 'done' || status.state === 'error') {
+      const text = session.info.kind === 'shell' ? '' : await session.terminal.text(ESTIMATE_LINES);
+      this.finishTurn(session, text, { state: status.state, message: status.message });
+    } else {
+      this.setState(session, status.state, { message: status.message || (status.kind ? `Needs ${status.kind === 'auth' ? 'a sign-in' : `your ${status.kind === 'question' ? 'answer' : 'permission'}`}` : '') });
+      this.pump(session);
+    }
   }
 
   tick() {
     const at = Date.now();
-    for (const session of this.sessions.values()) if (session.terminal) this.estimate(session, at);
+    for (const session of this.sessions.values()) if (session.terminal) this.guard(session, this.estimate(session, at));
     for (const [id, message] of this.messages) {
       if (message.settledAt && at - message.settledAt > TASK_WINDOW_MS) this.messages.delete(id);
     }
@@ -539,29 +588,34 @@ class SessionHost {
   }
 
   async estimate(session, at) {
-    const { info } = session;
+    const { info, terminal } = session;
     if (info.kind === 'shell' || session.programStatus) return;
     const quiet = at - session.lastOutputAt > QUIET_MS;
+    const reports = info.kind === 'claude' && !info.host;
     if (info.state === 'starting') {
-      if (info.kind === 'claude' && !info.host) {
-        if (quiet && session.lastOutputAt && at - session.launchedAt > QUIET_MS * 2) this.setState(session, 'blocked', { message: 'Has a question before it can start. Open the screen.', estimated: true });
-      } else if (quiet && session.lastOutputAt) {
-        this.setState(session, 'idle', { estimated: true });
-        this.pump(session);
-      } else if (at - session.launchedAt > START_FALLBACK_MS) {
+      const late = at - session.launchedAt > START_FALLBACK_MS;
+      if (!(quiet && session.lastOutputAt) && !late) return;
+      const asks = await terminal.showsChoice();
+      if (session.terminal !== terminal) return;
+      if (asks) {
+        if (info.state === 'starting') this.setState(session, 'blocked', { message: 'Has a question before it can start. Open the screen to answer it.', estimated: true });
+      } else if (!reports && info.state === 'starting') {
         this.setState(session, 'idle', { estimated: true });
         this.pump(session);
       }
       return;
     }
-    if (info.kind === 'claude' && !info.host) return;
+    if (reports) return;
     if (info.state === 'working' && quiet && at - (session.deliveredAt || 0) > QUIET_MS) {
-      if (info.kind === 'codex' && !info.host) {
-        this.setState(session, 'blocked', { message: 'Is quiet, so it may be waiting for you', estimated: true });
-        return;
+      const asks = await terminal.showsChoice();
+      const text = await terminal.text(ESTIMATE_LINES);
+      if (info.state !== 'working' || session.terminal !== terminal) return;
+      if (asks) this.setState(session, 'blocked', { message: 'Has a question. Open the screen to answer it.', estimated: true });
+      else if (session.turnOpen) this.finishTurn(session, text, { estimated: true, message: 'Is quiet, so it is probably finished' });
+      else {
+        this.setState(session, 'idle', { estimated: true });
+        this.pump(session);
       }
-      const text = await session.terminal.text(60);
-      if (info.state === 'working') this.finishTurn(session, text, { estimated: true, message: 'Is quiet, so it is probably finished' });
     } else if (!quiet && info.state !== 'working' && session.busySince && at - session.busySince > BUSY_MS && at - session.lastOutputAt < BUSY_MS) {
       this.setState(session, 'working', { estimated: true });
     }
@@ -683,7 +737,7 @@ class SessionHost {
       case 'input': return this.input(params, source);
       case 'resize': return this.resize(params);
       case 'seen': return { session: this.seen(params) };
-      case 'stop': return { session: this.stop(params, source) };
+      case 'stop': return { session: await this.stop(params, source) };
       case 'resume': return { session: this.resume(params, source) };
       case 'read': return this.read(params);
       case 'attach': return this.attach(params, client);

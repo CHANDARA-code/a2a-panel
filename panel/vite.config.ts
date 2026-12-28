@@ -14,6 +14,7 @@ export default defineConfig({
           if (id.includes("node_modules/@ant-design/icons")) return "vendor-icons";
           if (id.includes("node_modules/antd") || id.includes("node_modules/@ant-design")) return "vendor-antd";
           if (id.includes("node_modules/react-markdown") || id.includes("node_modules/remark-")) return "vendor-markdown";
+          if (id.includes("node_modules/@xterm/")) return "vendor-xterm";
           return undefined;
         },
       },

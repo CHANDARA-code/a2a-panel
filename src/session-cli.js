@@ -112,7 +112,7 @@ async function command(name, args) {
   if (name === 'notes') return tools.run('a2a_session_note', words[0] === 'add' ? { text: needed(words.slice(1).join(' '), 'the text of the note') } : {});
   if (name === 'stop' || name === 'resume') {
     const { session } = await client.request(name, { id: await idOf(words[0]), source: 'cli' });
-    return `${name === 'stop' ? 'Stopping' : 'Resumed'} "${session.name}".`;
+    return `${name === 'stop' ? 'Stopped' : 'Resumed'} "${session.name}".`;
   }
   if (name === 'delete') {
     await client.request('remove', { id: await idOf(words[0]) });
