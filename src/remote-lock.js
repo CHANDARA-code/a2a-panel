@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { DATA_DIR } = require('./config');
+const { replaceFile } = require('./platform');
 const settings = require('./settings');
 const { audit } = require('./session-audit');
 
@@ -33,7 +34,7 @@ function write(state) {
   fs.mkdirSync(path.dirname(LOCK_FILE), { recursive: true, mode: 0o700 });
   const temp = `${LOCK_FILE}.${process.pid}.tmp`;
   fs.writeFileSync(temp, JSON.stringify(state), { mode: 0o600 });
-  fs.renameSync(temp, LOCK_FILE);
+  replaceFile(temp, LOCK_FILE);
 }
 
 function toBase32(bytes) {

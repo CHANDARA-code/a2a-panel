@@ -13,6 +13,11 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 - Messages when a session finishes, fails or waits for you.
 - Settings: `A2A_MAX_SESSIONS`, `A2A_TELEGRAM_TERMINALS`, `A2A_TELEGRAM_UNLOCK_MINUTES`, `A2A_TELEGRAM_NOTIFY_SESSIONS`.
 
+### Fixed
+
+- Windows: saving accounts, settings and teams no longer fails when another program, such as a virus scanner, holds the file for a moment.
+- Windows: stopping an agent can no longer stop a2a-panel itself when Windows reuses a process number.
+
 ## [0.6.0-rc.2] - 2026-12-28
 
 ### Added

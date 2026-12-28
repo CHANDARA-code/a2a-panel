@@ -4,6 +4,7 @@ const path = require('path');
 const { spawn, execFile, execFileSync } = require('child_process');
 
 const isWindows = process.platform === 'win32';
+const REPLACE_ATTEMPTS = 12;
 const PROCESS_TABLE_TTL_MS = 1000;
 const SINGLE_PROCESS_WINDOW_MS = 250;
 const PS_ENV = { ...process.env, LC_ALL: 'C' };
@@ -145,6 +146,18 @@ function verificationShellCommand(command) {
   return { bin: 'sh', args: ['-c', command], options: {} };
 }
 
+function replaceFile(from, to) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      fs.renameSync(from, to);
+      return;
+    } catch (err) {
+      if (!isWindows || attempt === REPLACE_ATTEMPTS || !['EPERM', 'EACCES', 'EBUSY'].includes(err.code)) throw err;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * attempt);
+    }
+  }
+}
+
 function processExists(pid) {
   try {
     process.kill(pid, 0);
@@ -268,6 +281,7 @@ function listDescendants(rootPid, force = false) {
   const queue = [Number(rootPid)];
   while (queue.length) {
     for (const child of children.get(queue.shift()) || []) {
+      if (child === process.pid) continue;
       found.push(child);
       queue.push(child);
     }
@@ -333,6 +347,7 @@ module.exports = {
   execFileCommand,
   execFileSyncCommand,
   verificationShellCommand,
+  replaceFile,
   processExists,
   processRows,
   processRow,

@@ -2,6 +2,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { DATA_DIR } = require('./config');
+const { replaceFile } = require('./platform');
 const lock = require('./remote-lock');
 const client = require('./session-client');
 const { hideSecrets } = require('./secret-filter');
@@ -58,7 +59,7 @@ function create({ call, upload, download, send, sendPlain, escapeHtml, oneLine, 
     try {
       const temp = `${STATE_FILE}.${process.pid}.tmp`;
       fs.writeFileSync(temp, JSON.stringify(state), { mode: 0o600 });
-      fs.renameSync(temp, STATE_FILE);
+      replaceFile(temp, STATE_FILE);
     } catch (err) {}
   }
 

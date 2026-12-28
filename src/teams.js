@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { DATA_DIR, PACKAGE_ROOT } = require('./config');
+const { replaceFile } = require('./platform');
 const { LOGS_DIR, getAgentCard, runTask, cancelTask } = require('./dispatcher');
 const presets = require('./presets');
 const accounts = require('./accounts');
@@ -60,7 +61,7 @@ function atomicWriteJson(file, data) {
   }
   const temp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(temp, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 });
-  fs.renameSync(temp, file);
+  replaceFile(temp, file);
 }
 
 function readJsonFile(file) {

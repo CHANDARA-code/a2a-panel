@@ -14,7 +14,8 @@ const {
   processStart,
   localeProcessStart,
   isGroupAlive,
-  killProcessTree
+  killProcessTree,
+  replaceFile
 } = require('./platform');
 
 const { DATA_DIR, PACKAGE_ROOT } = require('./config');
@@ -399,7 +400,7 @@ function rotateUsageLogIfNeeded() {
     }
     const tmp = `${USAGE_LOG}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, recent.length ? recent.join('\n') + '\n' : '');
-    fs.renameSync(tmp, USAGE_LOG);
+    replaceFile(tmp, USAGE_LOG);
     usageTotalsCache = { key: null, totals: null };
     return true;
   } catch (err) {

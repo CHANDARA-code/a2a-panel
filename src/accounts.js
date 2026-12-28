@@ -5,7 +5,7 @@ const { execFileSync } = require('child_process');
 const { DATA_DIR } = require('./config');
 const { PROVIDERS, MODEL_PATTERN, statusCommand, parseStatus, resolveBin, logoutArgs } = require('./providers');
 const apiServices = require('./api-services');
-const { execFileCommand, execFileSyncCommand, isWindows } = require('./platform');
+const { execFileCommand, execFileSyncCommand, isWindows, replaceFile } = require('./platform');
 
 const RESERVED_IDS = new Set(['agy', 'claude', 'codex', 'none', 'default', 'system', 'logins']);
 const ACCOUNT_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,47}$/;
@@ -129,7 +129,7 @@ function writeStore(store) {
   const file = accountsFile();
   const temp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(temp, JSON.stringify(store, null, 2), { mode: 0o600 });
-  fs.renameSync(temp, file);
+  replaceFile(temp, file);
 }
 
 function getSystemAccount(id, store = readStoreForSystem()) {
@@ -431,7 +431,7 @@ function writeApiFiles(record, key) {
   if (key) {
     const temp = `${apiKeyFile(record)}.${process.pid}.tmp`;
     fs.writeFileSync(temp, key + '\n', { mode: 0o600 });
-    fs.renameSync(temp, apiKeyFile(record));
+    replaceFile(temp, apiKeyFile(record));
     fs.chmodSync(apiKeyFile(record), 0o600);
   }
   const config = apiServices.codexConfig(record);
@@ -742,7 +742,7 @@ function saveAvatar(id, dataUrl) {
   const targetFile = path.join(dir, account.system ? `${id}.${ext}` : `avatar.${ext}`);
   const tempFile = `${targetFile}.${process.pid}.tmp`;
   fs.writeFileSync(tempFile, buf);
-  fs.renameSync(tempFile, targetFile);
+  replaceFile(tempFile, targetFile);
   invalidateAvatarCache(id);
   return getAccount(id);
 }
@@ -762,7 +762,7 @@ function saveProfilePicture(id, buf, ext) {
   for (const old of AVATAR_EXTENSIONS) fs.rmSync(path.join(dir, isSystem ? `${id}.profile.${old}` : `profile.${old}`), { force: true });
   const target = path.join(dir, isSystem ? `${id}.profile.${ext}` : `profile.${ext}`);
   fs.writeFileSync(`${target}.${process.pid}.tmp`, buf, { mode: 0o600 });
-  fs.renameSync(`${target}.${process.pid}.tmp`, target);
+  replaceFile(`${target}.${process.pid}.tmp`, target);
   invalidateAvatarCache(id);
 }
 

@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { DATA_DIR } = require('./config');
+const { replaceFile } = require('./platform');
 
 const SETTINGS_FILE = process.env.A2A_SETTINGS_FILE || path.join(DATA_DIR, 'settings.json');
 
@@ -156,7 +157,7 @@ function update(patch) {
   fs.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true, mode: 0o700 });
   const temp = `${SETTINGS_FILE}.${process.pid}.tmp`;
   fs.writeFileSync(temp, JSON.stringify(next, null, 2) + '\n', { mode: 0o600 });
-  fs.renameSync(temp, SETTINGS_FILE);
+  replaceFile(temp, SETTINGS_FILE);
   fs.chmodSync(SETTINGS_FILE, 0o600);
   lastStatAt = 0;
   return describe();

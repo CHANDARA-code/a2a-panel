@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const settings = require('./settings');
 const { DATA_DIR } = require('./config');
+const { replaceFile } = require('./platform');
 
 const STATE_FILE = process.env.A2A_TELEGRAM_STATE_FILE || path.join(DATA_DIR, 'telegram-state.json');
 const INBOX_FILE = process.env.A2A_TELEGRAM_INBOX_FILE || path.join(DATA_DIR, 'telegram-inbox.json');
@@ -262,7 +263,7 @@ function writeJson(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const temp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(temp, JSON.stringify(value, null, 2) + '\n', { mode: 0o600 });
-  fs.renameSync(temp, file);
+  replaceFile(temp, file);
 }
 
 const botId = (token) => String(token).split(':')[0];

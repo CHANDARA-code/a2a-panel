@@ -15,6 +15,7 @@ const FAKE_CLAUDE = path.join(__dirname, `fake-claude${FAKE_EXT}`);
 const FAKE_CODEX = path.join(__dirname, `fake-codex${FAKE_EXT}`);
 const { processRows } = require('../src/platform');
 const instances = [];
+let stopping = false;
 process.env.A2A_TEAMS_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-teams-'));
 
 function authed(extra = {}) {
@@ -59,6 +60,8 @@ async function startInstance(extraEnv = {}) {
   fs.mkdirSync(realHome, { recursive: true });
   fs.writeFileSync(tokenFile, TOKEN + '\n');
 
+  const outputFile = path.join(sandbox, 'server-output.log');
+  const output = fs.openSync(outputFile, 'a');
   const proc = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
     env: {
       ...process.env,
@@ -78,7 +81,12 @@ async function startInstance(extraEnv = {}) {
       FAKE_CODEX_MODE: 'stream',
       ...extraEnv
     },
-    stdio: 'ignore'
+    stdio: ['ignore', output, output]
+  });
+  fs.closeSync(output);
+  proc.on('exit', (code, signal) => {
+    if (stopping || signal || code === 143) return;
+    console.error(`The test server on port ${port} ended by itself (code ${code}, signal ${signal}):\n${fs.readFileSync(outputFile, 'utf-8').slice(-3000)}`);
   });
 
   const instance = {
@@ -115,6 +123,7 @@ before(async () => {
 });
 
 after(() => {
+  stopping = true;
   for (const instance of instances) {
     try {
       instance.proc.kill('SIGKILL');
@@ -776,6 +785,30 @@ async function finishedTask(instance, taskId) {
 
 let signinInstance;
 const signinServer = () => (signinInstance = signinInstance || startInstance({ FAKE_AGY_MODE: 'signin' }));
+
+test('on Windows a file held by another program is replaced after a few tries, and other errors are reported at once', () => {
+  const out = execFileSync(process.execPath, ['-e', `
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    const fs = require('fs');
+    let calls = 0;
+    const failWith = (code, times) => { calls = 0; fs.renameSync = () => { calls++; if (calls <= times) throw Object.assign(new Error(code), { code }); }; };
+    const { replaceFile } = require('./src/platform');
+    const attempt = (code, times) => { failWith(code, times); try { replaceFile('a', 'b'); return 'done ' + calls; } catch (err) { return err.code + ' ' + calls; } };
+    console.log([attempt('EPERM', 3), attempt('EBUSY', 1), attempt('ENOENT', 1), attempt('EPERM', 99)].join(', '));
+  `], { encoding: 'utf-8', cwd: ROOT }).trim();
+  assert.strictEqual(out, 'done 4, done 2, ENOENT 1, EPERM 12');
+});
+
+test('a process never counts itself as a child of the program it stops', () => {
+  const out = execFileSync(process.execPath, ['-e', `
+    const { listDescendants, processRows } = require('./src/platform');
+    const rows = processRows(true);
+    rows.set(process.pid, { ...rows.get(process.pid), ppid: 999999 });
+    rows.set(999998, { ppid: 999999, start: '', command: 'child' });
+    console.log(listDescendants(999999).join(','));
+  `], { encoding: 'utf-8', cwd: ROOT }).trim();
+  assert.strictEqual(out, '999998');
+});
 
 test('a built-in account keeps every status update, not only the first', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-acc-sys-'));

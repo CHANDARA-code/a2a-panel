@@ -4,6 +4,7 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 const { DATA_DIR, PACKAGE_ROOT } = require('./config');
+const { replaceFile } = require('./platform');
 const { MODEL_PATTERN } = require('./providers');
 const settings = require('./settings');
 const { audit } = require('./session-audit');
@@ -60,7 +61,7 @@ function readJson(file, fallback) {
 function writePrivate(file, text) {
   const temp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(temp, text, { mode: 0o600 });
-  fs.renameSync(temp, file);
+  replaceFile(temp, file);
 }
 
 function requiredName(value) {
