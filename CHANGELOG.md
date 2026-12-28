@@ -4,6 +4,35 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.6.0-rc.2] - 2026-12-28
+
+### Added
+
+- Clear task history: tick tasks on the Tasks page, or select all that match the current filter and search, and remove them with their logs. Running tasks are kept, and so are token usage totals. `DELETE /api/tasks` does the same.
+- xAI (Grok) as an API key service. It runs with Claude Code and offers only the built-in tools xAI accepts, because xAI refuses a whole request when one tool definition has no `required` list. Accounts that reach `https://api.x.ai` through "Other Anthropic-compatible API" get the same tools.
+- `a2a_get_task_status` shows what a running task did last (`lastActivity`), how long it has been quiet (`silentSeconds`) and where its complete output is (`logFile`).
+
+### Fixed
+
+- A task whose agent stopped with an error code now says why, in the MCP result, the API, the CLI, Telegram and the panel. Before, the result was "(No output returned)" and the reason was dropped.
+- A Codex task that lost its connection for a moment, reconnected and finished is completed. Before, it was marked failed. Reconnects are now written to the task log.
+- Workspace changes list only what changed while the task ran. Before, edits that were already there were listed as if the agent had made them, even for a read-only review.
+- The Homebrew cask no longer triggers deprecation warnings in Homebrew 7.
+
+### Security
+
+- The panel is built with Vite 8.3.8, which fixes a critical hole in Vite's development server ([GHSA-p4f5-76q4-ffq7](https://github.com/advisories/GHSA-p4f5-76q4-ffq7)). Only people who run the panel's development server from source were affected; the released packages do not contain Vite.
+- The desktop app uses serde_json 1.0.157, which fixes three published problems, one of them a crash on crafted JSON ([RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650), [RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649), [RUSTSEC-2026-0659](https://rustsec.org/advisories/RUSTSEC-2026-0659)).
+
+## [0.6.0-rc.1] - 2026-12-05
+
+### Added
+
+- **Lightweight Native Desktop App (Rust + Tauri v2)**: tiny installers (`~3–4.4 MB` binary) for macOS (Apple Silicon & Intel `.dmg` + Homebrew Cask), Ubuntu (`.deb` / `.AppImage`), and Windows (`.exe` NSIS installer + Scoop manifest), with system tray menu, native branding, and bundled local backend.
+- **Open-Source Routers & Local Gateways**: first-class support in Web, Desktop, and CLI for Free Claude Code, 9Router (Claude Code & Codex), Claude Code Router, LiteLLM, Ollama, and custom Anthropic/OpenAI endpoints with live `/v1/models` endpoint probing (`POST /api/api-services/probe`).
+- **OWASP Top 10 Desktop & Server Hardening**: compile-time SHA-256 tamper protection of all bundled backend files on every startup, Sigstore build provenance attestations, `SHA256SUMS.txt` release checksums, WebView origin/navigation guards, dynamic-linker env stripping (`NODE_OPTIONS`/`LD_PRELOAD`/`DYLD_*`), SSRF cloud-metadata blocking, rotating owner-only security audit log, and CI `npm audit` + `cargo-audit` (RustSec).
+- **1,000-Account & 24/7 Stability**: 24/7 Rust desktop watchdog with automatic backend crash recovery, bounded task/cache memory (`pruneCompletedTasks`, `usage.jsonl` 90-day auto-rotation, FIFO cache caps), $O(N + M)$ pre-indexed usage aggregation, concurrency-capped account checks, dead SSE client reaping, React `ErrorBoundary`, exponential-backoff SSE sleep/wake recovery, and search + pagination in Accounts and Usage views.
+
 ## [0.5.2] - 2026-12-05
 
 ### Added
@@ -157,7 +186,10 @@ First release on npm.
 - Task logs show each tool call with its argument, failed tool steps, and actions `agy` denied.
 - `GET /tasks/:id` and JSON-RPC `tasks/get` return usage, verification, conversation id and changes for async tasks.
 
-[Unreleased]: https://github.com/CHANDARA-code/a2a-panel/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/CHANDARA-code/a2a-panel/compare/v0.6.0-rc.2...HEAD
+[0.6.0-rc.2]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.6.0-rc.2
+[0.6.0-rc.1]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.6.0-rc.1
+[0.5.2]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.5.2
 [0.5.1]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.5.1
 [0.5.0]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.5.0
 [0.4.0]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.4.0

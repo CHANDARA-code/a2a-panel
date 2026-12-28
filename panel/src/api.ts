@@ -22,6 +22,12 @@ export interface Task {
   provider?: string | null;
 }
 
+export interface RemovedTasks {
+  removed: string[];
+  running: string[];
+  missing: string[];
+}
+
 export interface Role {
   id: string;
   name: string;
@@ -224,17 +230,30 @@ export interface AccountApiKey {
 export interface ApiService {
   id: string;
   name: string;
+  category?: "cloud" | "gateway";
   engine: "claude" | "codex";
   region: string;
   baseUrl: string | null;
   baseUrlHelp: string | null;
   baseUrlRequired: boolean;
   keyHint: string;
+  keyOptional?: boolean;
+  defaultKey?: string | null;
   keyPage: string | null;
   docs: string;
   models: { main: string; fast: string };
   needsModel: boolean;
   checksKey: boolean;
+  probeSupported?: boolean;
+}
+
+export interface GatewayProbeResult {
+  reachable: boolean;
+  state: AccountState;
+  detail: string;
+  url: string | null;
+  latencyMs: number | null;
+  models: AccountModel[];
 }
 
 export interface ApiKeyInput {
@@ -554,6 +573,7 @@ export const api = {
     request<{ bot: string; chats: TelegramChat[] }>("/api/telegram/discover", { method: "POST", body: JSON.stringify({ token }) }),
   dispatch: (input: DispatchInput) =>
     request<{ taskId: string }>("/api/tasks", { method: "POST", body: JSON.stringify(input) }),
+  removeTasks: (ids: string[]) => request<RemovedTasks>("/api/tasks", { method: "DELETE", body: JSON.stringify({ ids }) }),
   cancel: (id: string) => request<{ id: string; status: string }>(`/api/tasks/${id}/cancel`, { method: "POST" }),
   presets: () => request<PresetsResponse>("/api/presets"),
   preset: (id: string) => request<{ preset: Preset }>(`/api/presets/${id}`).then((r) => r.preset),
@@ -578,6 +598,8 @@ export const api = {
   deleteAccountAvatar: (id: string) =>
     request<{ account: Account }>(`/api/accounts/${id}/avatar`, { method: "DELETE" }).then((r) => r.account),
   apiServices: () => request<{ services: ApiService[] }>("/api/api-services").then((r) => r.services),
+  probeApiService: (input: { service: string; baseUrl?: string | null; key?: string }) =>
+    request<GatewayProbeResult>("/api/api-services/probe", { method: "POST", body: JSON.stringify(input) }),
   setApiKey: (id: string, input: Omit<ApiKeyInput, "service"> & { model?: string | null }) =>
     request<{ account: Account }>(`/api/accounts/${id}/api-key`, { method: "PUT", body: JSON.stringify(input) }).then((r) => r.account),
   createAccount: (input: { id: string; provider?: ProviderId; label?: string; model?: string | null; apiKey?: ApiKeyInput }) =>

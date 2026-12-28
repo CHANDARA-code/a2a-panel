@@ -7,6 +7,17 @@ export default defineConfig({
   build: {
     outDir: "dist",
     chunkSizeWarningLimit: 1200,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes("node_modules/react-dom") || id.includes("node_modules/react/")) return "vendor-react";
+          if (id.includes("node_modules/@ant-design/icons")) return "vendor-icons";
+          if (id.includes("node_modules/antd") || id.includes("node_modules/@ant-design")) return "vendor-antd";
+          if (id.includes("node_modules/react-markdown") || id.includes("node_modules/remark-")) return "vendor-markdown";
+          return undefined;
+        },
+      },
+    },
   },
   server: {
     port: 5173,

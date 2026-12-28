@@ -1321,3 +1321,137 @@ test('each account lists the models its own CLI offers, cached, with hidden and 
   assert.deepStrictEqual(claude.models.map((m) => m.id), ['fable', 'opus', 'sonnet']);
   assert.strictEqual(claude.models[1].name, 'Opus (latest)');
 });
+
+test('account-login prunes finished sessions past 50, handles cancel before spawn error, and times out after 15 minutes', async (t) => {
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-login-prune-'));
+  const prevAccountsDir = process.env.A2A_ACCOUNTS_DIR;
+  const prevClaudeBin = process.env.CLAUDE_BIN;
+  const prevCodexBin = process.env.CODEX_BIN;
+  process.env.A2A_ACCOUNTS_DIR = path.join(sandbox, 'accounts');
+  process.env.CLAUDE_BIN = path.join(sandbox, 'nonexistent-claude-bin');
+  process.env.CODEX_BIN = FAKE_CODEX;
+
+  const loginModPath = require.resolve('../src/account-login');
+  const accountsModPath = require.resolve('../src/accounts');
+  const providersModPath = require.resolve('../src/providers');
+  delete require.cache[loginModPath];
+  delete require.cache[accountsModPath];
+  delete require.cache[providersModPath];
+
+  try {
+    const accounts = require('../src/accounts');
+    const accountLogin = require('../src/account-login');
+    accounts.createAccount({ id: 'prune-claude', provider: 'claude' });
+    accounts.createAccount({ id: 'timeout-codex', provider: 'codex' });
+
+    const sessionIds = [];
+    for (let i = 0; i < 52; i++) {
+      const session = accountLogin.startLogin('prune-claude', 'browser');
+      sessionIds.push(session.id);
+      accountLogin.cancelLogin(session.id);
+    }
+
+    await new Promise((resolve) => setImmediate(resolve));
+    await waitFor(() => accountLogin.getLogin(sessionIds[0]) === null, 3000);
+
+    assert.strictEqual(accountLogin.getLogin(sessionIds[0]), null);
+    const latest = accountLogin.getLogin(sessionIds[sessionIds.length - 1]);
+    assert.strictEqual(latest.state, 'cancelled');
+
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const timed = accountLogin.startLogin('timeout-codex', 'device');
+    t.mock.timers.tick(15 * 60 * 1000);
+    t.mock.timers.reset();
+
+    const afterTimeout = accountLogin.getLogin(timed.id);
+    assert.strictEqual(afterTimeout.state, 'failed');
+    assert.strictEqual(afterTimeout.error, 'Login timed out after 15 minutes');
+    accountLogin.stopAllLogins();
+  } finally {
+    if (prevAccountsDir === undefined) delete process.env.A2A_ACCOUNTS_DIR;
+    else process.env.A2A_ACCOUNTS_DIR = prevAccountsDir;
+    if (prevClaudeBin === undefined) delete process.env.CLAUDE_BIN;
+    else process.env.CLAUDE_BIN = prevClaudeBin;
+    if (prevCodexBin === undefined) delete process.env.CODEX_BIN;
+    else process.env.CODEX_BIN = prevCodexBin;
+    delete require.cache[loginModPath];
+    delete require.cache[accountsModPath];
+    delete require.cache[providersModPath];
+    fs.rmSync(sandbox, { recursive: true, force: true });
+  }
+});
+
+test('accounts evicts avatar URL cache past 2000 entries and model cache past 128 entries', async () => {
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-cache-evict-'));
+  const accountsDir = path.join(sandbox, 'accounts');
+  fs.mkdirSync(accountsDir, { recursive: true });
+
+  const hits = new Map();
+  const mockServer = http.createServer((req, res) => {
+    const id = req.headers['x-api-key'] || 'unknown';
+    hits.set(id, (hits.get(id) || 0) + 1);
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ data: [{ id: 'model-alpha' }] }));
+  });
+  await new Promise((resolve) => mockServer.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${mockServer.address().port}`;
+
+  const seeded = [];
+  for (let i = 0; i < 130; i++) {
+    const id = `mc-${i}`;
+    fs.mkdirSync(path.join(accountsDir, id), { recursive: true });
+    fs.writeFileSync(path.join(accountsDir, id, 'api-key'), `key-${id}\n`, { mode: 0o600 });
+    seeded.push({
+      id,
+      provider: 'claude',
+      label: id,
+      model: null,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      signedInHere: true,
+      status: { state: 'signed-in', detail: 'OK', email: null, plan: null, checkedAt: null, warning: null },
+      limits: null,
+      budget: null,
+      apiKey: { service: 'free-claude-code', baseUrl, fastModel: null, last4: '0000' }
+    });
+  }
+  fs.writeFileSync(
+    path.join(accountsDir, 'accounts.json'),
+    JSON.stringify({ accounts: seeded, systemStatus: {}, systemLimits: {}, systemBudgets: {}, systemIdentities: {} })
+  );
+
+  const prevAccountsDir = process.env.A2A_ACCOUNTS_DIR;
+  process.env.A2A_ACCOUNTS_DIR = accountsDir;
+  const accountsModPath = require.resolve('../src/accounts');
+  delete require.cache[accountsModPath];
+
+  try {
+    const accounts = require('../src/accounts');
+
+    fs.mkdirSync(path.join(accountsDir, 'av-2001'), { recursive: true });
+    fs.writeFileSync(path.join(accountsDir, 'av-2001', 'avatar.png'), TINY_PNG);
+    for (let i = 0; i < 2001; i++) {
+      assert.strictEqual(accounts.getAvatarUrl(`av-${i}`, false), null);
+    }
+    const urlAfterEviction = accounts.getAvatarUrl('av-2001', false);
+    assert.match(urlAfterEviction, /^\/api\/accounts\/av-2001\/avatar\?v=/);
+
+    for (let i = 0; i < 130; i++) {
+      const res = await accounts.listModels(`mc-${i}`);
+      assert.deepStrictEqual(res.models.map((m) => m.id), ['model-alpha']);
+    }
+    assert.strictEqual(hits.get('key-mc-0'), 1);
+    assert.strictEqual(hits.get('key-mc-129'), 1);
+
+    await accounts.listModels('mc-129');
+    assert.strictEqual(hits.get('key-mc-129'), 1);
+
+    await accounts.listModels('mc-0');
+    assert.strictEqual(hits.get('key-mc-0'), 2);
+  } finally {
+    if (prevAccountsDir === undefined) delete process.env.A2A_ACCOUNTS_DIR;
+    else process.env.A2A_ACCOUNTS_DIR = prevAccountsDir;
+    delete require.cache[accountsModPath];
+    mockServer.close();
+    fs.rmSync(sandbox, { recursive: true, force: true });
+  }
+});

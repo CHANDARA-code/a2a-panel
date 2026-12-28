@@ -1,10 +1,11 @@
-const { execFileSync } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { resolvePreferences } = require('./presets');
-const { MODEL_PATTERN, resolveBin, buildCommand, createParser, authFailurePattern, signInPromptPattern } = require('./providers');
+const { MODEL_PATTERN, PROVIDERS, resolveBin, buildCommand, createParser, authFailurePattern, signInPromptPattern } = require('./providers');
 const { resolveAccount, accountEnv, markSignedOut } = require('./accounts');
+const { claudeTools } = require('./api-services');
+const { snapshotWorkspace, describeChanges } = require('./workspace-changes');
 const {
   isWindows,
   spawnCommand,
@@ -37,6 +38,29 @@ function getAgentCard() {
 }
 
 const activeTasks = new Map();
+const MAX_RETAINED_FINISHED_TASKS = 100;
+const FULL_OUTPUT_RETAINED_TASKS = 25;
+const COMPACT_OUTPUT_CHARS = 32000;
+
+function pruneCompletedTasks() {
+  const finishedIds = [];
+  for (const [id, rec] of activeTasks) {
+    if (rec && rec.status !== 'running') finishedIds.push(id);
+  }
+  const excess = finishedIds.length - MAX_RETAINED_FINISHED_TASKS;
+  for (let i = 0; i < excess; i++) {
+    activeTasks.delete(finishedIds[i]);
+  }
+  const remainingFinished = excess > 0 ? finishedIds.slice(excess) : finishedIds;
+  const compactCount = remainingFinished.length - FULL_OUTPUT_RETAINED_TASKS;
+  for (let i = 0; i < compactCount; i++) {
+    const rec = activeTasks.get(remainingFinished[i]);
+    if (rec && typeof rec.output === 'string' && rec.output.length > COMPACT_OUTPUT_CHARS) {
+      rec.output = rec.output.slice(-COMPACT_OUTPUT_CHARS);
+      rec.outputTruncated = true;
+    }
+  }
+}
 
 const TASK_ID_PATTERN = /^a2a_[\w-]+$/;
 const settings = require('./settings');
@@ -238,7 +262,7 @@ const USAGE_LOG = path.join(LOGS_DIR, 'usage.jsonl');
 const CONVERSATION_ID_PATTERN = /^[A-Za-z0-9][\w-]{7,63}$/;
 const TASK_MODES = ['accept-edits', 'plan', 'auto'];
 const TASK_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
-const CHANGES_LIMIT = 2000;
+const ERROR_LIMIT = 600;
 const VERIFY_OUTPUT_LIMIT = 4000;
 
 function runVerification(command, cwd, logStream, taskId) {
@@ -295,18 +319,13 @@ function runVerification(command, cwd, logStream, taskId) {
   });
 }
 
-function workspaceChanges(cwd) {
-  const run = (args) => {
-    try {
-      return execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf-8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-    } catch (err) {
-      return '';
-    }
-  };
-  const status = run(['status', '--short']);
-  if (!status) return '';
-  const stat = run(['diff', '--stat']);
-  return [status, stat].filter(Boolean).join('\n\n').slice(0, CHANGES_LIMIT);
+function failureReason({ agentError, agentStatus, provider }, code, stderrTail) {
+  const lastStderrLine = stderrTail.trim().split('\n').pop().trim();
+  const exit = code === null ? 'was stopped by a signal' : `exited with code ${code}`;
+  const reason = agentError
+    || (code === 0 ? `Agent finished with status ${agentStatus}` : lastStderrLine || `${PROVIDERS[provider].name} ${exit}`);
+  const flat = String(reason).replace(/\s+/g, ' ').trim();
+  return flat.length > ERROR_LIMIT ? `${flat.slice(0, ERROR_LIMIT - 1)}…` : flat;
 }
 
 function recordUsage(taskRecord) {
@@ -331,11 +350,67 @@ function recordUsage(taskRecord) {
   };
   try {
     fs.appendFileSync(USAGE_LOG, JSON.stringify(entry) + '\n');
+    rotateUsageLogIfNeeded();
   } catch (err) {}
 }
 
+const DEFAULT_USAGE_LOG_MAX_BYTES = 25 * 1024 * 1024;
+const USAGE_RETENTION_DAYS = 90;
+
+function rotateUsageLogIfNeeded() {
+  const maxBytes = Math.max(1024, Number(process.env.A2A_USAGE_LOG_MAX_BYTES) || DEFAULT_USAGE_LOG_MAX_BYTES);
+  let stat;
+  try {
+    stat = fs.statSync(USAGE_LOG);
+  } catch (err) {
+    return false;
+  }
+  if (stat.size <= maxBytes) return false;
+
+  try {
+    const raw = fs.readFileSync(USAGE_LOG, 'utf-8');
+    const lines = raw.split('\n').filter((l) => l.trim());
+    const cutoffMs = Date.now() - USAGE_RETENTION_DAYS * 86400000;
+    const recent = [];
+    const archived = [];
+    for (const line of lines) {
+      let atMs = NaN;
+      try {
+        const parsed = JSON.parse(line);
+        atMs = Date.parse(parsed.at || '');
+      } catch (err) {
+        continue;
+      }
+      if (!Number.isNaN(atMs) && atMs < cutoffMs) {
+        archived.push(line);
+      } else {
+        recent.push(line);
+      }
+    }
+    // If all records are recent and still huge, archive the oldest half so file size stays bounded 24/7.
+    if (archived.length === 0 && recent.length > 2) {
+      const split = Math.floor(recent.length / 2);
+      archived.push(...recent.splice(0, split));
+    }
+    if (archived.length > 0) {
+      const stamp = new Date().toISOString().slice(0, 7);
+      const archivePath = path.join(path.dirname(USAGE_LOG), `usage.archive.${stamp}.jsonl`);
+      fs.appendFileSync(archivePath, archived.join('\n') + '\n');
+    }
+    const tmp = `${USAGE_LOG}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, recent.length ? recent.join('\n') + '\n' : '');
+    fs.renameSync(tmp, USAGE_LOG);
+    usageTotalsCache = { key: null, totals: null };
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
+let usageTotalsCache = { key: null, totals: null };
+
 function readUsageTotals() {
-  const totals = {
+  const empty = () => ({
     tasks: 0,
     input_tokens: 0,
     output_tokens: 0,
@@ -344,7 +419,19 @@ function readUsageTotals() {
     total_tokens: 0,
     byRole: {},
     byAccount: {}
-  };
+  });
+  let stat;
+  try {
+    stat = fs.statSync(USAGE_LOG);
+  } catch (err) {
+    usageTotalsCache = { key: null, totals: null };
+    return empty();
+  }
+  const cacheKey = `${stat.mtimeMs}:${stat.size}`;
+  if (usageTotalsCache.key === cacheKey && usageTotalsCache.totals) {
+    return usageTotalsCache.totals;
+  }
+  const totals = empty();
   let lines = [];
   try {
     lines = fs.readFileSync(USAGE_LOG, 'utf-8').split('\n');
@@ -374,6 +461,7 @@ function readUsageTotals() {
     perAccount.tasks++;
     perAccount.total_tokens += Number(usage.total_tokens) || 0;
   }
+  usageTotalsCache = { key: cacheKey, totals };
   return totals;
 }
 
@@ -463,9 +551,11 @@ function runAgyTask({ role, prompt, workspace, mode = 'accept-edits', effort = '
     effort,
     model: effectiveModel,
     conversationId: conversation_id,
-    workspace: targetCwd
+    workspace: targetCwd,
+    tools: claudeTools(resolvedAcc)
   });
   const env = accountEnv(resolvedAcc, process.env);
+  const workspaceBefore = snapshotWorkspace(targetCwd);
 
   const logFilePath = path.join(LOGS_DIR, `${taskId}.log`);
   fs.writeFileSync(logFilePath, [
@@ -502,6 +592,8 @@ function runAgyTask({ role, prompt, workspace, mode = 'accept-edits', effort = '
     verification: null,
     changes: '',
     error: null,
+    lastActivity: null,
+    lastOutputAt: Date.now(),
     process: null
   };
 
@@ -538,7 +630,6 @@ function runAgyTask({ role, prompt, workspace, mode = 'accept-edits', effort = '
   };
   let spawnFailed = false;
   let finished = false;
-  let lastOutputAt = Date.now();
   taskRecord.outputChars = 0;
   taskRecord.outputTruncated = false;
   const timers = [];
@@ -574,7 +665,7 @@ function runAgyTask({ role, prompt, workspace, mode = 'accept-edits', effort = '
   }
   if (idleMs > 0) {
     const idleTimer = setInterval(() => {
-      if (Date.now() - lastOutputAt > idleMs) {
+      if (Date.now() - taskRecord.lastOutputAt > idleMs) {
         expire(`No output for ${Math.round(idleMs / 1000)}s (A2A_IDLE_TIMEOUT_MS)`);
       }
     }, Math.min(1000, idleMs));
@@ -595,7 +686,10 @@ function runAgyTask({ role, prompt, workspace, mode = 'accept-edits', effort = '
 
   const parser = createParser(provider, {
     onText: appendOutput,
-    onLog: (text) => logStream.write(text),
+    onLog: (text) => {
+      taskRecord.lastActivity = text.trim();
+      logStream.write(text);
+    },
     onInit: (conversationId) => {
       if (conversationId) taskRecord.conversationId = conversationId;
     },
@@ -622,7 +716,7 @@ function runAgyTask({ role, prompt, workspace, mode = 'accept-edits', effort = '
   let signInDetected = false;
   let stdoutTail = '';
   proc.stdout.on('data', (data) => {
-    lastOutputAt = Date.now();
+    taskRecord.lastOutputAt = Date.now();
     const text = data.toString('utf-8');
     parser.push(text);
     stdoutTail = (stdoutTail + text).slice(-4000);
@@ -634,7 +728,7 @@ function runAgyTask({ role, prompt, workspace, mode = 'accept-edits', effort = '
 
   let stderrTail = '';
   proc.stderr.on('data', (data) => {
-    lastOutputAt = Date.now();
+    taskRecord.lastOutputAt = Date.now();
     const text = data.toString('utf-8');
     stderrTail = (stderrTail + text).slice(-4000);
     appendOutput(text);
@@ -656,6 +750,7 @@ function runAgyTask({ role, prompt, workspace, mode = 'accept-edits', effort = '
     logStream.write(`\n\n[TASK ERROR]: ${err.message}\n`);
     logStream.write(`\n=== TASK FINISHED: Exit code -1 (failed) ===\n`);
     logStream.end();
+    pruneCompletedTasks();
     if (onError) onError(err);
   });
 
@@ -669,15 +764,12 @@ function runAgyTask({ role, prompt, workspace, mode = 'accept-edits', effort = '
       if (taskRecord.timeoutReason) {
         taskRecord.status = 'failed';
         taskRecord.error = taskRecord.timeoutReason;
-        logStream.write(`\n[A2A] Marked failed: ${taskRecord.timeoutReason}\n`);
-      } else if (code === 0 && taskRecord.agentStatus && taskRecord.agentStatus !== 'SUCCESS') {
+      } else if (code !== 0 || (taskRecord.agentStatus && taskRecord.agentStatus !== 'SUCCESS')) {
         taskRecord.status = 'failed';
-        taskRecord.error = taskRecord.agentError || `Agent finished with status ${taskRecord.agentStatus}`;
-        logStream.write(`\n[A2A] Marked failed: ${taskRecord.error}\n`);
-      } else if (code === 0 && NO_WORK_SIGNALS.test(taskRecord.output)) {
+        taskRecord.error = failureReason(taskRecord, code, stderrTail);
+      } else if (NO_WORK_SIGNALS.test(taskRecord.output)) {
         taskRecord.status = 'failed';
         taskRecord.error = 'Agent reported it could not edit files or run commands; no work was done';
-        logStream.write('\n[A2A] Marked failed: the agent output says it had no file or shell tools.\n');
       }
     }
     if (taskRecord.status === 'failed') {
@@ -693,14 +785,14 @@ function runAgyTask({ role, prompt, workspace, mode = 'accept-edits', effort = '
           markSignedOut(resolvedAcc.id, 'Authentication failed during task');
           taskRecord.error = `Account ${resolvedAcc.id} is not signed in (${detail}). Sign in again from the panel (Accounts) or with "a2a-panel accounts login ${resolvedAcc.id}".`;
         }
-        logStream.write(`\n[A2A] Marked failed: ${taskRecord.error}\n`);
       }
+      logStream.write(`\n[A2A] Marked failed: ${taskRecord.error}\n`);
     }
     const finalize = () => {
       taskRecord.finishedAt = new Date().toISOString();
       taskRecord.exitCode = code;
       taskRecord.process = null;
-      taskRecord.changes = workspaceChanges(targetCwd);
+      taskRecord.changes = describeChanges(targetCwd, workspaceBefore);
       recordUsage(taskRecord);
       try {
         const { parseClaudeQuota, parseCodexQuota, findCodexRolloutRateLimits, checkAgyQuotaExhaustion } = require('./usage');
@@ -726,6 +818,7 @@ function runAgyTask({ role, prompt, workspace, mode = 'accept-edits', effort = '
       removeProcessFiles();
       logStream.write(`\n\n=== TASK FINISHED: Exit code ${code} (${taskRecord.status}) ===\n`);
       logStream.end();
+      pruneCompletedTasks();
       if (onDone) onDone(taskRecord);
     };
 
@@ -780,6 +873,8 @@ module.exports = {
   countRunningTasks,
   USAGE_LOG,
   activeTasks,
+  pruneCompletedTasks,
+  rotateUsageLogIfNeeded,
   LOGS_DIR,
   TASK_ID_PATTERN
 };

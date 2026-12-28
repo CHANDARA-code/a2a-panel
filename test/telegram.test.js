@@ -406,3 +406,108 @@ test('long messages are split on line breaks under the Telegram limit', () => {
   assert.ok(entities.every((part) => !/&[a-z]*$/.test(part)));
   assert.strictEqual(entities.join(''), 'x'.repeat(3897) + '&amp;' + 'z'.repeat(10));
 });
+
+test('tasksChanged trims knownTasks past 1000 entries and evicts oldest entries', async () => {
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-tg-trim-'));
+  const sent = [];
+  const localTg = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => (raw += c));
+    req.on('end', () => {
+      const match = req.url.match(/^\/bot([^/]+)\/(\w+)$/);
+      const method = match ? match[2] : '';
+      const body = raw ? JSON.parse(raw) : {};
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (method === 'getMe') return res.end(JSON.stringify({ ok: true, result: { id: 99, is_bot: true, username: 'trim_bot' } }));
+      if (method === 'getWebhookInfo') return res.end(JSON.stringify({ ok: true, result: { url: '' } }));
+      if (method === 'sendMessage') {
+        sent.push(body);
+        return res.end(JSON.stringify({ ok: true, result: { message_id: sent.length, chat: { id: body.chat_id }, text: body.text } }));
+      }
+      if (method === 'getUpdates') return res.end(JSON.stringify({ ok: true, result: [] }));
+      return res.end(JSON.stringify({ ok: true, result: true }));
+    });
+  });
+  await new Promise((resolve) => localTg.listen(0, '127.0.0.1', resolve));
+  const localBase = `http://127.0.0.1:${localTg.address().port}`;
+
+  const settingsFile = path.join(sandbox, 'settings.json');
+  fs.writeFileSync(
+    settingsFile,
+    JSON.stringify({
+      A2A_TELEGRAM_ENABLED: true,
+      A2A_TELEGRAM_BOT_TOKEN: BOT_TOKEN,
+      A2A_TELEGRAM_CHAT_ID: String(CHAT),
+      A2A_TELEGRAM_NOTIFY_TASKS: true,
+      A2A_TELEGRAM_NOTIFY_RUNS: false
+    })
+  );
+
+  const prevHome = process.env.A2A_HOME;
+  const prevSettings = process.env.A2A_SETTINGS_FILE;
+  const prevEnabled = process.env.A2A_TELEGRAM_ENABLED;
+  const prevApi = process.env.A2A_TELEGRAM_API;
+  const prevPoll = process.env.A2A_TELEGRAM_POLL_SECONDS;
+  const prevState = process.env.A2A_TELEGRAM_STATE_FILE;
+  const prevInbox = process.env.A2A_TELEGRAM_INBOX_FILE;
+  process.env.A2A_HOME = sandbox;
+  process.env.A2A_SETTINGS_FILE = settingsFile;
+  delete process.env.A2A_TELEGRAM_ENABLED;
+  process.env.A2A_TELEGRAM_API = localBase;
+  process.env.A2A_TELEGRAM_POLL_SECONDS = '1';
+  process.env.A2A_TELEGRAM_STATE_FILE = path.join(sandbox, 'telegram-state.json');
+  process.env.A2A_TELEGRAM_INBOX_FILE = path.join(sandbox, 'telegram-inbox.json');
+
+  const tgPath = require.resolve('../src/telegram');
+  const setPath = require.resolve('../src/settings');
+  delete require.cache[tgPath];
+  delete require.cache[setPath];
+
+  let telegram;
+  try {
+    telegram = require('../src/telegram');
+    telegram.connect({ listTasks: () => [] });
+    telegram.reconfigure();
+    await waitFor(() => telegram.isActive(), 5000);
+
+    const oldStartedAt = new Date(Date.now() - 60000).toISOString();
+    const batch = [];
+    for (let i = 0; i < 1005; i++) {
+      batch.push({ id: `a2a_trim_${i}`, status: 'running', role: 'web-engineer', startedAt: oldStartedAt });
+    }
+    telegram.tasksChanged(batch);
+
+    telegram.tasksChanged([
+      { id: 'a2a_trim_0', status: 'completed', role: 'web-engineer', startedAt: oldStartedAt },
+      { id: 'a2a_trim_1004', status: 'completed', role: 'api-engineer', startedAt: oldStartedAt }
+    ]);
+
+    await waitFor(() => sent.some((m) => /api-engineer/.test(m.text)), 5000);
+    assert.ok(sent.some((m) => /api-engineer/.test(m.text)));
+    assert.ok(!sent.some((m) => /web-engineer/.test(m.text)));
+  } finally {
+    if (telegram) {
+      process.env.A2A_TELEGRAM_ENABLED = '0';
+      telegram.reconfigure();
+    }
+    localTg.close();
+    if (typeof localTg.closeAllConnections === 'function') localTg.closeAllConnections();
+    if (prevHome === undefined) delete process.env.A2A_HOME;
+    else process.env.A2A_HOME = prevHome;
+    if (prevSettings === undefined) delete process.env.A2A_SETTINGS_FILE;
+    else process.env.A2A_SETTINGS_FILE = prevSettings;
+    if (prevEnabled === undefined) delete process.env.A2A_TELEGRAM_ENABLED;
+    else process.env.A2A_TELEGRAM_ENABLED = prevEnabled;
+    if (prevApi === undefined) delete process.env.A2A_TELEGRAM_API;
+    else process.env.A2A_TELEGRAM_API = prevApi;
+    if (prevPoll === undefined) delete process.env.A2A_TELEGRAM_POLL_SECONDS;
+    else process.env.A2A_TELEGRAM_POLL_SECONDS = prevPoll;
+    if (prevState === undefined) delete process.env.A2A_TELEGRAM_STATE_FILE;
+    else process.env.A2A_TELEGRAM_STATE_FILE = prevState;
+    if (prevInbox === undefined) delete process.env.A2A_TELEGRAM_INBOX_FILE;
+    else process.env.A2A_TELEGRAM_INBOX_FILE = prevInbox;
+    delete require.cache[tgPath];
+    delete require.cache[setPath];
+    fs.rmSync(sandbox, { recursive: true, force: true });
+  }
+});

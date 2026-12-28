@@ -360,7 +360,15 @@ function readApiKey(account) {
 }
 
 const API_KEY_PATTERN = /^[\x21-\x7e]{8,1024}$/;
+const LOCAL_KEY_PATTERN = /^[\x21-\x7e]{1,1024}$/;
 const LOOPBACK_URL = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?(\/|$)/;
+const BLOCKED_METADATA_HOSTS = new Set([
+  '169.254.169.254',
+  '169.254.170.2',
+  '[fd00:ec2::254]',
+  'metadata.google.internal',
+  'metadata.goog'
+]);
 
 function validBaseUrl(value, service) {
   const text = typeof value === 'string' ? value.trim().replace(/\/+$/, '') : '';
@@ -368,8 +376,20 @@ function validBaseUrl(value, service) {
     if (service.baseUrl === '' || /\{/.test(service.baseUrl || '')) throw new AccountError(`${service.name} needs a base URL`, 400);
     return null;
   }
-  if (text.length > 300 || /[\s"'\\<>{}]/.test(text) || !(/^https:\/\/[^/]/.test(text) || LOOPBACK_URL.test(text))) {
+  if (text.length > 300 || /[\s"'\\<>{}\x00-\x1f\x7f]/.test(text) || !(/^https:\/\/[^/]/.test(text) || LOOPBACK_URL.test(text))) {
     throw new AccountError('The base URL must be an https:// address (http:// only for localhost), without spaces or placeholders like {WorkspaceId}', 400);
+  }
+  let parsed;
+  try {
+    parsed = new URL(text);
+  } catch (err) {
+    throw new AccountError('The base URL is not a valid URL', 400);
+  }
+  if (parsed.username || parsed.password) {
+    throw new AccountError('The base URL must not contain embedded credentials', 400);
+  }
+  if (BLOCKED_METADATA_HOSTS.has(parsed.hostname.toLowerCase())) {
+    throw new AccountError('Cloud metadata endpoints are blocked for security', 400);
   }
   return text === service.baseUrl ? null : text;
 }
@@ -378,8 +398,19 @@ function applyApiKey(record, { service: serviceId, key, baseUrl, fastModel }, { 
   const service = apiServices.getService(serviceId);
   if (!service) throw new AccountError(`Unknown API service "${serviceId}"`, 400);
   if (service.engine !== record.provider) throw new AccountError(`${service.name} runs with ${PROVIDERS[service.engine].name}, not ${PROVIDERS[record.provider].name}`, 400);
-  const trimmed = typeof key === 'string' ? key.trim() : '';
-  if (trimmed && !API_KEY_PATTERN.test(trimmed)) throw new AccountError('The API key must be 8 to 1024 characters without spaces', 400);
+  let trimmed = typeof key === 'string' ? key.trim() : '';
+  if (!trimmed && requireKey && service.keyOptional && service.defaultKey) {
+    trimmed = service.defaultKey;
+  }
+  const keyPattern = service.keyOptional ? LOCAL_KEY_PATTERN : API_KEY_PATTERN;
+  if (trimmed && !keyPattern.test(trimmed)) {
+    throw new AccountError(
+      service.keyOptional
+        ? 'The API key must be 1 to 1024 characters without spaces'
+        : 'The API key must be 8 to 1024 characters without spaces',
+      400
+    );
+  }
   if (!trimmed && requireKey) throw new AccountError('Paste the API key', 400);
   const previous = record.apiKey && record.apiKey.service === service.id ? record.apiKey : null;
   record.apiKey = {
@@ -389,7 +420,7 @@ function applyApiKey(record, { service: serviceId, key, baseUrl, fastModel }, { 
     last4: trimmed ? trimmed.slice(-4) : previous ? previous.last4 : ''
   };
   if (!record.model && service.models.main) record.model = service.models.main;
-  const needsModel = service.engine === 'codex' ? service.id !== 'openai' : service.id !== 'anthropic';
+  const needsModel = apiServices.serviceNeedsModel(service);
   if (needsModel && !record.model) throw new AccountError(`Choose the ${service.name} model this account uses`, 400);
   return { service, key: trimmed };
 }
@@ -579,6 +610,8 @@ function deleteAccount(id) {
   }
   store.accounts.splice(index, 1);
   writeStore(store);
+  forgetModels(id);
+  invalidateAvatarCache(id);
 }
 
 function saveAccount(account) {
@@ -633,9 +666,32 @@ function getAvatarFileInfo(id, isSystem) {
   return null;
 }
 
+const AVATAR_CACHE_TTL_MS = 15 * 1000;
+const AVATAR_CACHE_MAX = 2000;
+const avatarUrlCache = new Map();
+
+function invalidateAvatarCache(id) {
+  if (!id) {
+    avatarUrlCache.clear();
+    return;
+  }
+  avatarUrlCache.delete(`sys:${id}`);
+  avatarUrlCache.delete(`usr:${id}`);
+}
+
 function getAvatarUrl(id, isSystem) {
+  const key = `${isSystem ? 'sys' : 'usr'}:${id}`;
+  const now = Date.now();
+  const hit = avatarUrlCache.get(key);
+  if (hit && now - hit.at < AVATAR_CACHE_TTL_MS) return hit.url;
   const info = getAvatarFileInfo(id, isSystem);
-  return info ? `/api/accounts/${id}/avatar?v=${Math.floor(info.mtimeMs)}` : null;
+  const url = info ? `/api/accounts/${id}/avatar?v=${Math.floor(info.mtimeMs)}` : null;
+  if (avatarUrlCache.size >= AVATAR_CACHE_MAX) {
+    const oldest = avatarUrlCache.keys().next().value;
+    if (oldest !== undefined) avatarUrlCache.delete(oldest);
+  }
+  avatarUrlCache.set(key, { at: now, url });
+  return url;
 }
 
 function saveAvatar(id, dataUrl) {
@@ -687,6 +743,7 @@ function saveAvatar(id, dataUrl) {
   const tempFile = `${targetFile}.${process.pid}.tmp`;
   fs.writeFileSync(tempFile, buf);
   fs.renameSync(tempFile, targetFile);
+  invalidateAvatarCache(id);
   return getAccount(id);
 }
 
@@ -706,6 +763,7 @@ function saveProfilePicture(id, buf, ext) {
   const target = path.join(dir, isSystem ? `${id}.profile.${ext}` : `profile.${ext}`);
   fs.writeFileSync(`${target}.${process.pid}.tmp`, buf, { mode: 0o600 });
   fs.renameSync(`${target}.${process.pid}.tmp`, target);
+  invalidateAvatarCache(id);
 }
 
 function saveIdentity(id, identity) {
@@ -733,6 +791,7 @@ function deleteAvatar(id) {
       if (fs.existsSync(oldFile)) fs.unlinkSync(oldFile);
     } catch (err) {}
   }
+  invalidateAvatarCache(id);
   return getAccount(id);
 }
 
@@ -810,8 +869,22 @@ function saveStatus(id, status) {
 }
 
 const MODELS_TTL_MS = 10 * 60 * 1000;
+const MODELS_CACHE_MAX = 128;
 const modelLists = new Map();
 const modelGenerations = new Map();
+
+function pruneModelCache() {
+  const now = Date.now();
+  for (const [key, entry] of modelLists) {
+    if (!entry.pending && now - entry.at >= MODELS_TTL_MS) modelLists.delete(key);
+  }
+  while (modelLists.size > MODELS_CACHE_MAX) {
+    const oldest = modelLists.keys().next().value;
+    if (oldest === undefined) break;
+    modelLists.delete(oldest);
+    modelGenerations.delete(oldest);
+  }
+}
 
 function forgetModels(id) {
   modelGenerations.set(id, (modelGenerations.get(id) || 0) + 1);
@@ -839,6 +912,7 @@ function listModels(id, { refresh = false } = {}) {
       return value;
     });
     modelLists.set(id, { at: cached ? cached.at : 0, value: cached ? cached.value : null, pending });
+    pruneModelCache();
     return pending;
   }
   const { modelsCommand, parseModels } = require('./providers');
@@ -859,7 +933,33 @@ function listModels(id, { refresh = false } = {}) {
     });
   });
   modelLists.set(id, { at: cached ? cached.at : 0, value: cached ? cached.value : null, pending });
+  pruneModelCache();
   return pending;
+}
+
+// Bounded concurrency queue + in-flight deduplication for checkAccount (prevents
+// process fork-bombs and accounts.json write storms when 1,000+ accounts exist).
+const MAX_CONCURRENT_CHECKS = 6;
+let activeChecks = 0;
+const checkQueue = [];
+const inFlightChecks = new Map();
+
+function runWithCheckLimit(fn) {
+  return new Promise((resolve, reject) => {
+    const start = () => {
+      activeChecks++;
+      Promise.resolve()
+        .then(fn)
+        .then(resolve, reject)
+        .finally(() => {
+          activeChecks--;
+          const next = checkQueue.shift();
+          if (next) next();
+        });
+    };
+    if (activeChecks < MAX_CONCURRENT_CHECKS) start();
+    else checkQueue.push(start);
+  });
 }
 
 async function checkApiAccount(account) {
@@ -868,7 +968,7 @@ async function checkApiAccount(account) {
   return saveStatus(account.id, status) || { ...account, status };
 }
 
-function checkAccount(id) {
+function checkAccountNow(id) {
   const apiAccount = getAccount(id);
   if (apiAccount && apiAccount.apiKey) return checkApiAccount(apiAccount);
   return new Promise((resolve, reject) => {
@@ -914,6 +1014,16 @@ function checkAccount(id) {
   });
 }
 
+function checkAccount(id) {
+  const existing = inFlightChecks.get(id);
+  if (existing) return existing;
+  const promise = runWithCheckLimit(() => checkAccountNow(id)).finally(() => {
+    if (inFlightChecks.get(id) === promise) inFlightChecks.delete(id);
+  });
+  inFlightChecks.set(id, promise);
+  return promise;
+}
+
 module.exports = {
   AccountError,
   saveIdentity,
@@ -941,5 +1051,6 @@ module.exports = {
   getAvatarFileInfo,
   getAvatarUrl,
   saveAvatar,
-  deleteAvatar
+  deleteAvatar,
+  validBaseUrl
 };

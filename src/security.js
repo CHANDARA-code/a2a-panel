@@ -15,6 +15,7 @@ function loadOrCreateToken() {
     }
   } catch (err) {}
   const token = crypto.randomBytes(32).toString('hex');
+  fs.mkdirSync(path.dirname(TOKEN_FILE), { recursive: true, mode: 0o700 });
   fs.writeFileSync(TOKEN_FILE, token + '\n', { mode: 0o600 });
   return token;
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   App as AntApp,
@@ -7,6 +7,8 @@ import {
   Collapse,
   Empty,
   Flex,
+  Input,
+  Pagination,
   Popconfirm,
   Progress,
   Segmented,
@@ -71,16 +73,22 @@ function getStatusDetails(percent: number, token: GlobalToken) {
   };
 }
 
+const USAGE_PAGE_SIZE = 20;
+const ZERO_ACCOUNTS_PREVIEW = 20;
+
 export function UsageView({ isMobile }: UsageViewProps) {
   const { token } = theme.useToken();
   const { message } = AntApp.useApp();
   const [days, setDays] = useState<number>(30);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [activePage, setActivePage] = useState(1);
   const [budgetModalOpen, setBudgetModalOpen] = useState(false);
   const [selectedAccount, setSelectedAccount] = useState<AccountUsageEntry | null>(null);
 
   const [report, setReport] = useState<AccountUsageReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
+  const refetchTimerRef = useRef<number | null>(null);
 
   const fetchUsage = useCallback(async () => {
     setLoading(true);
@@ -99,9 +107,23 @@ export function UsageView({ isMobile }: UsageViewProps) {
     fetchUsage();
   }, [fetchUsage]);
 
+  // Debounce SSE usage bursts so long multi-agent runs don't overlap full report fetches.
   useServerEvent("usage", () => {
-    fetchUsage();
+    if (refetchTimerRef.current !== null) return;
+    refetchTimerRef.current = window.setTimeout(() => {
+      refetchTimerRef.current = null;
+      fetchUsage();
+    }, 1500);
   });
+
+  useEffect(() => {
+    return () => {
+      if (refetchTimerRef.current !== null) {
+        window.clearTimeout(refetchTimerRef.current);
+        refetchTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const accountsNearLimit = useMemo(() => {
     return (report?.accounts ?? []).filter((acc) => {
@@ -244,15 +266,47 @@ export function UsageView({ isMobile }: UsageViewProps) {
             <Empty description="No accounts found" />
           )}
 
-          {activeAccounts.length > 0 && (
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: isMobile ? "1fr" : "repeat(auto-fill, minmax(360px, 1fr))",
-                gap: 16,
-              }}
-            >
-              {activeAccounts.map((account) => {
+          {activeAccounts.length > 0 && (() => {
+            const needle = searchQuery.trim().toLowerCase();
+            const filtered = needle
+              ? activeAccounts.filter((a) => `${a.id} ${a.label} ${accountDisplayName(a)}`.toLowerCase().includes(needle))
+              : activeAccounts;
+            const safePage = Math.min(activePage, Math.max(1, Math.ceil(filtered.length / USAGE_PAGE_SIZE)));
+            const paged = filtered.slice((safePage - 1) * USAGE_PAGE_SIZE, safePage * USAGE_PAGE_SIZE);
+            return (
+              <Flex vertical gap={12}>
+                {(activeAccounts.length > USAGE_PAGE_SIZE || searchQuery) && (
+                  <Flex justify="space-between" align="center" gap={8} wrap>
+                    <Input.Search
+                      allowClear
+                      placeholder={`Filter ${activeAccounts.length} active accounts…`}
+                      value={searchQuery}
+                      onChange={(e) => {
+                        setSearchQuery(e.target.value);
+                        setActivePage(1);
+                      }}
+                      style={{ width: isMobile ? "100%" : 260 }}
+                    />
+                    {filtered.length > USAGE_PAGE_SIZE && (
+                      <Pagination
+                        size="small"
+                        current={safePage}
+                        pageSize={USAGE_PAGE_SIZE}
+                        total={filtered.length}
+                        showSizeChanger={false}
+                        onChange={setActivePage}
+                      />
+                    )}
+                  </Flex>
+                )}
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: isMobile ? "1fr" : "repeat(auto-fill, minmax(360px, 1fr))",
+                    gap: 16,
+                  }}
+                >
+                  {paged.map((account) => {
                 const bUsed = account.budgetUsed;
                 const bPct = bUsed ? Math.min(100, bUsed.percent) : 0;
                 const bStatus = getStatusDetails(bPct, token);
@@ -597,13 +651,22 @@ export function UsageView({ isMobile }: UsageViewProps) {
                   </Card>
                 );
               })}
-            </div>
-          )}
+                </div>
+              </Flex>
+            );
+          })()}
 
           {zeroAccounts.length > 0 && (
             <Card size="small" styles={{ body: { padding: 12 } }}>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                No usage in this range: {zeroAccounts.map((a) => `${accountDisplayName(a)} (${a.id})`).join(", ")}
+                No usage in this range ({zeroAccounts.length}):{" "}
+                {zeroAccounts
+                  .slice(0, ZERO_ACCOUNTS_PREVIEW)
+                  .map((a) => `${accountDisplayName(a)} (${a.id})`)
+                  .join(", ")}
+                {zeroAccounts.length > ZERO_ACCOUNTS_PREVIEW
+                  ? `, … and ${zeroAccounts.length - ZERO_ACCOUNTS_PREVIEW} more`
+                  : ""}
               </Typography.Text>
             </Card>
           )}

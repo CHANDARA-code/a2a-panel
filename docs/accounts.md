@@ -50,12 +50,13 @@ Besides signing in, an account can use an API key from a model provider. It runs
 
 | Runs with | Services |
 |---|---|
-| Claude Code (`claude`) | Anthropic API, DeepSeek, Kimi (Moonshot AI, international and China), Z.ai GLM, Zhipu GLM (China), MiniMax (international and China), Alibaba Cloud Model Studio (Qwen), OpenRouter, Volcengine Ark, and any other Anthropic-compatible endpoint such as a LiteLLM gateway |
+| Claude Code (`claude`) | Anthropic API, DeepSeek, Kimi (Moonshot AI, international and China), Z.ai GLM, Zhipu GLM (China), MiniMax (international and China), Alibaba Cloud Model Studio (Qwen), OpenRouter, xAI (Grok), Volcengine Ark, and any other Anthropic-compatible endpoint such as a LiteLLM gateway |
 | Codex (`codex`) | OpenAI API, Kimi, MiniMax, OpenRouter, Groq, and any other endpoint that speaks the OpenAI Responses API |
 
 - The base URLs and suggested models come from each provider's Claude Code or Codex guide as of November 2026. Model names change often; you can edit them, and the model picker lists the provider's current models where it offers a free model list.
 - Codex accounts get their own `config.toml` with a `model_providers` entry; Codex only speaks the Responses API, so providers that only offer Chat Completions cannot run through Codex.
 - The service logos come from [LobeHub Icons](https://github.com/lobehub/lobe-icons) (MIT, see `panel/src/assets/service-logos/LICENSE`), and the Anthropic API uses the same Claude glyph as Claude Code (Simple Icons, CC0); they are their owners' trademarks and only identify each service.
+- Grok runs with Claude Code, not Codex: xAI refuses what Codex sends for its reasoning models. Grok tasks get the Bash, Read, Edit, Write, Glob, Grep, NotebookEdit, WebFetch and TodoWrite tools, because xAI refuses a request that offers a tool without a `required` list.
 - Anthropic says Claude Code is only supported on Claude models. Other providers' Claude Code endpoints are provided and supported by those providers.
 - From the command line: `a2a-panel accounts services` lists the services, `printf %s "$KEY" | a2a-panel accounts add deepseek-1 --service deepseek` adds one (the key is read from stdin or `A2A_API_KEY`, never from the command line), and `a2a-panel accounts key <id>` replaces a key.
 

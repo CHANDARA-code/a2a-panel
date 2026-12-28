@@ -71,6 +71,23 @@ Leader plans are untrusted text: a leader model reads repository content that co
 
 The web panel is served with its token embedded, and `GET` requests need no token. Any process or user on the same machine that can reach `127.0.0.1:5188` can load `/dashboard`, read the token, and start agents as you. Browsers on other sites are blocked (Host check, no CORS, same-origin check), but other local users are not. Do not run the HTTP server on a machine you share with people you do not trust. The MCP server that Claude Code starts does not open a port, so it is not affected.
 
+## Desktop App & OWASP Top 10 Hardening
+
+The Rust + Tauri v2 desktop application and local HTTP server enforce defense-in-depth aligned with the **OWASP Top 10**:
+
+| OWASP Category | Implemented Controls |
+|---|---|
+| **A01: Broken Access Control** | Strict loopback-only binding (`127.0.0.1` / `localhost` / `::1`), Host & Same-Origin enforcement, Tauri static capabilities (`desktop/capabilities/default.json`), WebView navigation lock (`on_navigation` + `on_new_window`), and caller-origin verification (`verify_ipc_caller`) inside every privileged Rust IPC command. |
+| **A02: Cryptographic Failures** | 256-bit `crypto.randomBytes(32)` auth token, constant-time comparisons (`crypto.timingSafeEqual` in Node, `ct_eq` in Rust), owner-only permissions (`0700` dirs, `0600` token / API keys / settings / audit log), and HTTPS-only remote API checks. |
+| **A03: Injection** | Zero shell interpolation (`execFile` / `Command::new` arg arrays everywhere), strict URL parsing rejecting control chars and embedded credentials (`is_safe_external_url`, `validBaseUrl`), and **zero `'unsafe-inline'` scripts** in both Web and Desktop splash CSP (`desktop/ui/boot.js`). |
+| **A04: Insecure Design** | `withGlobalTauri: false`, DevTools disabled in release builds, `restart_server` IPC rate-limiting (2s cooldown), explicit `plan` mode for read-only runs, and isolated per-account profiles. |
+| **A05: Security Misconfiguration** | Hardened headers (`Content-Security-Policy` with `object-src 'none'`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `COOP`, `CORP`), plus stripping `NODE_OPTIONS`, `LD_PRELOAD`, `LD_LIBRARY_PATH`, and `DYLD_*` injection variables before spawning the bundled Node backend. |
+| **A06: Vulnerable & Outdated Components** | Zero runtime npm dependencies in the Node backend, minimal Rust crate graph (`default-features = false` on Tauri), Dependabot weekly checks for `npm`, `cargo`, and `github-actions`, plus `npm audit` and `RustSec` (`rustsec/audit-check`) in CI. |
+| **A07: Identification & Authentication Failures** | Mandatory token on every non-GET request, strict local origin checks, no secrets ever written to `accounts.json` or returned by API responses, and clean session sign-out/cleanup. |
+| **A08: Software & Data Integrity Failures** | Compile-time embedded SHA-256 manifest (`integrity.sha256.json` → `A2A_BUNDLE_MANIFEST_SHA256`) verified by Rust (with symlink & path-traversal rejection) before executing bundled JS, `SHA256SUMS.txt`, automatic Homebrew/Scoop SHA-256 verification, and Sigstore cryptographic build provenance (`actions/attest-build-provenance@v2`). |
+| **A09: Security Logging & Monitoring Failures** | Secret-free local security audit trail (`~/.a2a-panel/security-audit.jsonl`, mode `0600`, auto-rotated at 512 KB) recording startup, integrity verification/failures, blocked navigations/URLs, and IPC denials, plus `[A2A Security]` warnings on rejected HTTP host/origin/auth attempts. |
+| **A10: Server-Side Request Forgery (SSRF)** | Allowlisted `https://` + loopback `http://` base URLs, explicit blocklist for cloud metadata hosts (`169.254.169.254`, `169.254.170.2`, `[fd00:ec2::254]`, `metadata.google.internal`, `metadata.goog`), credentialed URL rejection, and `redirect: 'manual'` on all key/gateway probes to prevent 302 redirect bypasses. |
+
 ## Reporting a vulnerability
 
 Please open a private security advisory on the GitHub repository rather than a public issue. Include the version, what you did, and what happened.

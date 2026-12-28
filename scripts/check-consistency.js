@@ -80,6 +80,31 @@ if (pkg && pkg.version) {
     fail('CHANGELOG.md is missing');
   }
   if (changelog && !changelog.includes(`## [${pkg.version}]`)) fail(`CHANGELOG.md has no "## [${pkg.version}]" entry for the version in package.json`);
+
+  // Verify desktop Rust/Tauri and Homebrew cask versions stay aligned with package.json.
+  if (fs.existsSync(path.join(root, 'desktop', 'tauri.conf.json'))) {
+    const tauriConf = readJson('desktop/tauri.conf.json');
+    if (tauriConf) {
+      if (tauriConf.version !== pkg.version) fail(`desktop/tauri.conf.json version "${tauriConf.version}" differs from package.json "${pkg.version}"`);
+      for (const icon of (tauriConf.bundle && tauriConf.bundle.icon) || []) {
+        if (!fs.existsSync(path.join(root, 'desktop', icon))) fail(`desktop/${icon} referenced in desktop/tauri.conf.json is missing`);
+      }
+    }
+  }
+  if (fs.existsSync(path.join(root, 'desktop', 'Cargo.toml'))) {
+    const cargoToml = read('desktop/Cargo.toml');
+    const cargoVer = (cargoToml.match(/^version\s*=\s*"([^"]+)"/m) || [])[1];
+    if (cargoVer !== pkg.version) fail(`desktop/Cargo.toml version "${cargoVer}" differs from package.json "${pkg.version}"`);
+  }
+  if (fs.existsSync(path.join(root, 'packaging', 'homebrew', 'a2a-panel.rb'))) {
+    const cask = read('packaging/homebrew/a2a-panel.rb');
+    const caskVer = (cask.match(/^\s*version\s+"([^"]+)"/m) || [])[1];
+    if (caskVer !== pkg.version) fail(`packaging/homebrew/a2a-panel.rb version "${caskVer}" differs from package.json "${pkg.version}"`);
+  }
+  if (fs.existsSync(path.join(root, 'packaging', 'windows', 'a2a-panel.json'))) {
+    const scoop = readJson('packaging/windows/a2a-panel.json');
+    if (scoop && scoop.version !== pkg.version) fail(`packaging/windows/a2a-panel.json version "${scoop.version}" differs from package.json "${pkg.version}"`);
+  }
 }
 
 let readme = '';

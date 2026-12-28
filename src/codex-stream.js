@@ -4,7 +4,6 @@ function createStreamParser({ onText, onLog, onInit, onResult, onRateLimit }) {
   let lastAgentMessage = '';
   let seenTurnCompleted = false;
   let seenTurnFailed = false;
-  let seenError = false;
   let lastError = null;
   let emittedResult = false;
   let lastRateLimits = null;
@@ -48,8 +47,8 @@ function createStreamParser({ onText, onLog, onInit, onResult, onRateLimit }) {
       seenTurnFailed = true;
       lastError = (event.error && event.error.message) || 'Turn failed';
     } else if (event.type === 'error') {
-      seenError = true;
       lastError = event.message || 'Error occurred';
+      onLog(`[error] ${lastError}\n`);
     }
     const rl = event.rate_limits || (event.payload && event.payload.rate_limits) || null;
     if (rl) {
@@ -88,7 +87,7 @@ function createStreamParser({ onText, onLog, onInit, onResult, onRateLimit }) {
       buffer = '';
       if (!emittedResult) {
         emittedResult = true;
-        const isSuccess = seenTurnCompleted && !seenTurnFailed && !seenError;
+        const isSuccess = seenTurnCompleted && !seenTurnFailed;
         const input_tokens = Math.max(0, totalInputTokens - totalCachedInputTokens);
         const output_tokens = totalOutputTokens;
         const thinking_tokens = totalReasoningTokens;
@@ -108,7 +107,7 @@ function createStreamParser({ onText, onLog, onInit, onResult, onRateLimit }) {
           duration_seconds: null,
           usage,
           rateLimits: lastRateLimits,
-          error: isSuccess ? null : (lastError || 'Turn failed')
+          error: isSuccess ? null : lastError
         });
       }
     }

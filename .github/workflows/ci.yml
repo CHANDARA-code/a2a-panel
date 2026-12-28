@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [main, feat/desktop-app]
   pull_request:
 
 concurrency:
@@ -16,8 +16,8 @@ jobs:
   checks:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: Syntax and consistency
@@ -27,7 +27,7 @@ jobs:
           npm pack --dry-run --ignore-scripts --json > pack.json
           node -e "
             const files = JSON.parse(require('fs').readFileSync('pack.json', 'utf8'))[0].files.map((f) => f.path);
-            const banned = files.filter((f) => /^(test|logs|scripts|presets|accounts|teams|\.github)\//.test(f) || /(^|\/)(token|server\.(log|err|pid))$/.test(f));
+            const banned = files.filter((f) => /^(test|logs|scripts|presets|accounts|teams|desktop|packaging|coverage|\.github)\//.test(f) || /(^|\/)(token|server\.(log|err|pid))$/.test(f));
             if (banned.length) { console.error('Files that must not be published:', banned); process.exit(1); }
             for (const need of ['cli.js', 'server.js', 'mcp-server.js', 'src/cli.js', 'src/server.js', 'src/dispatcher.js', 'src/presets.js', 'src/updates.js', 'src/settings.js', 'src/telegram.js', 'src/api-services.js', 'agent-card.json', 'LICENSE', 'personas/web-engineer.md', 'preset-templates/nestjs-react/preset.json']) {
               if (!files.includes(need)) { console.error('Missing from package:', need); process.exit(1); }
@@ -38,15 +38,37 @@ jobs:
   panel:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: panel/package-lock.json
       - run: npm --prefix panel ci
-      - run: npm --prefix panel run build
-      - uses: actions/upload-artifact@v4
+      - name: UI tests with coverage
+        run: |
+          npm --prefix panel run test:coverage
+          node -e '
+            const t = require("./coverage/panel/coverage-summary.json").total;
+            const md = [
+              "### React Panel UI Coverage",
+              "",
+              `**Lines:** ${t.lines.pct}% (${t.lines.covered}/${t.lines.total}) · **Statements:** ${t.statements.pct}% · **Functions:** ${t.functions.pct}% · **Branches:** ${t.branches.pct}%`,
+              ""
+            ].join("\n");
+            require("fs").appendFileSync(process.env.GITHUB_STEP_SUMMARY, md);
+          '
+      - name: Upload UI coverage artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-panel
+          path: |
+            coverage/panel/lcov.info
+            coverage/panel/coverage-summary.json
+          retention-days: 14
+      - name: Typecheck and build
+        run: npm --prefix panel run build
+      - uses: actions/upload-artifact@v7
         with:
           name: panel-dist
           path: panel/dist
@@ -61,22 +83,158 @@ jobs:
         node: [20, 22]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: panel-dist
           path: panel/dist
-      - run: npm test
+      - name: Run tests with V8 coverage
+        if: matrix.os == 'ubuntu-latest' && matrix.node == 22
+        run: |
+          node scripts/run-coverage.js --min-lines 70 --markdown coverage/node-summary.md
+          cat coverage/node-summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload Node coverage artifact
+        if: matrix.os == 'ubuntu-latest' && matrix.node == 22
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-node
+          path: |
+            coverage/lcov.info
+            coverage/coverage-summary.json
+          retention-days: 14
+      - name: Run tests
+        if: matrix.os != 'ubuntu-latest' || matrix.node != 22
+        run: npm test
+
+  desktop:
+    needs: panel
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v8
+        with:
+          name: panel-dist
+          path: panel/dist
+      - name: Install Ubuntu desktop build dependencies
+        if: runner.os == 'Linux'
+        run: ./scripts/install-ubuntu-deps.sh
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy, llvm-tools-preview
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop -> target
+      - name: Install cargo-llvm-cov
+        if: runner.os == 'Linux'
+        uses: taiki-e/install-action@cargo-llvm-cov
+      - name: Stage desktop backend resources
+        run: node scripts/prepare-desktop-bundle.js
+      - name: Rust formatting check
+        run: cargo fmt --manifest-path desktop/Cargo.toml -- --check
+      - name: Rust clippy lint
+        run: cargo clippy --manifest-path desktop/Cargo.toml --all-targets -- -D warnings
+      - name: Rust unit tests with LLVM coverage
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p coverage/desktop
+          cargo llvm-cov --manifest-path desktop/Cargo.toml --lcov --output-path coverage/desktop/lcov.info
+          {
+            echo "### Rust Desktop Coverage"
+            echo ""
+            echo '```text'
+            cargo llvm-cov report --manifest-path desktop/Cargo.toml --summary-only
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload Rust coverage artifact
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-desktop
+          path: coverage/desktop/lcov.info
+          retention-days: 14
+      - name: Rust unit tests
+        if: runner.os != 'Linux'
+        run: cargo test --manifest-path desktop/Cargo.toml
+      - name: Optimized release binary build and size check
+        shell: bash
+        run: |
+          cargo build --release --manifest-path desktop/Cargo.toml
+          if [ "${RUNNER_OS}" = "Windows" ]; then
+            ls -lh desktop/target/release/a2a-panel-desktop.exe
+          else
+            ls -lh desktop/target/release/a2a-panel-desktop
+          fi
 
   audit:
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - run: npm --prefix panel audit --audit-level=high
+      - name: npm dependency security audit
+        run: npm --prefix panel audit --audit-level=high
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@cargo-audit
+      - name: Rust dependency security audit (RustSec)
+        run: cargo audit --file desktop/Cargo.lock
+
+  coverage-gate:
+    needs: [panel, test, desktop]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v8
+        with:
+          name: coverage-node
+          path: coverage/node
+      - uses: actions/download-artifact@v8
+        with:
+          name: coverage-panel
+          path: coverage/panel
+      - uses: actions/download-artifact@v8
+        with:
+          name: coverage-desktop
+          path: coverage/desktop
+      - name: Enforce 95% diff code coverage on changed lines
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          BASE_SHA=""
+          if [ "${EVENT_NAME}" = "pull_request" ] && [ -n "${PR_BASE_SHA}" ]; then
+            BASE_SHA="${PR_BASE_SHA}"
+          elif [ -n "${PUSH_BEFORE_SHA}" ] && [ "${PUSH_BEFORE_SHA}" != "0000000000000000000000000000000000000000" ]; then
+            BASE_SHA="${PUSH_BEFORE_SHA}"
+          else
+            BASE_SHA="HEAD~1"
+          fi
+          status=0
+          node scripts/check-diff-coverage.js \
+            --base "${BASE_SHA}" \
+            --min 95 \
+            --lcov coverage/node/lcov.info \
+            --lcov coverage/panel/lcov.info \
+            --lcov coverage/desktop/lcov.info \
+            --markdown coverage/diff-summary.md || status=$?
+          if [ -f coverage/diff-summary.md ]; then
+            cat coverage/diff-summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "${status}"
