@@ -19,6 +19,7 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 
 - Windows: saving accounts, settings and teams no longer fails when another program, such as a virus scanner, holds the file for a moment.
 - Windows: stopping an agent can no longer stop a2a-panel itself when Windows reuses a process number.
+- Windows: cancelling a task stops everything it started at once. Before, commands could go on for 5 seconds, or until they ended by themselves when Windows did not answer which processes were running.
 
 ## [0.6.0] - 2026-12-28
 

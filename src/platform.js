@@ -180,15 +180,28 @@ function queryWindowsProcesses(filter = '') {
     const parsed = JSON.parse(out);
     return Array.isArray(parsed) ? parsed : [parsed];
   } catch (err) {
-    return [];
+    return null;
   }
+}
+
+function allWindowsProcesses() {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const items = queryWindowsProcesses();
+    if (items && items.length) return items;
+  }
+  return null;
 }
 
 function processRows(force = false) {
   if (!force && Date.now() - processTable.at < PROCESS_TABLE_TTL_MS) return processTable.rows;
   const rows = new Map();
   if (isWindows) {
-    for (const item of queryWindowsProcesses()) {
+    const items = allWindowsProcesses();
+    if (!items) {
+      processTable = { at: Date.now(), rows: processTable.rows };
+      return processTable.rows;
+    }
+    for (const item of items) {
       if (!item || !item.ProcessId) continue;
       rows.set(Number(item.ProcessId), {
         ppid: Number(item.ParentProcessId) || 0,
@@ -218,7 +231,7 @@ function processRows(force = false) {
 function singleProcessRow(id) {
   if (isWindows) {
     const items = queryWindowsProcesses(`ProcessId=${Number(id)}`);
-    const item = items[0];
+    const item = items && items[0];
     if (!item || !item.ProcessId) return null;
     const row = {
       ppid: Number(item.ParentProcessId) || 0,
@@ -302,26 +315,21 @@ function isGroupAlive(pid) {
   }
 }
 
+function forceStopOnWindows(pid, withChildren) {
+  try {
+    execFileSync('taskkill', ['/PID', String(pid), ...(withChildren ? ['/T'] : []), '/F'], { stdio: 'ignore', windowsHide: true });
+  } catch (err) {}
+}
+
 function killProcessTree(pid, signal = 'SIGTERM') {
   const id = Number(pid);
   if (!Number.isInteger(id) || id <= 0) return;
   if (isWindows) {
-    const force = signal === 'SIGKILL';
     const descendants = listDescendants(id, true);
-    if (force) {
-      try {
-        execFileSync('taskkill', ['/PID', String(id), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
-      } catch (err) {}
-      for (const target of descendants) {
-        if (!processExists(target)) continue;
-        try {
-          execFileSync('taskkill', ['/PID', String(target), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
-        } catch (err) {}
-      }
-    } else {
-      try {
-        process.kill(id, 'SIGTERM');
-      } catch (err) {}
+    const containsUs = process.ppid === id || descendants.includes(process.ppid);
+    forceStopOnWindows(id, !containsUs);
+    for (const target of descendants) {
+      if (processExists(target)) forceStopOnWindows(target, !containsUs);
     }
     return;
   }

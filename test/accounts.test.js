@@ -810,6 +810,66 @@ test('a process never counts itself as a child of the program it stops', () => {
   assert.strictEqual(out, '999998');
 });
 
+function onFakeWindows(script) {
+  return execFileSync(process.execPath, ['-e', `
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    const child = require('child_process');
+    const stopped = [];
+    const alive = new Set();
+    let lookups = [];
+    child.execFileSync = (bin, args) => {
+      if (bin === 'taskkill') { stopped.push(args.join(' ')); return ''; }
+      const next = lookups.length > 1 ? lookups.shift() : lookups[0];
+      if (next === 'fails') throw new Error('lookup failed');
+      return JSON.stringify(next.map(([ProcessId, ParentProcessId]) => ({ ProcessId, ParentProcessId, CreationDate: 'x', CommandLine: 'c' + ProcessId })));
+    };
+    process.kill = (pid) => { if (!alive.has(pid)) throw Object.assign(new Error('gone'), { code: 'ESRCH' }); return true; };
+    const { killProcessTree, isGroupAlive, processRows } = require('./src/platform');
+    ${script}
+  `], { encoding: 'utf-8', cwd: ROOT }).trim();
+}
+
+test('on Windows the first stop ends the whole tree, also when the process lookup fails', () => {
+  const out = onFakeWindows(`
+    lookups = ['fails'];
+    killProcessTree(900001, 'SIGTERM');
+    lookups = [[[900001, 1], [900002, 900001], [900003, 900002]]];
+    alive.add(900003);
+    killProcessTree(900001, 'SIGTERM');
+    console.log(stopped.join(', '));
+  `);
+  assert.strictEqual(out, '/PID 900001 /T /F, /PID 900001 /T /F, /PID 900003 /T /F');
+});
+
+test('on Windows a failed process lookup is tried again and never means that nothing is running', () => {
+  const out = onFakeWindows(`
+    const table = [[900002, 900001]];
+    alive.add(900002);
+    const seen = [];
+    lookups = ['fails', table];
+    seen.push(isGroupAlive(900001));
+    lookups = ['fails'];
+    processRows(true);
+    seen.push(isGroupAlive(900001));
+    lookups = [[[900009, 1]]];
+    processRows(true);
+    seen.push(isGroupAlive(900001));
+    console.log(seen.join(', '));
+  `);
+  assert.strictEqual(out, 'true, true, false');
+});
+
+test('on Windows a tree that seems to contain a2a-panel itself is stopped one process at a time', () => {
+  const out = onFakeWindows(`
+    lookups = [[[900001, 1], [900002, 900001], [process.pid, 900001]]];
+    Object.defineProperty(process, 'ppid', { value: 900001 });
+    alive.add(900002).add(process.pid);
+    killProcessTree(900001, 'SIGKILL');
+    console.log(stopped.join(', '));
+  `);
+  assert.strictEqual(out, '/PID 900001 /F, /PID 900002 /F');
+});
+
 test('a built-in account keeps every status update, not only the first', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-acc-sys-'));
   const out = runAccountsScript(dir, `
