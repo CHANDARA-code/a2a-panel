@@ -337,3 +337,20 @@ test('update-homebrew-cask.js updates sha256 without corrupting arch line', () =
   assert.ok(rendered.includes(`sha256 arm:   "${armSha}"`), 'arm64 sha256 must be replaced');
   assert.ok(rendered.includes(`intel: "${x64Sha}"`), 'x64 sha256 must be replaced');
 });
+
+test('the release build hides signing settings that are not set up from Tauri', { skip: process.platform === 'win32' }, () => {
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-signing-test-'));
+  cleanups.push(() => fs.rmSync(sandbox, { recursive: true, force: true }));
+  const workflow = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'release.yml'), 'utf-8').replace(/\r\n/g, '\n');
+  const step = workflow.split('- name: Build Tauri bundles\n')[1].split('\n      - name: ')[0];
+  const script = step.split('run: |\n')[1].replace(/^ {10}/gm, '').replace(/\$\{\{[^}]*\}\}/g, 'x');
+  const names = [...step.matchAll(/^ +(APPLE_[A-Z_]+): /gm)].map((match) => match[1]);
+  assert.strictEqual(names.length, 6);
+  fs.writeFileSync(path.join(sandbox, 'tauri'), '#!/bin/sh\nenv | grep "^APPLE_" | sort\nexit 0\n', { mode: 0o755 });
+  const build = (value) => execFileSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script], {
+    encoding: 'utf-8',
+    env: { PATH: `${sandbox}${path.delimiter}${process.env.PATH}`, RUNNER_OS: 'macOS', ...Object.fromEntries(names.map((name) => [name, value])) }
+  });
+  assert.strictEqual(build(''), '');
+  assert.deepStrictEqual(build('set').trim().split('\n'), names.map((name) => `${name}=set`).sort());
+});
