@@ -22,6 +22,7 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 ### Security
 
 - The panel is built with Vite 8.3.8, which fixes a critical hole in Vite's development server ([GHSA-p4f5-76q4-ffq7](https://github.com/advisories/GHSA-p4f5-76q4-ffq7)). Only people who run the panel's development server from source were affected; the released packages do not contain Vite.
+- The desktop app uses serde_json 1.0.157, which fixes three published problems, one of them a crash on crafted JSON ([RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650), [RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649), [RUSTSEC-2026-0659](https://rustsec.org/advisories/RUSTSEC-2026-0659)).
 
 ## [0.6.0-rc.1] - 2026-12-05
 
