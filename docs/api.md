@@ -20,6 +20,14 @@ When running `a2a-panel server start`:
   - The panel opens one stream per visible tab, closes it while the tab is hidden, and reconnects on its own; at most 32 streams are served at once (`A2A_MAX_EVENT_CLIENTS`).
 - **Clear task history** (panel API, token required): `DELETE /api/tasks` with `{"ids": ["a2a_..."]}` (1 to 1000 ids) deletes those tasks and their logs. Returns `{"removed": [], "running": [], "missing": []}`; running tasks are kept.
 - **Live task log**: `GET /api/tasks/:id/log?from=<byte offset>` returns `{"text", "next", "reset"}` with the output after that offset (`reset: true` means the text replaces what you have, starting with the newest 30 KB). `GET /api/tasks/:id/log/stream?from=<offset>` pushes the same chunks as `log` events while the task writes; each event's `id` is the next offset, so a reconnecting `EventSource` continues where it stopped.
+- **Terminal sessions** (panel API; every request needs the token, `GET` too):
+  - `GET /api/sessions` returns `{"supported", "reason", "sessions", "hosts"}`. `POST /api/sessions` starts one (`{name, kind, workspace, account?, host?, goal?, autonomy?, model?, prompt?}`; `kind` is `shell`, `claude`, `codex` or `agy`).
+  - `PATCH /api/sessions/:id` (`{name?, goal?, allowAgentInput?}`) and `DELETE /api/sessions/:id` (stopped sessions only).
+  - `POST /api/sessions/:id/send` types a message and presses Enter (`{text}`; `409` while the agent shows a question with choices). `/input` sends raw keys (`{data}`), `/resize` takes `{cols, rows}`; `/seen`, `/stop` and `/resume` need no body.
+  - `GET /api/sessions/:id/stream` streams `snapshot`, `data`, `resize` and `end` events.
+  - `GET|POST /api/session-notes`, `DELETE /api/session-notes/:id` and `PUT /api/session-hosts`.
+  - Changes of the list arrive as `sessions` events on `GET /api/events`.
+- **Unlock code for Telegram terminals** (panel API; every request needs the token): `GET` and `DELETE /api/remote-lock`, `POST /api/remote-lock/setup`, `/confirm` (`{code}`) and `/lock`.
 - **JSON-RPC 2.0**: `POST http://127.0.0.1:5188/rpc` with `message/send`, `tasks/get`, `tasks/list` and `tasks/cancel`. Streaming and push notifications are not implemented; the agent card says so.
 
 [Back to the README](../README.md)

@@ -6,6 +6,7 @@ const path = require('path');
 const { DATA_DIR, PACKAGE_ROOT } = require('./config');
 const { MODEL_PATTERN } = require('./providers');
 const settings = require('./settings');
+const { audit } = require('./session-audit');
 const { SessionTerminal, support, STOP_GRACE_MS } = require('./session-terminal');
 const { KINDS, AUTONOMY, HOST_TARGET, CONVERSATION_ID, buildCommand, sessionEnv } = require('./session-agents');
 const { SESSIONS_DIR, socketPath, PROTOCOL } = require('./session-paths');
@@ -14,7 +15,6 @@ const VERSION = require(path.join(PACKAGE_ROOT, 'package.json')).version;
 const STATE_FILE = path.join(SESSIONS_DIR, 'sessions.json');
 const NOTES_FILE = path.join(SESSIONS_DIR, 'notes.json');
 const HOSTS_FILE = path.join(SESSIONS_DIR, 'computers.json');
-const AUDIT_FILE = path.join(DATA_DIR, 'session-audit.jsonl');
 const SESSION_ID = /^s_[a-z0-9]{6,24}$/;
 const MAX_TEXT = 20000;
 const MAX_ANSWER = 20000;
@@ -28,7 +28,6 @@ const MAX_HOSTS = 50;
 const MAX_FINISHED = 100;
 const MAX_CLIENT_BACKLOG = 8 * 1024 * 1024;
 const MAX_REQUEST_BYTES = 2 * 1024 * 1024;
-const MAX_AUDIT_BYTES = 1024 * 1024;
 const QUIET_MS = Number(process.env.A2A_SESSION_QUIET_MS) || 4000;
 const BUSY_MS = 1500;
 const START_FALLBACK_MS = Number(process.env.A2A_SESSION_START_MS) || 15000;
@@ -62,13 +61,6 @@ function writePrivate(file, text) {
   const temp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(temp, text, { mode: 0o600 });
   fs.renameSync(temp, file);
-}
-
-function audit(action, details) {
-  try {
-    if (fs.existsSync(AUDIT_FILE) && fs.statSync(AUDIT_FILE).size > MAX_AUDIT_BYTES) fs.renameSync(AUDIT_FILE, `${AUDIT_FILE}.old`);
-    fs.appendFileSync(AUDIT_FILE, `${JSON.stringify({ at: now(), action, ...details })}\n`, { mode: 0o600 });
-  } catch (err) {}
 }
 
 function requiredName(value) {

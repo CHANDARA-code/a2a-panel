@@ -12,6 +12,7 @@ It provides Claude Code with the following tools:
 - `a2a_get_task_status(task_id)`: status, error and the end of the output. While the task runs, `lastActivity` and `silentSeconds` show whether it is still working, and `logFile` holds the complete output
 - `a2a_cancel_task(task_id)`
 - `a2a_validate_delivery(task_summary, acceptance_criteria, verification_command, workspace_path, account)`
+- `a2a_session_list`, `a2a_session_read`, `a2a_session_send`, `a2a_session_wait`, `a2a_session_start`, `a2a_session_note`: see and use the other [terminal sessions](sessions.md)
 - `a2a_notify_user(text, choices)` and `a2a_wait_for_user(timeout_seconds)`: talk to you on Telegram (see [Telegram remote control](telegram.md))
 
 ### In Claude Code, you can:
@@ -48,6 +49,11 @@ a2a-panel accounts login work-claude
 a2a-panel accounts check work-claude
 a2a-panel accounts logout work-claude
 a2a-panel accounts delete work-claude
+
+# Terminal sessions that keep running (see docs/sessions.md)
+a2a-panel session new claude api --folder ~/code/shop
+a2a-panel session open api        # Ctrl-] leaves it running
+a2a-panel session list
 
 # Dispatch a task directly from terminal
 a2a-panel run web-engineer "Create a user avatar component"

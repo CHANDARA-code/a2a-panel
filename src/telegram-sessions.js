@@ -191,13 +191,18 @@ function create({ call, upload, download, send, sendPlain, escapeHtml, oneLine, 
     await follow(session.id, sent.message_id, html, user);
   }
 
+  function keepLive(entry) {
+    clearTimeout(entry.stopTimer);
+    entry.stopTimer = setTimeout(() => endLive(entry.id), LIVE_MS);
+  }
+
   async function follow(id, messageId, html, user) {
     endLive(id);
     const connection = await client.connect({ start: false });
     if (!connection) return;
     const entry = { id, messageId, html, user, connection, timer: null };
     live.set(id, entry);
-    entry.stopTimer = setTimeout(() => endLive(id), LIVE_MS);
+    keepLive(entry);
     connection.on('data', () => schedule(entry, EDIT_MS));
     connection.on('end', () => schedule(entry, 0));
     connection.on('close', () => endLive(id));
@@ -312,7 +317,7 @@ function create({ call, upload, download, send, sendPlain, escapeHtml, oneLine, 
     }
     if (command === 'end') {
       await request('stop', { id: session.id });
-      return sendTo(session, `⏹ Stopping <b>${escapeHtml(session.name)}</b>.`);
+      return sendTo(session, `⏹ Stopped <b>${escapeHtml(session.name)}</b>.`);
     }
     await request('resume', { id: session.id });
     await ensureTopic(session);
@@ -346,7 +351,12 @@ function create({ call, upload, download, send, sendPlain, escapeHtml, oneLine, 
       return true;
     }
     if (session.state === 'stopped') throw new ErrorType(`${session.name} is stopped. /resume continues it.`, 409);
-    await request('send', { id: session.id, text });
+    try {
+      await request('send', { id: session.id, text });
+    } catch (err) {
+      if (err.code === 409) await showScreen(session, message.from.id);
+      throw err;
+    }
     if (session.kind === 'shell') await showScreenSoon(session, message.from.id);
     return true;
   }
@@ -359,32 +369,39 @@ function create({ call, upload, download, send, sendPlain, escapeHtml, oneLine, 
 
   const handlesButton = (action) => ['sk', 'ss', 'sx', 'sz'].includes(action);
 
+  async function refresh(id, query) {
+    const entry = { id, messageId: query.message.message_id, html: '' };
+    await edit(entry);
+    return follow(id, entry.messageId, entry.html, query.from.id);
+  }
+
   async function handleButton(action, value, query, answer) {
     if (!isOn()) return answer('Terminal control is off');
     if (!lock.isUnlocked(query.from.id, { touch: true })) return answer('Locked. Send /unlock and your code.');
     const [id, key] = value.split(':');
     if (action === 'sk') {
       if (!KEYS[key]) return answer('Unknown key');
+      const entry = live.get(id);
+      if (!entry || entry.messageId !== query.message.message_id) {
+        await answer('This screen was old, so no key was pressed. Look at it again, then press.');
+        return refresh(id, query);
+      }
       await request('input', { id, data: KEYS[key] });
       await answer();
-      const entry = live.get(id);
-      if (entry && entry.messageId === query.message.message_id) schedule(entry, 500);
-      else await follow(id, query.message.message_id, '', query.from.id);
-      return null;
+      keepLive(entry);
+      return schedule(entry, 500);
     }
     if (action === 'ss') {
       await answer();
-      const entry = { id, messageId: query.message.message_id, html: '' };
-      await edit(entry);
-      return follow(id, entry.messageId, entry.html, query.from.id);
+      return refresh(id, query);
     }
     if (action === 'sx') {
       await answer();
       const { session } = await request('read', { id, lines: 1 });
       return sendTo(session, `Stop <b>${escapeHtml(session.name)}</b>?`, { buttons: [[{ text: '⏹ Yes, stop it', callback_data: `sz:${id}` }]] });
     }
-    await request('stop', { id });
-    return answer('Stopping');
+    await answer('Stopping');
+    return request('stop', { id });
   }
 
   async function announce(session) {

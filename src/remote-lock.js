@@ -3,11 +3,12 @@ const fs = require('fs');
 const path = require('path');
 const { DATA_DIR } = require('./config');
 const settings = require('./settings');
+const { audit } = require('./session-audit');
 
 const LOCK_FILE = process.env.A2A_REMOTE_LOCK_FILE || path.join(DATA_DIR, 'remote-lock.json');
 const STEP_SECONDS = 30;
 const MAX_FAILURES = 5;
-const BLOCK_MS = 15 * 60 * 1000;
+const BLOCK_MINUTES = [15, 60, 240, 1440];
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
 const unlocked = new Map();
@@ -78,14 +79,16 @@ function confirm(code) {
   if (!state.pending) throw new LockError('Create a new key first', 409);
   const step = matchingStep(state.pending, code);
   if (!step) throw new LockError('This code is not right. Check that the clock on your phone is set automatically, and try the newest code.');
-  write({ secret: state.pending, lastStep: step, failures: 0, blockedUntil: 0 });
+  write({ secret: state.pending, lastStep: step, failures: 0, blocks: 0, blockedUntil: 0 });
   unlocked.clear();
+  audit('unlock-code-set', {});
   return { configured: true };
 }
 
 function remove() {
   unlocked.clear();
   fs.rmSync(LOCK_FILE, { force: true });
+  audit('unlock-code-removed', {});
   return { configured: false };
 }
 
@@ -98,16 +101,21 @@ function unlock(user, code) {
   const step = matchingStep(state.secret, code, state.lastStep || 0);
   if (!step) {
     const failures = (state.failures || 0) + 1;
-    const blocked = failures >= MAX_FAILURES;
-    write({ ...state, failures: blocked ? 0 : failures, blockedUntil: blocked ? Date.now() + BLOCK_MS : 0 });
-    if (blocked) {
+    if (failures >= MAX_FAILURES) {
+      const blocks = (state.blocks || 0) + 1;
+      const blockMinutes = BLOCK_MINUTES[Math.min(blocks, BLOCK_MINUTES.length) - 1];
+      write({ ...state, failures: 0, blocks, blockedUntil: Date.now() + blockMinutes * 60000 });
       unlocked.clear();
-      throw new LockError('5 wrong codes. Unlocking is blocked for 15 minutes. If this was not you, end your other Telegram sessions now.', 429);
+      audit('unlock-blocked', { user: String(user), minutes: blockMinutes });
+      throw new LockError(`${MAX_FAILURES} wrong codes. Unlocking is blocked for ${blockMinutes < 60 ? `${blockMinutes} minutes` : `${blockMinutes / 60} ${blockMinutes === 60 ? 'hour' : 'hours'}`}. If this was not you, end your other Telegram sessions now.`, 429);
     }
+    write({ ...state, failures, blockedUntil: 0 });
+    audit('unlock-refused', { user: String(user) });
     throw new LockError(`This code is wrong or was already used. ${MAX_FAILURES - failures} ${MAX_FAILURES - failures === 1 ? 'try' : 'tries'} left.`, 403);
   }
-  write({ ...state, lastStep: step, failures: 0, blockedUntil: 0 });
+  write({ ...state, lastStep: step, failures: 0, blocks: 0, blockedUntil: 0 });
   unlocked.set(String(user), Date.now());
+  audit('unlock', { user: String(user) });
   return { minutes: minutes() };
 }
 
@@ -129,6 +137,7 @@ const anyUnlocked = () => [...unlocked.keys()].some((user) => isUnlocked(user));
 function lock(user) {
   if (user === undefined) unlocked.clear();
   else unlocked.delete(String(user));
+  audit('lock', { user: user === undefined ? 'all' : String(user) });
 }
 
 function status() {

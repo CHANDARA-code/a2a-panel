@@ -28,7 +28,8 @@ https://github.com/user-attachments/assets/9fc3335d-5e1a-44a3-8db2-5e69468beff8
 - **Teams**: a leader account plans, member accounts build, each on its own quota.
 - **Token usage and budgets**: per task, role and account, with provider quota windows.
 - **Presets**: your coding style and stack as markdown, sent to the specialists they apply to.
-- **Telegram remote control**: check on agents, start work, approve plans and answer your leader from your phone.
+- **Terminal sessions**: shells and agents that keep running, on this computer or over SSH. Agents in different sessions can hand each other tasks and share notes.
+- **Telegram remote control**: check on agents, start work, approve plans, answer your leader and, with an unlock code, use your terminal sessions from your phone.
 - **Safe process control**: timeouts, a concurrency cap, and cancel stops the whole process tree.
 - **Standard interfaces**: an MCP server for Claude Code and an A2A-style HTTP / JSON-RPC server.
 
@@ -190,7 +191,8 @@ Watch progress in the panel (`a2a-panel dashboard`) or from Telegram, and cancel
 | [Accounts](docs/accounts.md) | Multiple sign-ins, isolation, API key accounts, usage and budgets |
 | [Teams](docs/teams.md) | Leader and members, templates, plan-first runs, review |
 | [Presets](docs/presets.md) | Your preferences as markdown files per role |
-| [Telegram remote control](docs/telegram.md) | Bot setup, commands, talking to your team leader |
+| [Terminal sessions](docs/sessions.md) | Shells and agents that keep running, teamwork between them, SSH computers |
+| [Telegram remote control](docs/telegram.md) | Bot setup, commands, talking to your team leader, terminals on your phone |
 | [Security, limits and verification](docs/limits-and-safety.md) | Security model, settings and limits, usage tracking, verification gate |
 | [HTTP and JSON-RPC API](docs/api.md) | Endpoints and the event stream |
 | [Uninstall](docs/uninstall.md) | Removing the server, MCP registration, program and data |

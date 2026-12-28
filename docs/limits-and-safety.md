@@ -22,6 +22,7 @@ Change these in the panel under Settings: they are saved in `settings.json` in t
 |---|---|---|
 | `A2A_TASK_TIMEOUT_MS` | `3600000` (60 min) | Stops a task that runs longer than this and marks it failed. |
 | `A2A_IDLE_TIMEOUT_MS` | `0` (off) | Stops a task that prints nothing for this long. Off by default because headless `agy` can stay quiet while it works. |
+| `A2A_MAX_SESSIONS` | `20` | [Terminal sessions](sessions.md) that can be open at the same time. |
 | `A2A_MAX_CONCURRENT` | `6` | Refuses a new task while this many agents are running, across the server, MCP server and CLI. |
 | `A2A_MAX_OUTPUT_CHARS` | `200000` | Output kept in memory per task. The log file under `logs/` keeps everything. |
 | `A2A_KILL_ESCALATION_MS` | `5000` | Time between SIGTERM and SIGKILL when stopping a task. |

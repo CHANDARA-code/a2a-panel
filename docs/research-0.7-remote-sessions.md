@@ -74,7 +74,18 @@ All on macOS 26.4 with Node.js 26, on 2026-12-28.
 | Can we hand it a task and get the answer? | Yes; the finish signal contains the reply text, so no screen reading is needed |
 | Is it safe to press Enter for the user? | **No.** Claude Code's "Do you trust this folder?" starts on "No, exit". Pressing Enter ended the session |
 
-Not tested yet: Linux, live Codex and Antigravity sessions, SSH sessions, and topics with a real bot.
+Tested later, while building it, on the same day and Mac:
+
+| Question | Result |
+|---|---|
+| Can two Claude Code sessions work together? | Yes: one asked the other, got the answer and reported it, in 7 seconds |
+| Does Antigravity work? | Yes. It reports its own status through OSC 7501, so no estimate is needed |
+| Does Codex work? | It starts and gets the text. No real answer yet: the Codex sign-in on this Mac has expired |
+| Do SSH sessions work? | Yes, against a private SSH server on the same Mac: folder, Khmer text, size changes, a dropped connection, resume, and Claude Code |
+| Do sessions survive a panel restart? | Yes, and an open page reconnects by itself |
+| Can text answer a question by accident? | It could: a message was typed into the folder question of Codex. Messages are now refused while a question is open |
+
+Not tested yet: a real Telegram bot. The Telegram part was tested against a stand-in for Telegram's servers.
 
 ## Proposed design
 
@@ -104,7 +115,7 @@ Every session shows one state: starting, working, **waiting for you**, idle, fin
 |---|---|
 | Claude Code | Hooks for that session |
 | Codex | Its `notify` command, which needs no extra approval; its hooks must be [trusted by hand](https://developers.openai.com/codex/hooks) first |
-| Antigravity | No per-session hook option found; quiet time on the screen, marked as an estimate |
+| Antigravity | It sends OSC 7501 by itself |
 | Any program | OSC 7501, when the program sends it |
 
 ### 3. Session teamwork
@@ -149,7 +160,8 @@ A **Sessions** page with a list, live terminals and a "waiting for you" filter, 
 | Risk | Protection in 0.7 |
 |---|---|
 | Someone takes over your Telegram account | Terminal control needs a 6-digit code from an authenticator app, and locks again after 30 minutes without use |
-| Code guessing | 5 wrong codes block unlocking for 15 minutes and send a warning |
+| Code guessing | 5 wrong codes block unlocking for 15 minutes, then 1, 4 and 24 hours, and send a warning |
+| A button under an old screen | It presses nothing and shows the current screen first |
 | Feature on by accident | Off by default; it can only be turned on in the panel on the computer itself |
 | Passwords or keys shown in Telegram | Known key formats are hidden before sending. This cannot catch everything |
 | An agent reads a malicious file and passes orders on | Sender labels, the 3-step limit, no access to shells by default |

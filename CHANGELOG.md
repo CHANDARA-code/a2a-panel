@@ -4,6 +4,15 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- **Terminal sessions**: shells, Claude Code, Codex and Antigravity in terminals that keep running when the panel is closed, restarted or updated. Use them on the new Sessions page, with `a2a-panel session` or from Telegram. For macOS and Linux; Windows cannot run sessions yet. See [docs/sessions.md](docs/sessions.md).
+- **Sessions that work together**: agents see the other sessions, read their latest answer, hand them tasks, get the answer back and share notes per folder (`a2a_session_list`, `a2a_session_read`, `a2a_session_send`, `a2a_session_wait`, `a2a_session_start`, `a2a_session_note`).
+- **Other computers**: sessions on any computer you reach with SSH, with your own keys.
+- **Terminals in Telegram**: start sessions, write to them, watch the live screen, press keys and copy files in both directions. Off by default, and opened with a 6-digit code from an authenticator app.
+- Messages when a session finishes, fails or waits for you.
+- Settings: `A2A_MAX_SESSIONS`, `A2A_TELEGRAM_TERMINALS`, `A2A_TELEGRAM_UNLOCK_MINUTES`, `A2A_TELEGRAM_NOTIFY_SESSIONS`.
+
 ## [0.6.0-rc.2] - 2026-12-28
 
 ### Added
