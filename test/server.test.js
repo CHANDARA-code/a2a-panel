@@ -456,21 +456,151 @@ test('an agent result whose status is not SUCCESS marks the task failed', () => 
   assert.match(result.error, /ERROR/);
 });
 
-test('a git workspace reports what changed after the run', () => {
-  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-git-'));
+function runCodexInProcess(mode) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-codex-home-'));
+  return runInProcess('', { HOME: home, USERPROFILE: home, CODEX_BIN: path.join(__dirname, `fake-codex${FAKE_EXT}`), FAKE_CODEX_MODE: mode }, { account: 'codex' }).result;
+}
+
+test('a failed task says why, once, whatever the agent exit code is', () => {
+  const refused = runCodexInProcess('provider-refusal');
+  assert.strictEqual(refused.status, 'failed');
+  assert.strictEqual(refused.error, 'unexpected status 422 Unprocessable Entity: invalid "reasoning" item');
+  assert.deepStrictEqual(refused.log.match(/\[A2A\] Marked failed: .*/g), [`[A2A] Marked failed: ${refused.error}`]);
+  assert.match(refused.log, /\[error\] Reconnecting\.\.\. 5\/5/);
+  assert.strictEqual(runCodexInProcess('crash').error, 'Error: config.toml is not valid');
+  assert.strictEqual(runCodexInProcess('silent-crash').error, 'Codex exited with code 3');
+});
+
+test('a Codex task that reconnects and finishes is completed, not failed', () => {
+  const result = runCodexInProcess('reconnect');
+  assert.strictEqual(result.status, 'completed');
+  assert.strictEqual(result.error, null);
+  assert.strictEqual(result.output, 'Recovered and done.\n');
+  assert.match(result.log, /\[error\] Reconnecting\.\.\. 1\/5/);
+});
+
+function dirtyRepo() {
+  const workspace = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-git-')));
+  const git = (...args) => execFileSync('git', ['-C', workspace, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args]);
+  const write = (name, content) => fs.writeFileSync(path.join(workspace, name), content);
+  git('init', '-q');
+  for (const name of ['mine.txt', 'shared.txt', 'dropped.txt', 'clean.txt', 'old-name.txt']) write(name, `${name}\n`);
+  git('add', '.');
+  git('commit', '-q', '-m', 'start');
+  git('mv', 'old-name.txt', 'new-name.txt');
+  write('mine.txt', 'my edit\n');
+  write('shared.txt', 'my edit\n');
+  write('dropped.txt', 'my edit\n');
+  write('my-notes.txt', 'mine\n');
+  return workspace;
+}
+
+test('only what changed during the task is reported, not edits that were already there', () => {
+  const workspace = dirtyRepo();
+  assert.strictEqual(runInProcess('stream', {}, { workspace }).result.changes, '');
+  const edits = { 'shared.txt': 'my edit\nagent line\n', 'clean.txt': 'agent\n', 'dropped.txt': 'dropped.txt\n', 'ឯកសារ.txt': 'new\n' };
+  const { changes } = runInProcess('edit', { FAKE_AGY_EDITS: JSON.stringify(edits) }, { workspace }).result;
+  assert.match(changes, /^ M clean\.txt$/m);
+  assert.match(changes, /^ M shared\.txt$/m);
+  assert.match(changes, /^\?\? ឯកសារ\.txt$/m);
+  assert.match(changes, /^-- dropped\.txt \(had uncommitted changes before the task, has none now\)$/m);
+  assert.match(changes, /2 files changed/);
+  assert.match(changes, /Line counts include edits made before the task\./);
+  assert.doesNotMatch(changes, /mine\.txt|my-notes\.txt|new-name\.txt|old-name\.txt/);
+  const removed = runInProcess('edit', { FAKE_AGY_EDITS: JSON.stringify({ 'my-notes.txt': null }) }, { workspace }).result.changes;
+  assert.match(removed, /^-- my-notes\.txt/);
+});
+
+test('through MCP a failed task shows its error, and a running one shows its last step and log file', async () => {
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-mcp-'));
+  const env = { ...process.env, HOME: sandbox, USERPROFILE: sandbox, A2A_HOME: sandbox, A2A_LOGS_DIR: path.join(sandbox, 'logs'), AGY_BIN: FAKE_AGENT, FAKE_AGY_MODE: 'tool-then-quiet', CODEX_BIN: path.join(__dirname, `fake-codex${FAKE_EXT}`), FAKE_CODEX_MODE: 'provider-refusal' };
   const workspace = path.join(sandbox, 'ws');
   fs.mkdirSync(workspace);
-  execFileSync('git', ['-C', workspace, 'init', '-q']);
-  fs.writeFileSync(path.join(workspace, 'new-file.txt'), 'hi');
-  const script = `
-    const { runAgyTask } = require(${JSON.stringify(path.join(ROOT, 'src', 'dispatcher.js'))});
-    runAgyTask({ role: 'web-engineer', prompt: 'x', workspace: process.argv[1], onDone: (t) => console.log(JSON.stringify({ changes: t.changes })) });
-  `;
-  const out = execFileSync(process.execPath, ['-e', script, workspace], {
-    encoding: 'utf-8',
-    env: { ...process.env, A2A_LOGS_DIR: path.join(sandbox, 'logs'), AGY_BIN: FAKE_AGENT, FAKE_AGY_MODE: 'stream' }
-  });
-  assert.match(JSON.parse(out.trim().split('\n').pop()).changes, /new-file\.txt/);
+  const mcp = spawn(process.execPath, [path.join(ROOT, 'mcp-server.js')], { env, stdio: ['pipe', 'pipe', 'ignore'] });
+  let received = '';
+  mcp.stdout.on('data', (chunk) => (received += chunk));
+  const call = async (id, name, args) => {
+    mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }) + '\n');
+    return waitFor(() => {
+      const line = received.split('\n').slice(0, -1).find((entry) => JSON.parse(entry).id === id);
+      return line && JSON.parse(line).result;
+    });
+  };
+  const task = { role: 'code-reviewer', task_description: 'look', workspace_path: workspace, mode: 'plan' };
+  try {
+    const failed = await call(1, 'a2a_dispatch_to_antigravity', { ...task, account: 'codex' });
+    assert.strictEqual(failed.isError, true);
+    assert.match(failed.content[0].text, /Error: unexpected status 422 Unprocessable Entity/);
+
+    const started = await call(2, 'a2a_dispatch_to_antigravity', { ...task, is_async: true });
+    const taskId = /Task ID: (\S+)/.exec(started.content[0].text)[1];
+    let id = 3;
+    const status = await waitFor(async () => {
+      const current = JSON.parse((await call(id++, 'a2a_get_task_status', { task_id: taskId })).content[0].text);
+      return current.lastActivity ? current : null;
+    });
+    assert.strictEqual(status.status, 'running');
+    assert.strictEqual(status.lastActivity, '[tool] run_command: npm test');
+    assert.ok(Number.isInteger(status.silentSeconds));
+    assert.ok(fs.readFileSync(status.logFile, 'utf-8').includes(taskId));
+    await call(id, 'a2a_cancel_task', { task_id: taskId });
+  } finally {
+    mcp.kill('SIGKILL');
+  }
+});
+
+test('chosen tasks are removed from the history, running ones and token usage are kept', async () => {
+  const instance = await startInstance({ FAKE_AGY_MODE: 'stream' });
+  const remove = async (ids) => {
+    const res = await fetch(`${instance.base}/api/tasks`, { method: 'DELETE', headers: authed(), body: JSON.stringify({ ids }) });
+    return { status: res.status, body: await res.json() };
+  };
+  const listed = async () => (await (await fetch(`${instance.base}/api/tasks`)).json()).tasks.map((task) => task.id).sort();
+  const done = [];
+  for (let i = 0; i < 3; i++) done.push((await dispatch(instance)).body.taskId);
+  await waitFor(async () => (await Promise.all(done.map((id) => taskOf(instance, id)))).every((task) => task.status === 'completed'));
+  const running = 'a2a_1_running';
+  fs.writeFileSync(path.join(instance.logsDir, `${running}.log`), `Role: web-engineer\nStarted: ${new Date().toISOString()}\n`);
+  const usageBefore = fs.readFileSync(path.join(instance.logsDir, 'usage.jsonl'), 'utf-8');
+  fs.writeFileSync(path.join(instance.logsDir, `${done[0]}.cancelled`), '');
+
+  for (const ids of [undefined, [], 'a2a_x', ['../token'], [done[0], 5], Array(1001).fill('a2a_x')]) {
+    assert.strictEqual((await remove(ids)).status, 400, JSON.stringify(ids)?.slice(0, 40));
+  }
+  assert.strictEqual((await fetch(`${instance.base}/api/tasks`, { method: 'DELETE', headers: authed(), body: '{"ids": [' })).status, 400);
+  assert.strictEqual((await listed()).length, 4);
+
+  const { status, body } = await remove([done[0], done[1], done[1], running, 'a2a_unknown']);
+  assert.strictEqual(status, 200);
+  assert.deepStrictEqual(body, { removed: [done[0], done[1]], running: [running], missing: ['a2a_unknown'] });
+  assert.deepStrictEqual(await listed(), [running, done[2]].sort());
+  assert.deepStrictEqual(fs.readdirSync(instance.logsDir).filter((name) => name.includes(done[0]) || name.includes(done[1])), []);
+  assert.strictEqual(fs.readFileSync(path.join(instance.logsDir, 'usage.jsonl'), 'utf-8'), usageBefore);
+  assert.strictEqual((await fetch(`${instance.base}/tasks/${done[0]}`)).status, 404);
+  assert.strictEqual((await fetch(`${instance.base}/tasks/${done[2]}`)).status, 200);
+});
+
+test('a direct reply over REST, JSON-RPC and the CLI says why the task failed', async () => {
+  const instance = await startInstance({ FAKE_AGY_MODE: 'quota' });
+  const reason = /Resource has been exhausted \(check quota or rate limit, resets in 1h\)/;
+  const task = { role: 'web-engineer', prompt: 'do it', workspace: instance.workspace, mode: 'plan' };
+  const rest = await (await fetch(`${instance.base}/tasks/send`, { method: 'POST', headers: authed(), body: JSON.stringify(task) })).json();
+  assert.strictEqual(rest.status, 'failed');
+  assert.match(rest.error, reason);
+  const rpc = await instanceRpc(instance, 'message/send', task);
+  assert.strictEqual(rpc.result.status, 'failed');
+  assert.match(rpc.result.error, reason);
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-cli-run-'));
+  try {
+    const out = execFileSync(process.execPath, [path.join(ROOT, 'cli.js'), 'run', 'web-engineer', 'do it', '--workspace', instance.workspace, '--mode', 'plan'], {
+      encoding: 'utf-8',
+      env: { ...process.env, HOME: sandbox, USERPROFILE: sandbox, A2A_HOME: sandbox, A2A_LOGS_DIR: path.join(sandbox, 'logs'), AGY_BIN: FAKE_AGENT, FAKE_AGY_MODE: 'quota' }
+    });
+    assert.match(out, /Status: FAILED/);
+    assert.match(out, new RegExp(`^Error: .*${reason.source}`, 'm'));
+  } finally {
+    fs.rmSync(sandbox, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
 });
 
 test('conversation_id and model reject values that could act as flags', () => {

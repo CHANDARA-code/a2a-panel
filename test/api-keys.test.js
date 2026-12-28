@@ -125,7 +125,7 @@ after(() => {
 test('the service list names each provider, its engine and whether the key can be checked, with no secrets', async () => {
   const { services } = await (await fetch(`${main.base}/api/api-services`)).json();
   const byId = Object.fromEntries(services.map((s) => [s.id, s]));
-  for (const id of ['anthropic', 'deepseek', 'kimi', 'zai', 'zhipu', 'minimax', 'alibaba', 'openrouter', 'volcengine', 'custom-anthropic', 'openai', 'kimi-codex', 'groq', 'custom-openai']) assert.ok(byId[id], id);
+  for (const id of ['anthropic', 'deepseek', 'kimi', 'zai', 'zhipu', 'minimax', 'alibaba', 'openrouter', 'xai', 'volcengine', 'custom-anthropic', 'openai', 'kimi-codex', 'groq', 'custom-openai']) assert.ok(byId[id], id);
   assert.strictEqual(byId.deepseek.engine, 'claude');
   assert.strictEqual(byId.deepseek.baseUrl, 'https://api.deepseek.com/anthropic');
   assert.strictEqual(byId.openai.engine, 'codex');
@@ -166,6 +166,26 @@ test('a DeepSeek key account is checked, never sends its key back, and runs Clau
   assert.match(logged, /ARGV: .*--model deepseek-flash\[1m\]/);
   const log = await (await fetch(`${main.base}/api/tasks/${task.id}/log`)).text();
   assert.ok(!log.includes(GOOD_KEY));
+});
+
+test('Grok runs in Claude Code with only the tools xAI accepts, other services keep them all', async () => {
+  const created = await post('/api/accounts', { id: 'grok-new', apiKey: { service: 'xai', key: GOOD_KEY } });
+  assert.strictEqual(created.status, 201, JSON.stringify(created.body));
+  assert.strictEqual(created.body.account.model, 'grok-4.7');
+  assert.match(created.body.account.status.detail, /xAI \(Grok\) accepted the key/);
+  const byHand = await post('/api/accounts', { id: 'grok-old', model: 'grok-4.7', apiKey: { service: 'custom-anthropic', key: GOOD_KEY, baseUrl: 'https://api.x.ai/' } });
+  assert.strictEqual(byHand.status, 201, JSON.stringify(byHand.body));
+  const argsOf = async (account) => {
+    fs.writeFileSync(main.env.FAKE_ARGS_FILE, '');
+    assert.strictEqual((await runTask(account)).status, 'completed');
+    return fs.readFileSync(main.env.FAKE_ARGS_FILE, 'utf-8');
+  };
+  for (const id of ['grok-new', 'grok-old']) {
+    const logged = await argsOf(id);
+    assert.match(logged, /ANTHROPIC_BASE_URL: https:\/\/api\.x\.ai\n/);
+    assert.match(logged, /ARGV: .* --tools Bash,Read,Edit,Write,Glob,Grep,NotebookEdit,WebFetch,TodoWrite --effort/);
+  }
+  assert.doesNotMatch(await argsOf('deepseek-1'), /--tools/);
 });
 
 test('a rejected key shows as signed out until it is replaced, and sign-in is refused for key accounts', async () => {

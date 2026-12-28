@@ -123,6 +123,9 @@ case "$MODE" in
     echo '{"type":"turn.failed","error":{"message":"Codex syntax failure"}}'
     exit 1
     ;;
+  reconnect|provider-refusal|crash|silent-crash)
+    exec node "$(dirname "$0")/fake-codex.js" "$@"
+    ;;
   auth-expired)
     echo '{"type":"error","message":"Your access token could not be refreshed. Please log out and sign in again."}'
     exit 1

@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileCommand, isWindows } = require('./platform');
-const { getAgentCard, buildTaskPrompt, runAgyTask, cancelTask, isTaskProcessLive, readUsageTotals, LOGS_DIR, TASK_ID_PATTERN } = require('./dispatcher');
+const { getAgentCard, buildTaskPrompt, runAgyTask, cancelTask, isTaskProcessLive, activeTasks, readUsageTotals, LOGS_DIR, TASK_ID_PATTERN } = require('./dispatcher');
 const presets = require('./presets');
 const accounts = require('./accounts');
 const providers = require('./providers');
@@ -23,6 +23,8 @@ const HEAD_BYTES = 16000;
 const DETAIL_HEAD_BYTES = 80000;
 const TAIL_BYTES = 6000;
 const MAX_TASKS = 200;
+const MAX_REMOVED_TASKS = 1000;
+const TASK_FILE_TYPES = ['log', 'cancelled', 'pid', 'start', 'verify'];
 const MAX_PROMPT_LENGTH = 20000;
 const MAX_BODY_BYTES = 1024 * 1024;
 const LOG_SEPARATOR = '--------------------------------------------------';
@@ -227,6 +229,39 @@ function listTasks() {
     .filter(Boolean)
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
     .slice(0, MAX_TASKS);
+}
+
+function removeTasks(ids) {
+  const result = { removed: [], running: [], missing: [] };
+  for (const id of new Set(ids)) {
+    if (!fs.existsSync(path.join(LOGS_DIR, `${id}.log`))) {
+      result.missing.push(id);
+    } else if (parseLog(id).status === 'running') {
+      result.running.push(id);
+    } else {
+      for (const type of TASK_FILE_TYPES) fs.rmSync(path.join(LOGS_DIR, `${id}.${type}`), { force: true });
+      activeTasks.delete(id);
+      result.removed.push(id);
+    }
+  }
+  return result;
+}
+
+async function clearTasks(req, res) {
+  let ids;
+  try {
+    ({ ids } = await readJson(req));
+  } catch (err) {
+    return sendJson(res, 400, { error: err.message });
+  }
+  const valid = Array.isArray(ids) && ids.length > 0 && ids.length <= MAX_REMOVED_TASKS
+    && ids.every((id) => typeof id === 'string' && TASK_ID_PATTERN.test(id));
+  if (!valid) return sendJson(res, 400, { error: `ids must list 1 to ${MAX_REMOVED_TASKS} task ids` });
+  try {
+    return sendJson(res, 200, removeTasks(ids));
+  } catch (err) {
+    return sendJson(res, 500, { error: `Could not remove every task: ${err.message}` });
+  }
 }
 
 function recentWorkspaces(tasks) {
@@ -1278,6 +1313,11 @@ async function handle(req, res, pathname, { token }) {
 
   if (method === 'POST' && pathname === '/api/tasks') {
     await dispatch(req, res);
+    return true;
+  }
+
+  if (method === 'DELETE' && pathname === '/api/tasks') {
+    await clearTasks(req, res);
     return true;
   }
 

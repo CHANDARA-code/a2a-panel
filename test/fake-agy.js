@@ -137,6 +137,18 @@ function spawnStubbornChild() {
       process.stdout.write('line of agent output\n'.repeat(5000));
       process.exit(0);
       break;
+    case 'edit':
+      for (const [file, content] of Object.entries(JSON.parse(process.env.FAKE_AGY_EDITS))) {
+        if (content === null) fs.rmSync(file);
+        else fs.writeFileSync(file, content);
+      }
+      console.log('{"event":"result","result":{"status":"SUCCESS","response":"edited"}}');
+      process.exit(0);
+      break;
+    case 'tool-then-quiet':
+      console.log('{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"npm test"}}}}');
+      setTimeout(() => process.exit(0), 300000);
+      break;
     case 'echo-home':
       console.log(`HOME=${home}`);
       process.exit(0);

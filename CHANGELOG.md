@@ -4,6 +4,26 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.6.0-rc.2] - 2026-12-28
+
+### Added
+
+- Clear task history: tick tasks on the Tasks page, or select all that match the current filter and search, and remove them with their logs. Running tasks are kept, and so are token usage totals. `DELETE /api/tasks` does the same.
+- xAI (Grok) as an API key service. It runs with Claude Code and offers only the built-in tools xAI accepts, because xAI refuses a whole request when one tool definition has no `required` list. Accounts that reach `https://api.x.ai` through "Other Anthropic-compatible API" get the same tools.
+- `a2a_get_task_status` shows what a running task did last (`lastActivity`), how long it has been quiet (`silentSeconds`) and where its complete output is (`logFile`).
+
+### Fixed
+
+- A task whose agent stopped with an error code now says why, in the MCP result, the API, the CLI, Telegram and the panel. Before, the result was "(No output returned)" and the reason was dropped.
+- A Codex task that lost its connection for a moment, reconnected and finished is completed. Before, it was marked failed. Reconnects are now written to the task log.
+- Workspace changes list only what changed while the task ran. Before, edits that were already there were listed as if the agent had made them, even for a read-only review.
+- The Homebrew cask no longer triggers deprecation warnings in Homebrew 7.
+
+### Security
+
+- The panel is built with Vite 8.3.8, which fixes a critical hole in Vite's development server ([GHSA-p4f5-76q4-ffq7](https://github.com/advisories/GHSA-p4f5-76q4-ffq7)). Only people who run the panel's development server from source were affected; the released packages do not contain Vite.
+- The desktop app uses serde_json 1.0.157, which fixes three published problems, one of them a crash on crafted JSON ([RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650), [RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649), [RUSTSEC-2026-0659](https://rustsec.org/advisories/RUSTSEC-2026-0659)).
+
 ## [0.6.0-rc.1] - 2026-12-05
 
 ### Added
@@ -166,7 +186,10 @@ First release on npm.
 - Task logs show each tool call with its argument, failed tool steps, and actions `agy` denied.
 - `GET /tasks/:id` and JSON-RPC `tasks/get` return usage, verification, conversation id and changes for async tasks.
 
-[Unreleased]: https://github.com/CHANDARA-code/a2a-panel/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/CHANDARA-code/a2a-panel/compare/v0.6.0-rc.2...HEAD
+[0.6.0-rc.2]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.6.0-rc.2
+[0.6.0-rc.1]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.6.0-rc.1
+[0.5.2]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.5.2
 [0.5.1]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.5.1
 [0.5.0]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.5.0
 [0.4.0]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.4.0

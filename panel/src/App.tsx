@@ -195,6 +195,18 @@ function Panel() {
     }
   };
 
+  const removeTasks = async (ids: string[]) => {
+    try {
+      const { removed, running } = await api.removeTasks(ids);
+      const done = `Removed ${removed.length} ${removed.length === 1 ? "task" : "tasks"}`;
+      if (running.length) message.warning(`${done}. Kept ${running.length} still running.`);
+      else message.success(done);
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : "Remove failed");
+    }
+    await refreshTasks();
+  };
+
   const openComposer = (initial?: Partial<DispatchInput>) => {
     setComposerInitial(initial);
     setComposerOpen(true);
@@ -391,6 +403,7 @@ function Panel() {
                 cancelling={cancelling}
                 onOpen={(task) => setSelectedId(task.id)}
                 onCancel={cancelTask}
+                onRemove={removeTasks}
               />
             </>
           )}

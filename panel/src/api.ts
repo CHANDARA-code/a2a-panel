@@ -22,6 +22,12 @@ export interface Task {
   provider?: string | null;
 }
 
+export interface RemovedTasks {
+  removed: string[];
+  running: string[];
+  missing: string[];
+}
+
 export interface Role {
   id: string;
   name: string;
@@ -567,6 +573,7 @@ export const api = {
     request<{ bot: string; chats: TelegramChat[] }>("/api/telegram/discover", { method: "POST", body: JSON.stringify({ token }) }),
   dispatch: (input: DispatchInput) =>
     request<{ taskId: string }>("/api/tasks", { method: "POST", body: JSON.stringify(input) }),
+  removeTasks: (ids: string[]) => request<RemovedTasks>("/api/tasks", { method: "DELETE", body: JSON.stringify({ ids }) }),
   cancel: (id: string) => request<{ id: string; status: string }>(`/api/tasks/${id}/cancel`, { method: "POST" }),
   presets: () => request<PresetsResponse>("/api/presets"),
   preset: (id: string) => request<{ preset: Preset }>(`/api/presets/${id}`).then((r) => r.preset),
