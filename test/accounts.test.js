@@ -861,13 +861,13 @@ test('on Windows a failed process lookup is tried again and never means that not
 
 test('on Windows a tree that seems to contain a2a-panel itself is stopped one process at a time', () => {
   const out = onFakeWindows(`
-    lookups = [[[900001, 1], [900002, 900001], [process.pid, 900001]]];
-    Object.defineProperty(process, 'ppid', { value: 900001 });
+    const parent = process.ppid;
+    lookups = [[[parent, 1], [900002, parent], [process.pid, parent]]];
     alive.add(900002).add(process.pid);
-    killProcessTree(900001, 'SIGKILL');
-    console.log(stopped.join(', '));
+    killProcessTree(parent, 'SIGKILL');
+    console.log(stopped.join(', ').replace(String(parent), 'parent'));
   `);
-  assert.strictEqual(out, '/PID 900001 /F, /PID 900002 /F');
+  assert.strictEqual(out, '/PID parent /F, /PID 900002 /F');
 });
 
 test('a built-in account keeps every status update, not only the first', () => {
