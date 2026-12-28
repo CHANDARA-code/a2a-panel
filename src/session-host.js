@@ -32,12 +32,14 @@ const MAX_REQUEST_BYTES = 2 * 1024 * 1024;
 const QUIET_MS = Number(process.env.A2A_SESSION_QUIET_MS) || 4000;
 const BUSY_MS = 1500;
 const START_FALLBACK_MS = Number(process.env.A2A_SESSION_START_MS) || 15000;
+const HOOK_GRACE_MS = 3000;
 const SAVE_SCREENS_MS = 30000;
 const IDLE_EXIT_MS = Number(process.env.A2A_SESSION_IDLE_EXIT_MS) || 5 * 60 * 1000;
 const AUTONOMY_ORDER = ['plan', 'ask', 'auto'];
 const ESTIMATE_LINES = 60;
 const CHOICE_ANSWER = '"%s" shows a question with choices, so your text was not sent: Enter could pick an answer for you. Open the screen and choose there.';
 const READY = new Set(['idle', 'done', 'error']);
+const hasHooks = (info) => info.kind === 'claude' && !info.host;
 
 class HostError extends Error {
   constructor(message, code = 400) {
@@ -186,6 +188,7 @@ class SessionHost {
     const text = message === undefined ? '' : oneLine(message, 300);
     if (info.state === state && info.message === text && info.estimated === estimated) return;
     info.state = state;
+    if (READY.has(state)) session.ready = true;
     info.message = text;
     info.estimated = estimated;
     info.updatedAt = now();
@@ -293,6 +296,8 @@ class SessionHost {
     session.launchedAt = Date.now();
     session.reported = false;
     session.programStatus = false;
+    session.statusTimer = null;
+    session.ready = false;
     session.turnOpen = false;
     const terminal = new SessionTerminal({
       command, cwd, env, cols: info.cols, rows: info.rows, restore,
@@ -416,17 +421,19 @@ class SessionHost {
     const terminal = this.live(session);
     const clean = this.checkText(text);
     audit('send', { session: session.info.id, source, characters: clean.length });
-    if (session.info.state === 'starting') {
+    const later = () => {
       session.queue.push({ id: crypto.randomUUID(), text: clean, from: null, state: 'queued' });
       this.changed();
       return { ok: true };
-    }
+    };
+    if (session.info.state === 'starting') return later();
     if (await this.asksChoice(session)) {
       if (!/^[0-9yn]$/i.test(clean)) throw new HostError(CHOICE_ANSWER.replace('%s', session.info.name), 409);
       terminal.write(clean);
       this.setState(session, 'working', { estimated: true });
       return { ok: true };
     }
+    if (hasHooks(session.info) && !session.ready) return later();
     if (!(await this.deliver(session, clean))) throw new HostError(CHOICE_ANSWER.replace('%s', session.info.name), 409);
     return { ok: true };
   }
@@ -618,11 +625,35 @@ class SessionHost {
     return { ok: true };
   }
 
+  holdStatus(session, status) {
+    session.heldStatus = status;
+    if (session.statusTimer) return;
+    const { terminal } = session;
+    const timer = setTimeout(() => {
+      if (session.statusTimer !== timer) return;
+      session.statusTimer = null;
+      if (session.terminal !== terminal || session.reported) return;
+      session.programStatus = true;
+      this.guard(session, this.programStatus(session, session.heldStatus));
+    }, HOOK_GRACE_MS);
+    session.statusTimer = timer;
+  }
+
   async programStatus(session, status) {
     if (status.id || session.reported) return;
-    session.programStatus = true;
-    if (status.state === 'clear') this.setState(session, 'idle');
-    else if (status.state === 'done' || status.state === 'error') {
+    if (!hasHooks(session.info)) session.programStatus = true;
+    if (!session.programStatus) {
+      if (status.state !== 'blocked') {
+        this.holdStatus(session, status);
+        return;
+      }
+      clearTimeout(session.statusTimer);
+      session.statusTimer = null;
+    }
+    if (status.state === 'clear') {
+      this.setState(session, 'idle');
+      this.pump(session);
+    } else if (status.state === 'done' || status.state === 'error') {
       const text = session.info.kind === 'shell' ? '' : await session.terminal.text(ESTIMATE_LINES);
       this.finishTurn(session, text, { state: status.state, message: status.message });
     } else {
@@ -644,8 +675,8 @@ class SessionHost {
 
   async estimate(session, at) {
     const { info, terminal } = session;
-    if (info.kind === 'shell' || session.programStatus) return;
-    const reports = info.kind === 'claude' && !info.host;
+    if (info.kind === 'shell' || (session.programStatus && !session.reported)) return;
+    const reports = hasHooks(info);
     const enough = reports ? QUIET_MS * 2 : QUIET_MS;
     const quiet = at - session.lastOutputAt > enough;
     if (info.state === 'starting') {
@@ -655,7 +686,7 @@ class SessionHost {
       if (session.terminal !== terminal) return;
       if (asks) {
         if (info.state === 'starting') this.setState(session, 'blocked', { message: 'Has a question before it can start. Open the screen to answer it.', estimated: true });
-      } else if (!reports && info.state === 'starting') {
+      } else if ((!reports || (late && quiet && session.lastOutputAt)) && info.state === 'starting') {
         this.setState(session, 'idle', { estimated: true });
         this.pump(session);
       }

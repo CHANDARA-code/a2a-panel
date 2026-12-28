@@ -87,7 +87,7 @@ function fakeTerminal(session) {
 function addSession(host, name, values = {}) {
   const session = {
     info: { id: `s_${name.padEnd(6, '0')}`, name, kind: 'claude', account: 'claude', workspace, host: null, autonomy: 'ask', state: 'idle', estimated: false, message: '', lastAnswer: '', allowAgentInput: true, ...values },
-    queue: [], current: null, attached: new Set(), lastOutputAt: Date.now() - 60000, turnOpen: false
+    queue: [], current: null, attached: new Set(), lastOutputAt: Date.now() - 60000, turnOpen: false, ready: !['starting', 'blocked'].includes(values.state)
   };
   session.terminal = fakeTerminal(session);
   host.sessions.set(session.info.id, session);
@@ -155,6 +155,44 @@ test('a quiet Claude screen ends a slash command, never a task from another sess
   host.report({ id: worker.info.id, event: 'Stop', payload: { last_assistant_message: 'real \x1b[31manswer\x07' } });
   const result = await host.wait({ messageId, timeoutMs: 1000 }, waitingClient());
   assert.deepStrictEqual([result.state, result.answer], ['answered', 'real [31manswer']);
+});
+
+test('text waits until Claude is really ready, also when its terminal says "idle" earlier', async () => {
+  const host = fakeHost();
+  const session = addSession(host, 'early', { state: 'starting' });
+  const { id } = session.info;
+  await host.programStatus(session, { id: '', state: 'working', message: '' });
+  await host.programStatus(session, { id: '', state: 'blocked', kind: 'question', message: '' });
+  assert.deepStrictEqual([session.info.state, session.info.message, session.statusTimer], ['blocked', 'Needs your answer', null]);
+  host.input({ id, data: '\r' }, 'panel');
+  await host.programStatus(session, { id: '', state: 'idle', message: '' });
+  assert.strictEqual(session.info.state, 'working');
+  await host.send({ id, text: 'first message' }, 'panel');
+  await sleep(100);
+  assert.deepStrictEqual([session.typed.length, session.queue.length], [0, 1]);
+  host.report({ id, event: 'SessionStart', payload: { source: 'startup' } });
+  await waitFor(() => session.typed.length);
+  assert.deepStrictEqual([session.typed, session.queue.length], [['first message'], 0]);
+  await host.programStatus(session, { id: '', state: 'idle', message: '' });
+  assert.strictEqual(session.info.state, 'working');
+
+  const noHooks = addSession(host, 'nohook', { state: 'starting' });
+  await host.send({ id: noHooks.info.id, text: 'hello' }, 'panel');
+  await host.programStatus(noHooks, { id: '', state: 'working', message: '' });
+  await host.programStatus(noHooks, { id: '', state: 'clear', message: '' });
+  await sleep(500);
+  assert.strictEqual(noHooks.info.state, 'starting');
+  await waitFor(() => noHooks.typed.length);
+  assert.deepStrictEqual(noHooks.typed, ['hello']);
+  await host.programStatus(noHooks, { id: '', state: 'done', message: 'ready' });
+  assert.deepStrictEqual([noHooks.info.state, noHooks.info.message], ['done', 'ready']);
+
+  const silent = addSession(host, 'silent', { state: 'starting' });
+  silent.launchedAt = Date.now();
+  await host.estimate(silent, Date.now() + 1000);
+  assert.strictEqual(silent.info.state, 'starting');
+  await host.estimate(silent, Date.now() + 16000);
+  assert.strictEqual(silent.info.state, 'idle');
 });
 
 test('starting a session checks the first message first, labels it, and keeps control characters out', { skip: IS_WIN }, async (t) => {
