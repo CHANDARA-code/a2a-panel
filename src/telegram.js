@@ -547,7 +547,13 @@ function handleMessage(message, cfg) {
   return replyThread.run({ threadId: message.is_topic_message ? message.message_thread_id : undefined }, () => receive(message, cfg));
 }
 
+function isForAnotherBot(message) {
+  const command = String(message.text || '').trim().match(/^\/[a-z_]+@(\w+)/i);
+  return Boolean(command && status.bot && command[1].toLowerCase() !== status.bot.toLowerCase());
+}
+
 async function receive(message, cfg) {
+  if (isForAnotherBot(message)) return;
   if (!isAllowed(message.chat, message.from, cfg)) {
     setStatus({ ignored: status.ignored + 1 });
     return;
@@ -563,7 +569,6 @@ async function receive(message, cfg) {
   if (!text) return;
   const command = text.match(/^\/([a-z_]+)(?:@(\w+))?(?:\s+([\s\S]*))?$/i);
   if (!command) return queueForLeader(text, message);
-  if (command[2] && status.bot && command[2].toLowerCase() !== status.bot.toLowerCase()) return;
   try {
     await runCommand(command[1].toLowerCase(), (command[3] || '').trim(), cfg, message);
   } catch (err) {

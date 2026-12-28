@@ -3,7 +3,16 @@ const fs = require('fs');
 const path = require('path');
 const { DATA_DIR } = require('./config');
 
-const SESSIONS_DIR = process.env.A2A_SESSIONS_DIR || path.join(DATA_DIR, 'sessions');
+function realFolder(folder) {
+  try {
+    return fs.realpathSync(folder);
+  } catch (err) {
+    const parent = path.dirname(folder);
+    return parent === folder ? folder : path.join(realFolder(parent), path.basename(folder));
+  }
+}
+
+const SESSIONS_DIR = realFolder(path.resolve(process.env.A2A_SESSIONS_DIR || path.join(DATA_DIR, 'sessions')));
 const PROTOCOL = 1;
 const MAX_SOCKET_PATH = 100;
 

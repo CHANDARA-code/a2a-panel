@@ -69,7 +69,8 @@ You get a message when a session finishes, fails or waits for you. While termina
 What protects you:
 
 - 5 wrong codes block unlocking for 15 minutes, then for 1, 4 and 24 hours. A code works only once.
-- A button under an old screen presses nothing. It shows the current screen first, so you never answer a question you have not seen.
+- A button under an old screen presses nothing. It shows the current screen first, so you never answer a question you have not seen. Enter, y, n and the digits are also refused when a new question or a new line in a shell appeared since your screen was updated.
+- Text in the topic of a deleted session goes nowhere, and a name that two open sessions share is refused. Text outside the topics goes to your team leader, unless you chose a session with `/use`.
 - A message that arrives more than 2 minutes late, for example because the computer was asleep, is not typed.
 - Known kinds of keys and passwords are hidden before text is sent. This cannot catch everything, so do not print secrets in a session you watch from Telegram.
 - Lost your phone? Press **Lock now** or **Remove code** in the panel, and end the Telegram sessions you do not know.

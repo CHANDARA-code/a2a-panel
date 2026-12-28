@@ -61,11 +61,12 @@ Leader plans are untrusted text: a leader model reads repository content that co
 
 ## Terminal sessions
 
-- A session is a real terminal with your user's permissions. The panel token opens it: every `/api/sessions` request needs the token, `GET` included. See "Not safe on a shared machine" below.
+- A session is a real terminal with your user's permissions. The panel token opens it: every `/api/sessions` request needs the token, `GET` included. The live event stream of the panel (`GET /api/events`) needs no token, like the task list: other programs on this computer can read the names, goals, folders, status and the start of the latest answer of your sessions there, but not their screens, and they cannot type. See "Not safe on a shared machine" below.
 - The background process that owns the terminals listens on a Unix socket with mode `0600` in a `0700` folder. It opens no network port.
-- Tasks between sessions are untrusted text. They carry the name of the sender, can be passed on at most 3 times, and are limited to 30 in 10 minutes per session. Agents cannot type into shells or SSH sessions unless you allow it for that session, and cannot start sessions with more freedom than their own. A session that runs without asking can still act on such a task, so use "Do it without asking" only for work you would let run alone.
+- Tasks between sessions are untrusted text. They carry the name of the sender, can be passed on at most 3 times, and are limited to 30 in 10 minutes per session. Agents cannot type into shells or SSH sessions unless you allow it for that session, and cannot start sessions with more freedom than their own; a request from outside a session can never start one that works without asking. A session that runs without asking can still act on such a task, so use "Do it without asking" only for work you would let run alone.
 - Control characters are removed from messages before they are typed, so a text cannot contain terminal commands of its own. No message is typed into an open question.
 - SSH sessions use your own `ssh` and its settings, including host key checks. No passwords are stored, and addresses that look like options are refused.
+- The background process does not take over the sign-in values of the account that started it, so a shell session never contains the key of another account.
 - Saved screens can contain what you typed or printed. They are stored with mode `0600` and removed when you delete the session.
 
 **From Telegram**
@@ -74,7 +75,7 @@ Leader plans are untrusted text: a leader model reads repository content that co
 - A code works once. 5 wrong codes block unlocking for 15 minutes, then 1, 4 and 24 hours. Control closes after 30 minutes without use and when the server restarts.
 - This protects against a stolen Telegram account. It does not protect against someone who already controls the computer, or who has both your Telegram account and your authenticator app.
 - Bot chats are not end-to-end encrypted. Known kinds of secrets are hidden before sending, but this cannot catch all of them.
-- `session-audit.jsonl` (mode `0600`) records starts, stops, unlocks, wrong codes and remote input, without the text.
+- `session-audit.jsonl` (mode `0600`) records starts, stops, unlocks, wrong codes, messages and keys pressed in Telegram, without the text. Keys typed in the panel or in your own terminal are not recorded.
 
 `src/vendor/xterm` contains unmodified builds of `@xterm/headless` 6.0.0 and `@xterm/addon-serialize` 0.14.0 (MIT), so installing a2a-panel still downloads no dependencies.
 

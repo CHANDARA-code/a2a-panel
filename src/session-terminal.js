@@ -11,6 +11,7 @@ const STATUS_STATES = new Set(['idle', 'working', 'done', 'blocked', 'error', 'c
 const STATUS_KINDS = new Set(['permission', 'question', 'auth']);
 const STATUS_MAX_LENGTH = 4096;
 const STATUS_MAX_MESSAGE = 2732;
+const MAX_WAITING_OUTPUT = 4 * 1024 * 1024;
 const CHOICE_LINES = 24;
 const CURSOR_LINE = /^[\s│|]*[❯›▸>](?:\s|$)/;
 const CHOICE_START = /^[\s│|]*[❯›▸>]\s*\d+[.)]\s/;
@@ -98,7 +99,7 @@ function cleanTyped(text) {
 }
 
 class SessionTerminal {
-  constructor({ command, cwd, env, cols = 100, rows = 32, restore = '', onData, onExit, onStatus }) {
+  constructor({ command, cwd, env, cols = 100, rows = 32, restore = '', onData, onExit, onStatus, onPid }) {
     this.cols = cols;
     this.rows = rows;
     this.tty = null;
@@ -107,6 +108,8 @@ class SessionTerminal {
     this.exitCode = null;
     this.onData = onData || (() => {});
     this.onExit = onExit || (() => {});
+    this.onPid = onPid || (() => {});
+    this.waitingOutput = 0;
     this.screen = new Terminal({ cols, rows, scrollback: SCROLLBACK_LINES, allowProposedApi: true });
     this.serializer = new SerializeAddon();
     this.screen.loadAddon(this.serializer);
@@ -123,7 +126,14 @@ class SessionTerminal {
     this.screen.onData((data) => this.write(data));
     const decoder = new StringDecoder('utf8');
     const receive = (text) => {
-      if (text) this.screen.write(text, () => this.onData(text));
+      if (!text) return;
+      this.waitingOutput += text.length;
+      if (this.waitingOutput > MAX_WAITING_OUTPUT) this.child.stdout.pause();
+      this.screen.write(text, () => {
+        this.waitingOutput -= text.length;
+        if (this.waitingOutput < MAX_WAITING_OUTPUT / 2 && this.child.stdout.isPaused()) this.child.stdout.resume();
+        this.onData(text);
+      });
     };
     this.child.stdout.on('data', (chunk) => receive(decoder.write(chunk)));
     this.child.stderr.on('data', (chunk) => receive(chunk.toString('utf-8').replace(/\r?\n/g, '\r\n')));
@@ -148,7 +158,10 @@ class SessionTerminal {
   readControl(line) {
     const [name, value] = line.split(' ');
     if (name === 'tty' && /^\/dev\/[\w/]+$/.test(value || '')) this.tty = value;
-    if (name === 'pid' && /^\d+$/.test(value || '')) this.pid = Number(value);
+    if (name === 'pid' && /^\d+$/.test(value || '')) {
+      this.pid = Number(value);
+      this.onPid(this.pid);
+    }
     if (name === 'exit') {
       this.exitCode = Number(value);
       this.child.stdin.end();

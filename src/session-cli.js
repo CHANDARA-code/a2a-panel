@@ -41,10 +41,10 @@ async function report([id, event, inline]) {
     const payload = JSON.parse(inline || (await readInput()) || '{}');
     const connection = await require('./session-client').connect({ start: false });
     if (connection) {
-      const { session_id, tool_name, notification_type, message, last_assistant_message, error, error_details } = payload;
+      const { session_id, source, tool_name, notification_type, message, last_assistant_message, error, error_details } = payload;
       const short = event === 'codex'
         ? { type: payload.type, 'thread-id': payload['thread-id'], 'last-assistant-message': payload['last-assistant-message'] }
-        : { session_id, tool_name, notification_type, message, last_assistant_message, error, error_details };
+        : { session_id, source, tool_name, notification_type, message, last_assistant_message, error, error_details };
       await connection.request('report', { id, event, payload: short });
       connection.close();
     }
@@ -68,12 +68,12 @@ async function openSession(client, id) {
   connection.on('close', () => leave('The session host stopped.'));
   const snapshot = await connection.request('attach', { id: session.id });
   if (!snapshot.live) throw new Error(`"${session.name}" is stopped. Resume it with: a2a-panel session resume "${session.name}"`);
+  process.stdin.setEncoding('utf8');
   process.stdin.setRawMode(true);
   process.stdout.write(`\x1b[2J\x1b[H${snapshot.data}`);
   await size();
   process.stdout.on('resize', size);
-  process.stdin.on('data', (chunk) => {
-    const data = chunk.toString('utf-8');
+  process.stdin.on('data', (data) => {
     if (data === LEAVE_KEY) leave(`"${session.name}" keeps running.`);
     else connection.request('input', { id: session.id, data, source: 'cli' }).catch(() => {});
   });
@@ -125,6 +125,9 @@ async function command(name, args) {
 async function main([name, ...args]) {
   if (name === 'report') return report(args);
   if (name === 'host') {
+    const { audit } = require('./session-audit');
+    process.on('uncaughtException', (err) => audit('internal-error', { error: String((err && err.stack) || err).slice(0, 2000) }));
+    process.on('unhandledRejection', (err) => audit('internal-error', { error: String((err && err.stack) || err).slice(0, 2000) }));
     try {
       const host = await require('./session-host').run();
       if (!host) process.exit(0);

@@ -38,7 +38,7 @@ The rules in the agent's own settings always apply too. If you allowed every com
 | Finished | It answered and you have not looked yet |
 | Idle | Ready for the next message |
 | Failed | The agent reported an error |
-| Stopped | The program ended. **Resume** continues the same conversation; a shell starts again in the same folder |
+| Stopped | The program ended. **Resume** continues the same conversation in Claude Code and Codex on this computer. Shells and agents on SSH computers start again in the same folder. An Antigravity session on this computer cannot be resumed; start a new one |
 
 Claude Code reports its status through hooks that a2a-panel adds to that session only; your own settings stay as they are. Codex reports finished answers. Antigravity, and any other program that supports it, reports through [OSC 7501](https://www.superlogical.com/rex/docs/build/program-status). In all other cases, and for agents on SSH computers without that support, a2a-panel estimates the status from how long the screen has been quiet, and says so.
 
@@ -65,7 +65,8 @@ The rules:
 - The other agent sees who sent it: `[Task from session "api", written by another agent]`.
 - A task can be passed on at most 3 times, a circle of sessions waiting for each other is refused, and one session can send at most 30 tasks in 10 minutes.
 - Agents cannot type into shells and SSH sessions until you turn on **Let agents type here** for that session.
-- An agent cannot start a session with more freedom than its own, and cannot start shells or SSH sessions.
+- An agent cannot start a session with more freedom than its own, and cannot start shells or SSH sessions. Only you can start a session that works without asking when the request comes from outside a session.
+- When you clear the conversation of an agent, the task it was working on is reported as failed to the session that sent it.
 
 A task from another session is text written by a program. The receiving agent is told to treat it like a request from a colleague, not like permission from you.
 
@@ -84,8 +85,8 @@ See [Telegram remote control](telegram.md#terminal-sessions).
 
 ## Limits and files
 
-At most 20 sessions run at the same time (`A2A_MAX_SESSIONS`, or Settings). Everything is stored in `sessions/` in the data folder, readable only by you: the list, the last screen of each session, notes and SSH computers. `session-audit.jsonl` records who started, stopped, unlocked or typed into a session, and when, but not the text.
+At most 20 sessions run at the same time (`A2A_MAX_SESSIONS`, or Settings). Everything is stored in `sessions/` in the data folder, readable only by you: the list, the last screen of each session, notes and SSH computers. `session-audit.jsonl` records who started, stopped, unlocked or sent text to a session, and when, but not the text. Single keys are recorded only when they come from Telegram.
 
-A small background process owns the terminals. It starts with the first session and ends by itself. After a restart of the computer all sessions are listed as stopped; nothing starts by itself.
+A small background process owns the terminals. It starts with the first session and ends by itself. After a restart of the computer all sessions are listed as stopped; nothing starts by itself. If this process ever crashes, the next one ends the programs that were left running and lists their sessions as stopped.
 
 [Back to the README](../README.md)

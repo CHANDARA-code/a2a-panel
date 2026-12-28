@@ -12,8 +12,8 @@ const PATTERNS = [
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
   /\b\d{8,12}:[A-Za-z0-9_-]{30,}/g
 ];
-const NAMED = /\b([\w.-]*(?:passw(?:or)?d|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)[\w.-]*)(["']?\s*[=:]\s*["']?)([^\s"',;]{6,})/gi;
-const URL_LOGIN = /(\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:)([^\s@/]+)(@)/gi;
+const NAMED = /([\w.-]{0,64}(?:passw(?:or)?d|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)[\w.-]{0,64})(["']?\s{0,8}[=:]\s{0,8}["']?)([^\s"',;]{6,})/gi;
+const URL_LOGIN = /(\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s:/@]{1,256}:)([^\s@/]{1,1024})(@)/gi;
 const HIDDEN = '•••hidden•••';
 
 function hideSecrets(text) {

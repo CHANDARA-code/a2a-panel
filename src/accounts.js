@@ -346,6 +346,29 @@ function accountEnv(account, baseEnv = process.env) {
     if (!key) throw new AccountError(`Account "${account.id}" has no API key saved`, 400);
     apiServices.taskEnv(account, key, env);
   }
+  if (!account.system) {
+    const changed = Object.keys(env).filter((name) => env[name] !== baseEnv[name] && name !== 'A2A_ACCOUNT_VARS');
+    env.A2A_ACCOUNT_VARS = [...new Set([...String(baseEnv.A2A_ACCOUNT_VARS || '').split(',').filter(Boolean), ...changed])].join(',');
+  }
+  return env;
+}
+
+function withoutAccount(baseEnv = process.env) {
+  const env = { ...baseEnv };
+  const real = (folder) => {
+    try {
+      return fs.realpathSync(folder);
+    } catch (err) {
+      return path.resolve(folder);
+    }
+  };
+  const accountsRoot = real(getAccountsDir()) + path.sep;
+  const own = new Set(String(env.A2A_ACCOUNT_VARS || '').split(',').filter(Boolean));
+  for (const name of ['HOME', 'USERPROFILE', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME']) {
+    if (env[name] && real(env[name]).startsWith(accountsRoot)) own.add(name);
+  }
+  for (const name of [...own, 'A2A_ACCOUNT_VARS']) delete env[name];
+  for (const name of ['HOME', 'USERPROFILE']) if (own.has(name)) env[name] = os.userInfo().homedir;
   return env;
 }
 
@@ -1039,6 +1062,7 @@ module.exports = {
   accountEnv,
   listModels,
   accountOverrides,
+  withoutAccount,
   checkAccount,
   markSignedOut,
   ensureAgyHome,

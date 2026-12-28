@@ -4,7 +4,7 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 const { DATA_DIR, PACKAGE_ROOT } = require('./config');
-const { replaceFile } = require('./platform');
+const { replaceFile, processStart } = require('./platform');
 const { MODEL_PATTERN } = require('./providers');
 const settings = require('./settings');
 const { audit } = require('./session-audit');
@@ -47,7 +47,8 @@ class HostError extends Error {
 }
 
 const now = () => new Date().toISOString();
-const oneLine = (text, max) => String(text || '').replace(/\s+/g, ' ').trim().slice(0, max);
+const oneLine = (text, max) => String(text || '').replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, ' ').trim().slice(0, max);
+const plainText = (text) => String(text || '').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '');
 const maxLive = () => settings.get('A2A_MAX_SESSIONS');
 
 function readJson(file, fallback) {
@@ -64,6 +65,31 @@ function writePrivate(file, text) {
   replaceFile(temp, file);
 }
 
+function tryWritePrivate(file, text) {
+  try {
+    writePrivate(file, text);
+    return true;
+  } catch (err) {
+    audit('write-failed', { file: path.basename(file), error: err.code || err.message });
+    return false;
+  }
+}
+
+function endLeftOver({ id, pid, pidStart }) {
+  const end = (signal) => {
+    if (!Number.isInteger(pid) || pid < 2 || !pidStart || processStart(pid) !== pidStart) return false;
+    for (const target of [-pid, pid]) {
+      try {
+        process.kill(target, signal);
+      } catch (err) {}
+    }
+    return true;
+  };
+  if (!end('SIGHUP')) return;
+  audit('left-over-ended', { session: id });
+  setTimeout(() => end('SIGKILL'), STOP_GRACE_MS).unref();
+}
+
 function requiredName(value) {
   const name = oneLine(value, 60);
   if (!name) throw new HostError('Give the session a name');
@@ -77,17 +103,18 @@ class SessionHost {
     this.sessions = new Map();
     this.messages = new Map();
     this.clients = new Set();
-    this.waitingOn = new Map();
     this.sentAt = new Map();
     this.notes = readJson(NOTES_FILE, []);
     this.hosts = readJson(HOSTS_FILE, []);
     if (!Array.isArray(this.notes)) this.notes = [];
     if (!Array.isArray(this.hosts)) this.hosts = [];
-    for (const saved of readJson(STATE_FILE, [])) {
+    const savedSessions = readJson(STATE_FILE, []);
+    for (const saved of Array.isArray(savedSessions) ? savedSessions : []) {
       if (!saved || !SESSION_ID.test(saved.id || '')) continue;
       const wasLive = saved.state !== 'stopped';
+      if (wasLive) endLeftOver(saved);
       this.sessions.set(saved.id, {
-        info: { ...saved, state: 'stopped', estimated: false, message: wasLive ? 'Stopped when the computer or the session host restarted' : saved.message, stoppedAt: saved.stoppedAt || now() },
+        info: { ...saved, pid: null, pidStart: null, state: 'stopped', estimated: false, message: wasLive ? 'Stopped when the computer or the session host restarted' : saved.message, stoppedAt: saved.stoppedAt || now() },
         terminal: null, queue: [], current: null, attached: new Set()
       });
     }
@@ -118,6 +145,8 @@ class SessionHost {
     return {
       ...info,
       target: undefined,
+      pid: undefined,
+      pidStart: undefined,
       queued: session.queue.length,
       resumable: info.state === 'stopped' && (info.kind === 'shell' || Boolean(info.host) || CONVERSATION_ID.test(info.conversationId || ''))
     };
@@ -130,7 +159,7 @@ class SessionHost {
   save() {
     clearTimeout(this.saveTimer);
     this.saveTimer = null;
-    writePrivate(STATE_FILE, JSON.stringify([...this.sessions.values()].map((s) => s.info), null, 2));
+    tryWritePrivate(STATE_FILE, JSON.stringify([...this.sessions.values()].map((s) => s.info), null, 2));
   }
 
   changed() {
@@ -172,12 +201,14 @@ class SessionHost {
     if (!AUTONOMY.includes(autonomy)) throw new HostError('Choose ask, plan or auto for what the agent may do');
     if (input.model && !MODEL_PATTERN.test(input.model)) throw new HostError('The model name has characters that are not allowed');
     if (source === 'session') this.checkAgentStart(input, kind, autonomy);
+    const prompt = input.prompt ? this.checkText(input.prompt) : '';
+    if (prompt && source === 'session') this.nextHop(input.from ? this.get(input.from) : null);
     this.checkLimit();
     const id = `s_${Date.now().toString(36)}${crypto.randomBytes(3).toString('hex')}`;
     const info = {
       id, name: requiredName(input.name || `${kind} ${this.sessions.size + 1}`), kind, account: null, workspace: '', host: null, target: null,
       goal: oneLine(input.goal, 300), autonomy, model: input.model || null, state: 'starting', estimated: false, message: '', lastAnswer: '',
-      allowAgentInput: false, exitCode: null, cols: 100, rows: 32, conversationId: null,
+      allowAgentInput: false, exitCode: null, cols: 100, rows: 32, conversationId: null, pid: null, pidStart: null,
       createdAt: now(), startedAt: null, updatedAt: now(), stoppedAt: null
     };
     if (input.host) {
@@ -190,6 +221,7 @@ class SessionHost {
     } else {
       const raw = String(input.workspace || os.homedir()).trim();
       info.workspace = path.resolve(raw === '~' || raw.startsWith('~/') ? path.join(os.homedir(), raw.slice(1)) : raw);
+      if (/[\u0000-\u001f\u007f-\u009f]/.test(raw)) throw new HostError('The folder has characters that are not allowed');
       if (!path.isAbsolute(raw) && !raw.startsWith('~')) throw new HostError('Give the full path of the folder');
       if (!fs.existsSync(info.workspace) || !fs.statSync(info.workspace).isDirectory()) throw new HostError(`This folder does not exist: ${info.workspace}`);
     }
@@ -210,14 +242,18 @@ class SessionHost {
       throw err instanceof HostError ? err : new HostError(err.message);
     }
     audit('start', { session: id, kind, host: info.host, account: info.account, autonomy, source });
-    if (input.prompt && String(input.prompt).trim()) this.send({ id, text: input.prompt }, source);
+    if (prompt && source === 'session') this.delegate({ from: input.from, to: id, text: prompt });
+    else if (prompt) this.guard(session, this.send({ id, text: prompt }, source));
     this.prune();
     return this.view(session);
   }
 
   checkAgentStart(input, kind, autonomy) {
     if (kind === 'shell' || input.host) throw new HostError('An agent can only start agent sessions on this computer', 403);
-    if (!input.from) return;
+    if (!input.from) {
+      if (autonomy === 'auto') throw new HostError('Only the user can start a session that works without asking', 403);
+      return;
+    }
     const sender = this.get(input.from).info;
     if (AUTONOMY_ORDER.indexOf(autonomy) > AUTONOMY_ORDER.indexOf(sender.autonomy)) {
       throw new HostError(`This session works with "${sender.autonomy}", so it cannot start one with "${autonomy}"`, 403);
@@ -267,6 +303,11 @@ class SessionHost {
         session.dirty = true;
         for (const client of session.attached) this.push(client, { event: 'data', id: info.id, data });
       },
+      onPid: (pid) => {
+        info.pid = pid;
+        info.pidStart = processStart(pid);
+        this.changed();
+      },
       onStatus: (status) => this.guard(session, this.programStatus(session, status)),
       onExit: (code) => this.exited(session, terminal, code)
     });
@@ -281,8 +322,10 @@ class SessionHost {
   async exited(session, terminal, code) {
     if (session.terminal !== terminal) return;
     const { info } = session;
-    writePrivate(this.screenFile(info.id), terminal.serialize());
+    tryWritePrivate(this.screenFile(info.id), terminal.serialize());
     session.terminal = null;
+    info.pid = null;
+    info.pidStart = null;
     info.exitCode = code;
     info.stoppedAt = now();
     const reason = session.stopRequested ? 'Stopped by you' : code ? `The program ended with exit code ${code}` : 'The program ended';
@@ -410,6 +453,27 @@ class SessionHost {
     return session.terminal.type(text, { paste: isAgent, mayPressEnter: async () => !(await this.asksChoice(session, text)) });
   }
 
+  nextHop(sender) {
+    const hop = (sender && sender.current ? sender.current.hop : 0) + 1;
+    if (hop > MAX_HOPS) throw new HostError(`This task was already passed on ${MAX_HOPS} times. Finish it here and answer in your final message.`, 409);
+    const recent = (this.sentAt.get(sender ? sender.info.id : 'outside') || []).filter((at) => Date.now() - at < TASK_WINDOW_MS);
+    if (recent.length >= MAX_TASKS_PER_WINDOW) throw new HostError('This session has sent too many tasks in the last 10 minutes. Wait a while.', 429);
+    return { hop, recent };
+  }
+
+  waitsFor(id, wanted) {
+    const seen = new Set();
+    const open = [id];
+    while (open.length) {
+      const next = open.pop();
+      if (next === wanted) return true;
+      if (seen.has(next)) continue;
+      seen.add(next);
+      for (const message of this.messages.values()) if (message.from === next && !message.settledAt && message.waiters.size) open.push(message.to);
+    }
+    return false;
+  }
+
   delegate({ from, to, text }) {
     const sender = from ? this.get(from) : null;
     const senderId = sender ? sender.info.id : 'outside';
@@ -420,14 +484,8 @@ class SessionHost {
     if (!target.info.allowAgentInput) {
       throw new HostError(`"${target.info.name}" does not accept tasks from other sessions. Only the user can allow it, in the panel under Sessions.`, 403);
     }
-    const hop = (sender && sender.current ? sender.current.hop : 0) + 1;
-    if (hop > MAX_HOPS) throw new HostError(`This task was already passed on ${MAX_HOPS} times. Finish it here and answer in your final message.`, 409);
-    for (let next = target.info.id, steps = 0; next && steps < 50; steps++) {
-      next = this.waitingOn.get(next);
-      if (next === senderId) throw new HostError(`"${target.info.name}" is waiting for your answer. Answer in your final message instead.`, 409);
-    }
-    const recent = (this.sentAt.get(senderId) || []).filter((at) => Date.now() - at < TASK_WINDOW_MS);
-    if (recent.length >= MAX_TASKS_PER_WINDOW) throw new HostError('This session has sent too many tasks in the last 10 minutes. Wait a while.', 429);
+    const { hop, recent } = this.nextHop(sender);
+    if (this.waitsFor(target.info.id, senderId)) throw new HostError(`"${target.info.name}" is waiting for your answer. Answer in your final message instead.`, 409);
     this.sentAt.set(senderId, [...recent, Date.now()]);
     const message = {
       id: `m_${crypto.randomBytes(8).toString('hex')}`, from: senderId, fromName: sender ? sender.info.name : 'a team leader outside the panel', to: target.info.id, text: clean, hop,
@@ -485,7 +543,7 @@ class SessionHost {
 
   finishTurn(session, answer, { state = 'done', estimated = false, message } = {}) {
     session.turnOpen = false;
-    const text = String(answer || '').slice(0, MAX_ANSWER);
+    const text = plainText(answer).slice(0, MAX_ANSWER);
     if (text) session.info.lastAnswer = text;
     if (session.current) {
       this.settle(session.current, state === 'error' ? 'failed' : 'answered', text || 'It finished without a text answer.');
@@ -508,13 +566,11 @@ class SessionHost {
         clearTimeout(timer);
         message.waiters.delete(finish);
         client.cleanups.delete(finish);
-        if (this.waitingOn.get(message.from) === message.to) this.waitingOn.delete(message.from);
         resolve(result());
       };
       const timer = setTimeout(finish, Math.min(Math.max(Number(timeoutMs) || 0, 0), 60 * 60 * 1000));
       message.waiters.add(finish);
       client.cleanups.add(finish);
-      this.waitingOn.set(message.from, message.to);
     });
   }
 
@@ -531,6 +587,12 @@ class SessionHost {
     }
     if (CONVERSATION_ID.test(data.session_id || '')) info.conversationId = data.session_id;
     if (event === 'SessionStart') {
+      if (data.source === 'compact') return { ok: true };
+      if (data.source === 'clear') {
+        if (session.current) this.settle(session.current, 'failed', 'The conversation was cleared before this task was finished.');
+        session.current = null;
+        session.turnOpen = false;
+      }
       if (!session.turnOpen) this.setState(session, 'idle');
       setTimeout(() => this.pump(session), 400);
     } else if (event === 'UserPromptSubmit') {
@@ -583,8 +645,9 @@ class SessionHost {
   async estimate(session, at) {
     const { info, terminal } = session;
     if (info.kind === 'shell' || session.programStatus) return;
-    const quiet = at - session.lastOutputAt > QUIET_MS;
     const reports = info.kind === 'claude' && !info.host;
+    const enough = reports ? QUIET_MS * 2 : QUIET_MS;
+    const quiet = at - session.lastOutputAt > enough;
     if (info.state === 'starting') {
       const late = at - session.launchedAt > START_FALLBACK_MS;
       if (!(quiet && session.lastOutputAt) && !late) return;
@@ -598,14 +661,16 @@ class SessionHost {
       }
       return;
     }
-    if (reports) return;
-    if (info.state === 'working' && quiet && at - (session.deliveredAt || 0) > QUIET_MS) {
+    if (reports && !(info.state === 'working' && info.estimated)) return;
+    if (info.state === 'working' && quiet && at - (session.deliveredAt || 0) > enough) {
       const asks = await terminal.showsChoice();
       const text = await terminal.text(ESTIMATE_LINES);
-      if (info.state !== 'working' || session.terminal !== terminal) return;
+      if (info.state !== 'working' || session.terminal !== terminal || (reports && !info.estimated)) return;
       if (asks) this.setState(session, 'blocked', { message: 'Has a question. Open the screen to answer it.', estimated: true });
-      else if (session.turnOpen) this.finishTurn(session, text, { estimated: true, message: 'Is quiet, so it is probably finished' });
+      else if (reports && session.current) return;
+      else if (session.turnOpen && !reports) this.finishTurn(session, text, { estimated: true, message: 'Is quiet, so it is probably finished' });
       else {
+        session.turnOpen = false;
         this.setState(session, 'idle', { estimated: true });
         this.pump(session);
       }
@@ -623,7 +688,7 @@ class SessionHost {
       const saved = new SessionTerminal({ cols: session.info.cols, rows: session.info.rows, restore: readText(this.screenFile(session.info.id)) });
       text = await saved.text(count);
     }
-    return { session: this.view(session), text, answer: session.info.lastAnswer };
+    return { session: this.view(session), text, answer: session.info.lastAnswer, question: await this.asksChoice(session) };
   }
 
   async attach({ id }, client) {
@@ -675,7 +740,7 @@ class SessionHost {
     const clean = this.checkText(text).slice(0, MAX_NOTE_LENGTH);
     const sender = from ? this.get(from).info : null;
     const folder = this.noteFolder(sender ? sender.workspace : workspace);
-    const note = { id: `n_${crypto.randomBytes(8).toString('hex')}`, workspace: folder, at: now(), from: sender ? sender.name : 'You', text: clean };
+    const note = { id: `n_${crypto.randomBytes(8).toString('hex')}`, workspace: folder, at: now(), from: sender ? sender.name : 'You', text: plainText(clean) };
     const others = this.notes.filter((n) => n.workspace !== folder);
     this.notes = [...others, ...[...this.notes.filter((n) => n.workspace === folder), note].slice(-MAX_NOTES)];
     writePrivate(NOTES_FILE, JSON.stringify(this.notes, null, 2));
@@ -710,8 +775,7 @@ class SessionHost {
   saveScreens() {
     for (const session of this.sessions.values()) {
       if (!session.terminal || !session.dirty) continue;
-      session.dirty = false;
-      writePrivate(this.screenFile(session.info.id), session.terminal.serialize());
+      session.dirty = !tryWritePrivate(this.screenFile(session.info.id), session.terminal.serialize());
     }
   }
 
@@ -779,6 +843,10 @@ class SessionHost {
       client.socket.destroy();
       return;
     }
+    if (!request || typeof request !== 'object') {
+      client.socket.destroy();
+      return;
+    }
     try {
       const result = await this.call(request.method, request.params && typeof request.params === 'object' ? request.params : {}, client);
       this.push(client, { id: request.id, result });
@@ -795,9 +863,7 @@ class SessionHost {
     clearInterval(this.saver);
     for (const session of this.sessions.values()) {
       if (!session.terminal) continue;
-      try {
-        writePrivate(this.screenFile(session.info.id), session.terminal.serialize());
-      } catch (err) {}
+      tryWritePrivate(this.screenFile(session.info.id), session.terminal.serialize());
       session.terminal.kill();
     }
     this.save();

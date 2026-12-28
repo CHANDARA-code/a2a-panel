@@ -17,6 +17,7 @@ const listeners = new Set();
 let current = [];
 let watching = null;
 let retries = 0;
+let folderWatcher = null;
 
 const handles = (pathname) => pathname === HOSTS || LOCK.test(pathname) || ROUTE.test(pathname) || NOTES.test(pathname);
 const latest = () => current;
@@ -52,10 +53,33 @@ async function follow() {
   return connection;
 }
 
+function waitForHost() {
+  if (folderWatcher || !support().supported) return;
+  try {
+    fs.mkdirSync(client.SESSIONS_DIR, { recursive: true, mode: 0o700 });
+    const check = () => {
+      if (!folderWatcher || !hasSaved()) return;
+      folderWatcher.close();
+      folderWatcher = null;
+      watch();
+    };
+    folderWatcher = fs.watch(client.SESSIONS_DIR, { persistent: false }, check);
+    folderWatcher.on('error', () => {
+      folderWatcher = null;
+    });
+    check();
+  } catch (err) {
+    folderWatcher = null;
+  }
+}
+
 function watch() {
   if (!watching) {
     watching = follow().then((connection) => {
-      if (!connection) watching = null;
+      if (!connection) {
+        watching = null;
+        waitForHost();
+      }
       return connection;
     }, (err) => {
       watching = null;

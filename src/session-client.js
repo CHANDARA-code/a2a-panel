@@ -91,12 +91,12 @@ function open() {
 
 function takeLock(file) {
   try {
+    if (Date.now() - fs.statSync(file).mtimeMs > LOCK_STALE_MS) fs.rmSync(file, { force: true });
+  } catch (err) {}
+  try {
     fs.writeFileSync(file, String(process.pid), { flag: 'wx', mode: 0o600 });
     return true;
   } catch (err) {
-    try {
-      if (Date.now() - fs.statSync(file).mtimeMs > LOCK_STALE_MS) fs.rmSync(file, { force: true });
-    } catch (statErr) {}
     return false;
   }
 }
@@ -114,7 +114,9 @@ function startHost() {
   const log = fs.openSync(path.join(SESSIONS_DIR, 'host.log'), 'a', 0o600);
   try {
     const [bin, ...args] = hostCommand();
-    const child = spawn(bin, args, { cwd: SESSIONS_DIR, detached: true, stdio: ['ignore', log, log], env: process.env });
+    const env = require('./accounts').withoutAccount(process.env);
+    for (const name of ['A2A_SESSION_ID', 'A2A_SESSION_NAME']) delete env[name];
+    const child = spawn(bin, args, { cwd: SESSIONS_DIR, detached: true, stdio: ['ignore', log, log], env });
     child.on('error', () => {});
     child.unref();
   } finally {

@@ -27,6 +27,8 @@ const COMMANDS = [
   ['unlock', '<code> open terminal control'],
   ['lock', 'Close terminal control']
 ];
+const CONFIRMING_KEYS = new Set(['enter', 'y', 'n', '1', '2', '3']);
+const MAX_CLOSED_TOPICS = 200;
 const NAMES = new Set(COMMANDS.map(([name]) => name));
 const SCREEN_LINES = 32;
 const SCREEN_CHARS = 3300;
@@ -49,9 +51,9 @@ function create({ call, upload, download, send, sendPlain, escapeHtml, oneLine, 
   function readState() {
     try {
       const saved = JSON.parse(fs.readFileSync(STATE_FILE, 'utf-8'));
-      return { topics: saved.topics || {}, active: saved.active || {} };
+      return { topics: saved.topics || {}, active: saved.active || {}, closed: Array.isArray(saved.closed) ? saved.closed : [] };
     } catch (err) {
-      return { topics: {}, active: {} };
+      return { topics: {}, active: {}, closed: [] };
     }
   }
 
@@ -67,6 +69,7 @@ function create({ call, upload, download, send, sendPlain, escapeHtml, oneLine, 
   const request = (method, params = {}) => client.request(method, { ...params, source: 'telegram' });
   const listAll = async () => (await request('list')).sessions;
   const topicOf = (id) => state.topics[id];
+  const threadOf = (message) => (message.is_topic_message ? message.message_thread_id : undefined);
   const label = (session) => `${STATES[session.state][0]} <b>${escapeHtml(session.name)}</b>`;
 
   function line(session) {
@@ -98,30 +101,36 @@ function create({ call, upload, download, send, sendPlain, escapeHtml, oneLine, 
     return creating.get(session.id);
   }
 
+  function forgetTopic(id) {
+    state.closed = [...state.closed, state.topics[id]].slice(-MAX_CLOSED_TOPICS);
+    delete state.topics[id];
+    saveState();
+  }
+
   async function sendTo(session, html, options = {}) {
     const threadId = topicOf(session.id);
     try {
       return await send(html, { ...options, threadId });
     } catch (err) {
       if (!threadId || !/thread not found|TOPIC_(DELETED|CLOSED|ID_INVALID)/i.test(err.message)) throw err;
-      delete state.topics[session.id];
-      saveState();
+      forgetTopic(session.id);
       return send(`${label(session)}\n${html}`, options);
     }
   }
 
   async function chosen(message, name) {
     const sessions = await listAll();
-    const thread = message.message_thread_id;
+    const thread = threadOf(message);
     if (name) {
       const wanted = name.toLowerCase();
       const matches = sessions.filter((s) => s.id === wanted || s.name.toLowerCase() === wanted);
       const open = matches.filter((s) => s.state !== 'stopped');
-      const found = open.length === 1 ? open[0] : matches[0];
+      if (open.length > 1) throw new ErrorType(`More than one open session is called "${oneLine(name, 60)}". Use an id instead: ${open.map((s) => s.id).join(', ')}`, 409);
+      const found = open[0] || matches[0];
       if (!found) throw new ErrorType(`There is no session "${oneLine(name, 60)}". /sessions lists them.`, 404);
       return found;
     }
-    const id = (thread && Object.keys(state.topics).find((key) => state.topics[key] === thread)) || state.active[message.from.id];
+    const id = thread ? Object.keys(state.topics).find((key) => state.topics[key] === thread) : state.active[message.from.id];
     return sessions.find((s) => s.id === id) || null;
   }
 
@@ -146,15 +155,16 @@ function create({ call, upload, download, send, sendPlain, escapeHtml, oneLine, 
   }
 
   async function screenHtml(id) {
-    const { session, text } = await request('read', { id, lines: SCREEN_LINES });
+    const { session, text, question } = await request('read', { id, lines: SCREEN_LINES });
     const clean = hideSecrets(text).slice(-SCREEN_CHARS);
     let body = escapeHtml(clean);
     while (body.length > 3900) body = escapeHtml(clean.slice(clean.length - Math.floor((clean.length * 3800) / body.length)));
-    return { session, html: `${line(session)}${session.message && session.state === 'blocked' ? `\n${escapeHtml(session.message)}` : ''}\n<pre>${body || '(empty screen)'}</pre>` };
+    return { session, html: `${line(session)}${session.message && session.state === 'blocked' ? `\n${escapeHtml(hideSecrets(session.message))}` : ''}\n<pre>${body || '(empty screen)'}</pre>`, question, end: text.split('\n').filter((row) => row.trim()).slice(-2).join('\n') };
   }
 
   async function edit(entry) {
-    const { session, html } = await screenHtml(entry.id);
+    const { session, html, end } = await screenHtml(entry.id);
+    entry.end = end;
     if (html === entry.html) return;
     entry.html = html;
     await call('editMessageText', {
@@ -186,10 +196,10 @@ function create({ call, upload, download, send, sendPlain, escapeHtml, oneLine, 
   }
 
   async function showScreen(session, user) {
-    const { html } = await screenHtml(session.id);
+    const { html, end } = await screenHtml(session.id);
     const sent = await sendTo(session, html, { buttons: session.state === 'stopped' ? undefined : keyboard(session) });
     if (session.state === 'stopped') return;
-    await follow(session.id, sent.message_id, html, user);
+    await follow({ id: session.id, messageId: sent.message_id, html, end, user });
   }
 
   function keepLive(entry) {
@@ -197,11 +207,12 @@ function create({ call, upload, download, send, sendPlain, escapeHtml, oneLine, 
     entry.stopTimer = setTimeout(() => endLive(entry.id), LIVE_MS);
   }
 
-  async function follow(id, messageId, html, user) {
+  async function follow(shown) {
+    const { id } = shown;
     endLive(id);
     const connection = await client.connect({ start: false });
     if (!connection) return;
-    const entry = { id, messageId, html, user, connection, timer: null };
+    const entry = { ...shown, connection, timer: null };
     live.set(id, entry);
     keepLive(entry);
     connection.on('data', () => schedule(entry, EDIT_MS));
@@ -293,8 +304,8 @@ function create({ call, upload, download, send, sendPlain, escapeHtml, oneLine, 
     requireUnlocked(user);
     if (command === 'new') {
       const { session } = await request('create', parseNew(args));
-      state.active[user] = session.id;
       const threadId = await ensureTopic(session);
+      if (!threadId) state.active[user] = session.id;
       saveState();
       const how = threadId ? 'Write here to talk to it.' : 'Your messages now go to it. /use off stops that.';
       return sendTo(session, `🟢 <b>${escapeHtml(session.name)}</b> started in <code>${escapeHtml(session.workspace)}</code>${session.host ? ` on ${escapeHtml(session.host)}` : ''}.\n${how} /screen shows its terminal.`);
@@ -334,16 +345,16 @@ function create({ call, upload, download, send, sendPlain, escapeHtml, oneLine, 
       await runCommand(command[1].toLowerCase(), (command[2] || '').trim(), message);
       return true;
     }
-    const thread = message.message_thread_id;
-    const inTopic = thread && Object.values(state.topics).includes(thread);
-    if (!inTopic && !state.active[message.from.id]) return false;
+    const thread = threadOf(message);
+    if (thread && state.closed.includes(thread)) throw new ErrorType('The session of this topic does not exist anymore, so your message was not sent. /sessions lists the others.', 404);
+    if (thread ? !Object.values(state.topics).includes(thread) : !state.active[message.from.id]) return false;
     const isFile = Boolean(message.document || (message.photo && message.photo.length));
     if (!text && !isFile) return false;
     requireUnlocked(message.from.id);
     if (Date.now() / 1000 - message.date > LATE_SECONDS) throw new ErrorType('This message arrived late, so it was not sent to the session. Send it again if you still want it.', 409);
     const session = await chosen(message);
     if (!session) {
-      delete state.active[message.from.id];
+      if (!thread) delete state.active[message.from.id];
       saveState();
       throw new ErrorType('This session does not exist anymore. /sessions lists the others.', 404);
     }
@@ -370,10 +381,15 @@ function create({ call, upload, download, send, sendPlain, escapeHtml, oneLine, 
 
   const handlesButton = (action) => ['sk', 'ss', 'sx', 'sz'].includes(action);
 
+  async function hasNewQuestion(entry) {
+    const { session, html, end, question } = await screenHtml(entry.id);
+    return session.kind === 'shell' ? end !== entry.end : question && html !== entry.html;
+  }
+
   async function refresh(id, query) {
-    const entry = { id, messageId: query.message.message_id, html: '' };
+    const entry = { id, messageId: query.message.message_id, html: '', user: query.from.id };
     await edit(entry);
-    return follow(id, entry.messageId, entry.html, query.from.id);
+    return follow(entry);
   }
 
   async function handleButton(action, value, query, answer) {
@@ -386,6 +402,11 @@ function create({ call, upload, download, send, sendPlain, escapeHtml, oneLine, 
       if (!entry || entry.messageId !== query.message.message_id) {
         await answer('This screen was old, so no key was pressed. Look at it again, then press.');
         return refresh(id, query);
+      }
+      if (CONFIRMING_KEYS.has(key) && await hasNewQuestion(entry)) {
+        await answer('The screen has changed, so no key was pressed. Look at it again, then press.');
+        keepLive(entry);
+        return edit(entry);
       }
       await request('input', { id, data: KEYS[key] });
       await answer();
@@ -406,8 +427,8 @@ function create({ call, upload, download, send, sendPlain, escapeHtml, oneLine, 
   }
 
   async function announce(session) {
-    const open = lock.anyUnlocked();
     await ensureTopic(session);
+    const open = lock.anyUnlocked();
     const head = session.message && session.state === 'blocked' && open ? `${line(session)}\n${escapeHtml(hideSecrets(session.message))}` : line(session);
     const buttons = session.state === 'stopped' ? undefined : [[{ text: '📺 Screen', callback_data: `ss:${session.id}` }]];
     if (session.state !== 'done' || !open || session.estimated) {
@@ -416,7 +437,7 @@ function create({ call, upload, download, send, sendPlain, escapeHtml, oneLine, 
     }
     const { answer } = await request('read', { id: session.id, lines: 1 });
     await sendTo(session, head, answer ? {} : { buttons });
-    if (answer) await sendPlain(hideSecrets(answer).slice(0, ANSWER_CHARS), { buttons, threadId: topicOf(session.id) });
+    if (answer && lock.anyUnlocked()) await sendPlain(hideSecrets(answer).slice(0, ANSWER_CHARS), { buttons, threadId: topicOf(session.id) });
   }
 
   function changed(sessions) {
@@ -431,16 +452,13 @@ function create({ call, upload, download, send, sendPlain, escapeHtml, oneLine, 
     for (const session of sessions) {
       const previous = before.get(session.id);
       if (previous === session.state || !previous) continue;
-      const finished = previous === 'working' && ['done', 'error'].includes(session.state);
+      const finished = ['done', 'error'].includes(session.state);
       const ended = session.state === 'stopped' && session.message !== 'Stopped by you';
       if (finished || ended || session.state === 'blocked') announce(session).catch(() => {});
     }
     const ids = new Set(sessions.map((s) => s.id));
     const gone = Object.keys(state.topics).filter((id) => !ids.has(id));
-    if (gone.length && sessions.length) {
-      for (const id of gone) delete state.topics[id];
-      saveState();
-    }
+    if (sessions.length) for (const id of gone) forgetTopic(id);
   }
 
   function stopAll() {

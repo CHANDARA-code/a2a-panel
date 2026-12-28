@@ -26,7 +26,7 @@ When running `a2a-panel server start`:
   - `POST /api/sessions/:id/send` types a message and presses Enter (`{text}`; `409` while the agent shows a question with choices). `/input` sends raw keys (`{data}`), `/resize` takes `{cols, rows}`; `/seen`, `/stop` and `/resume` need no body.
   - `GET /api/sessions/:id/stream` streams `snapshot`, `data`, `resize` and `end` events.
   - `GET|POST /api/session-notes`, `DELETE /api/session-notes/:id` and `PUT /api/session-hosts`.
-  - Changes of the list arrive as `sessions` events on `GET /api/events`.
+  - Changes of the list arrive as `sessions` events on `GET /api/events`, which needs no token.
 - **Unlock code for Telegram terminals** (panel API; every request needs the token): `GET` and `DELETE /api/remote-lock`, `POST /api/remote-lock/setup`, `/confirm` (`{code}`) and `/lock`.
 - **JSON-RPC 2.0**: `POST http://127.0.0.1:5188/rpc` with `message/send`, `tasks/get`, `tasks/list` and `tasks/cancel`. Streaming and push notifications are not implemented; the agent card says so.
 
