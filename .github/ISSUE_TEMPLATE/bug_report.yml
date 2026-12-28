@@ -31,7 +31,7 @@ body:
     attributes:
       label: a2a-panel version & OS
       description: Run `a2a-panel version` and `node -v` if available.
-      placeholder: e.g., v0.6.0-rc.1, macOS 15 arm64, Node v22.x
+      placeholder: e.g., v0.6.0, macOS 15 arm64, Node v22.x
     validations:
       required: true
 

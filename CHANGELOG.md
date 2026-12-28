@@ -20,6 +20,35 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 - Windows: saving accounts, settings and teams no longer fails when another program, such as a virus scanner, holds the file for a moment.
 - Windows: stopping an agent can no longer stop a2a-panel itself when Windows reuses a process number.
 
+## [0.6.0] - 2026-12-28
+
+Everything from the two release candidates below, for people who update from 0.5.2.
+
+### Added
+
+- **Desktop app** for macOS (Apple Silicon and Intel), Ubuntu and Windows, built with Rust and Tauri. It has a menu bar or tray icon, contains the local server and restarts it when it stops. It needs Node.js 18 or newer. See [docs/desktop.md](https://github.com/CHANDARA-code/a2a-panel/blob/v0.6.0/docs/desktop.md).
+- **Open-source routers and local gateways** as account services: Free Claude Code, 9Router, Claude Code Router, LiteLLM, Ollama and your own Anthropic or OpenAI compatible endpoint. The panel asks the endpoint which models it offers.
+- **xAI (Grok)** as an API key service, run with Claude Code.
+- **Clear task history**: select finished tasks on the Tasks page and remove them with their logs. Running tasks and token usage totals are kept. `DELETE /api/tasks` does the same.
+- `a2a_get_task_status` shows what a running task did last, how long it has been quiet and where its complete log is.
+- Search and pages in the Accounts and Usage views, limits on stored tasks and usage history, and quicker recovery of the live view after the computer slept.
+
+### Fixed
+
+- A task whose agent stopped with an error now says why, in the MCP result, the API, the CLI, Telegram and the panel.
+- A Codex task that loses its connection for a moment, reconnects and finishes is no longer marked failed.
+- Workspace changes of a task list only what changed while it ran.
+
+### Security
+
+- The desktop app checks its bundled files on every start. Installers come with `SHA256SUMS.txt` and build provenance attestations.
+- Requests to cloud metadata addresses are blocked, and security events are written to a log only you can read.
+- serde_json 1.0.157 in the desktop app ([RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650), [RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649), [RUSTSEC-2026-0659](https://rustsec.org/advisories/RUSTSEC-2026-0659)), and Vite 8.3.8 for building the panel ([GHSA-p4f5-76q4-ffq7](https://github.com/advisories/GHSA-p4f5-76q4-ffq7)).
+
+### Known limits
+
+- The installers are not signed. macOS and Windows show a warning at the first start; the README explains what to do.
+
 ## [0.6.0-rc.2] - 2026-12-28
 
 ### Added
@@ -204,6 +233,7 @@ First release on npm.
 
 [Unreleased]: https://github.com/CHANDARA-code/a2a-panel/compare/v0.7.0-rc.1...HEAD
 [0.7.0-rc.1]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.7.0-rc.1
+[0.6.0]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.6.0
 [0.6.0-rc.2]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.6.0-rc.2
 [0.6.0-rc.1]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.6.0-rc.1
 [0.5.2]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.5.2
