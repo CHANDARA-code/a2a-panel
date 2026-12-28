@@ -66,6 +66,7 @@ pub fn wait_until_healthy(addr: &str, host_header: &str, max_wait: Duration) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::FakeServer;
     use std::net::TcpListener;
     use std::thread;
 
@@ -108,5 +109,32 @@ mod tests {
         drop(listener);
         let addr = format!("127.0.0.1:{port}");
         assert!(!is_healthy(&addr, &addr, Duration::from_millis(150)));
+    }
+
+    #[test]
+    fn a_server_that_answers_nothing_is_unhealthy() {
+        let server = FakeServer::answering(b"");
+        let addr = format!("127.0.0.1:{}", server.port);
+        assert!(!is_healthy(&addr, &addr, Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn an_address_without_a_port_is_unhealthy() {
+        let wait = Duration::from_millis(50);
+        assert!(!is_healthy("no-port", "no-port", wait));
+        assert!(!wait_until_healthy("no-port", "no-port", wait));
+    }
+
+    #[test]
+    fn waiting_gives_up_when_the_server_keeps_failing() {
+        let server = FakeServer::answering(b"HTTP/1.1 503 Service Unavailable\r\n\r\n");
+        let addr = format!("127.0.0.1:{}", server.port);
+        let started = Instant::now();
+        assert!(!wait_until_healthy(
+            &addr,
+            &addr,
+            Duration::from_millis(120)
+        ));
+        assert!(started.elapsed() >= Duration::from_millis(120));
     }
 }

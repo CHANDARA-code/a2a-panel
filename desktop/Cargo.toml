@@ -29,6 +29,9 @@ sha2 = "0.10"
 # binary while keeping native WebView + tray support across macOS, Ubuntu, and Windows.
 tauri = { version = "2", default-features = false, features = ["wry", "tray-icon", "image-png", "common-controls-v6", "x11", "dbus"] }
 
+[dev-dependencies]
+tauri = { version = "2", default-features = false, features = ["test"] }
+
 [profile.release]
 # Optimize aggressively for smallest binary size and fastest cold start.
 opt-level = "z"

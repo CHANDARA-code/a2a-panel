@@ -119,13 +119,17 @@ pub fn verify_bundle_dir(bundle_dir: &Path, expected_manifest_sha256: &str) -> R
 /// Verifies a bundled `server.js` directory when running as a packaged desktop app.
 /// Development runs from a git checkout (without `.desktop-bundle`) skip this check.
 pub fn verify_staged_backend(server_js: &Path) -> Result<(), String> {
+    verify_marked_backend(server_js, EMBEDDED_MANIFEST_SHA256)
+}
+
+fn verify_marked_backend(server_js: &Path, expected_manifest_sha256: &str) -> Result<(), String> {
     let Some(bundle_dir) = server_js.parent() else {
         return Ok(());
     };
     if !bundle_dir.join(".desktop-bundle").is_file() {
         return Ok(());
     }
-    let res = verify_bundle_dir(bundle_dir, EMBEDDED_MANIFEST_SHA256);
+    let res = verify_bundle_dir(bundle_dir, expected_manifest_sha256);
     match &res {
         Ok(()) => crate::audit::log_event("integrity_verified", "bundled backend SHA-256 verified"),
         Err(err) => crate::audit::log_event("integrity_failed", err),
@@ -136,6 +140,7 @@ pub fn verify_staged_backend(server_js: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{audit_log, isolated_home, unique, TempDir};
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn make_temp_bundle(label: &str) -> std::path::PathBuf {
@@ -246,5 +251,107 @@ mod tests {
         let err = verify_bundle_dir(&dir, &manifest_sha).unwrap_err();
         assert!(err.contains("not a symlink"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn write_manifest(dir: &Path, manifest: serde_json::Value) -> String {
+        let raw = serde_json::to_vec(&manifest).unwrap();
+        fs::write(dir.join("integrity.sha256.json"), &raw).unwrap();
+        sha256_hex(&raw)
+    }
+
+    #[test]
+    fn relative_paths_are_limited_to_plain_names() {
+        for good in ["server.js", "src/app.js"] {
+            assert!(is_safe_relative_path(good), "{good}");
+        }
+        for bad in ["", "/etc/passwd", "a\\b", "../up.js", "src/../../up.js"] {
+            assert!(!is_safe_relative_path(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_build_without_an_embedded_digest_skips_the_check() {
+        let dir = TempDir::new("integrity-empty");
+        assert_eq!(verify_bundle_dir(&dir.0, ""), Ok(()));
+        assert!(verify_bundle_dir(&dir.0, "abc")
+            .unwrap_err()
+            .contains("manifest is missing"));
+    }
+
+    #[test]
+    fn a_manifest_that_is_not_a_readable_file_is_blocked() {
+        let dir = TempDir::new("integrity-folder");
+        fs::create_dir(dir.0.join("integrity.sha256.json")).unwrap();
+        assert!(verify_bundle_dir(&dir.0, "abc")
+            .unwrap_err()
+            .contains("could not read"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_manifest_is_blocked() {
+        let dir = TempDir::new("integrity-link");
+        let target = dir.file("real.json", "{}");
+        std::os::unix::fs::symlink(target, dir.0.join("integrity.sha256.json")).unwrap();
+        assert!(verify_bundle_dir(&dir.0, &sha256_hex(b"{}"))
+            .unwrap_err()
+            .contains("must not be a symlink"));
+    }
+
+    #[test]
+    fn invalid_or_unsupported_manifests_are_blocked() {
+        let dir = TempDir::new("integrity-format");
+        dir.file("integrity.sha256.json", "not json");
+        assert!(verify_bundle_dir(&dir.0, &sha256_hex(b"not json"))
+            .unwrap_err()
+            .contains("invalid integrity manifest"));
+
+        let sha = write_manifest(
+            &dir.0,
+            serde_json::json!({ "algorithm": "md5", "files": {} }),
+        );
+        assert!(verify_bundle_dir(&dir.0, &sha)
+            .unwrap_err()
+            .contains("unsupported integrity algorithm 'md5'"));
+    }
+
+    #[test]
+    fn a_folder_in_place_of_a_bundled_file_is_blocked() {
+        let dir = TempDir::new("integrity-type");
+        fs::create_dir(dir.0.join("server.js")).unwrap();
+        let sha = write_manifest(
+            &dir.0,
+            serde_json::json!({ "algorithm": "sha256", "files": { "server.js": "00" } }),
+        );
+        assert!(verify_bundle_dir(&dir.0, &sha)
+            .unwrap_err()
+            .contains("must be a regular file"));
+    }
+
+    #[test]
+    fn only_marked_bundles_are_verified_and_the_result_is_logged() {
+        isolated_home();
+        let dir = TempDir::new("integrity-marked");
+        let sha = write_valid_bundle(&{
+            fs::create_dir_all(dir.0.join("src")).unwrap();
+            dir.0.clone()
+        });
+        let server_js = dir.0.join("server.js");
+        assert_eq!(verify_marked_backend(&server_js, &sha), Ok(()));
+        assert!(audit_log().contains("integrity_verified"));
+
+        let name = unique("changed");
+        let sha = write_manifest(
+            &dir.0,
+            serde_json::json!({ "algorithm": "sha256", "files": { name.as_str(): "00" } }),
+        );
+        assert!(verify_marked_backend(&server_js, &sha).is_err());
+        assert!(audit_log()
+            .lines()
+            .any(|line| line.contains("integrity_failed") && line.contains(&name)));
+
+        fs::remove_file(dir.0.join(".desktop-bundle")).unwrap();
+        assert_eq!(verify_marked_backend(&server_js, &sha), Ok(()));
+        assert_eq!(verify_staged_backend(Path::new("/")), Ok(()));
     }
 }
