@@ -26,7 +26,9 @@ const PROVIDERS = {
 };
 
 const DOCKER_LOGIN_METHODS = { agy: ['browser'], claude: ['browser'], codex: ['device'] };
-if (process.env.A2A_DOCKER === '1') {
+const IN_DOCKER = process.env.A2A_DOCKER === '1';
+const CODEX_READ_ONLY_IN_DOCKER = 'Codex cannot work read-only inside Docker: its sandbox needs rights that containers do not get. Let it edit files, or use a Claude Code account for read-only work.';
+if (IN_DOCKER) {
   for (const [id, methods] of Object.entries(DOCKER_LOGIN_METHODS)) PROVIDERS[id].loginMethods = methods;
 }
 
@@ -92,6 +94,7 @@ function buildCommand(providerId, { prompt, mode, effort, model, conversationId,
     const codexEffort = (effort === 'max' ? 'xhigh' : effort) || 'high';
     const args = ['exec', '--json', '--skip-git-repo-check', '-C', workspace];
     if (mode === 'plan') {
+      if (IN_DOCKER) throw new Error(CODEX_READ_ONLY_IN_DOCKER);
       args.push('-s', 'read-only');
     } else {
       args.push('--dangerously-bypass-approvals-and-sandbox');
@@ -253,6 +256,8 @@ module.exports = {
   PROVIDERS,
   resolveBin,
   buildCommand,
+  IN_DOCKER,
+  CODEX_READ_ONLY_IN_DOCKER,
   statusCommand,
   parseStatus,
   loginArgs,

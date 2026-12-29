@@ -26,6 +26,12 @@ npm unlink -g a2a-panel        # if you ran "npm link" in a clone
 rm -rf ~/path/to/a2a-panel     # if you cloned it: delete the clone folder (this also deletes its data)
 ```
 
+With Docker, skip these steps and run this in the folder with `compose.yaml`. It also deletes the data of step 4:
+
+```bash
+docker compose down --volumes --rmi all
+```
+
 **4. Delete your data (optional).** This is your task history, token usage, presets, settings (including a Telegram bot token) and the access token. Keep it if you might reinstall.
 
 | Installed from | Data folder |

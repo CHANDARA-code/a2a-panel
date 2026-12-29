@@ -1,7 +1,7 @@
 const os = require('os');
 const path = require('path');
 const { PACKAGE_ROOT } = require('./config');
-const { resolveBin, MODEL_PATTERN } = require('./providers');
+const { resolveBin, MODEL_PATTERN, IN_DOCKER, CODEX_READ_ONLY_IN_DOCKER } = require('./providers');
 const { shellQuote } = require('./session-terminal');
 
 const CLI_PATH = path.join(PACKAGE_ROOT, 'cli.js');
@@ -63,13 +63,17 @@ function codexArgs(session, resume) {
   return args;
 }
 
-function autonomyArgs(kind, autonomy) {
+function autonomyArgs(kind, autonomy, local) {
   if (kind === 'claude') {
     if (autonomy === 'auto') return ['--dangerously-skip-permissions'];
     return ['--permission-mode', autonomy === 'plan' ? 'plan' : 'default'];
   }
   if (kind === 'codex') {
     if (autonomy === 'auto') return ['--dangerously-bypass-approvals-and-sandbox'];
+    if (IN_DOCKER && local) {
+      if (autonomy === 'plan') throw new Error(CODEX_READ_ONLY_IN_DOCKER);
+      return ['--ask-for-approval', 'untrusted', '--sandbox', 'danger-full-access'];
+    }
     return ['--ask-for-approval', 'on-request', '--sandbox', autonomy === 'plan' ? 'read-only' : 'workspace-write'];
   }
   if (autonomy === 'auto') return ['--dangerously-skip-permissions'];
@@ -87,7 +91,7 @@ function agentArgs(session, resume, { local }) {
   if (local && session.kind === 'claude') args = claudeArgs(session, canResume);
   else if (local && session.kind === 'codex') args = codexArgs(session, canResume);
   else if (session.kind === 'agy' && canResume) args = ['--conversation', session.conversationId];
-  return [...args, ...autonomyArgs(session.kind, session.autonomy), ...modelArgs(session.kind, session.model)];
+  return [...args, ...autonomyArgs(session.kind, session.autonomy, local), ...modelArgs(session.kind, session.model)];
 }
 
 function remoteFolder(folder) {

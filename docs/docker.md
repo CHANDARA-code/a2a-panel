@@ -48,7 +48,7 @@ Sign in on the **Accounts** page:
 
 - **Claude Code:** open the link, sign in, paste the code.
 - **Codex:** open the link and enter the code that the panel shows.
-- **Antigravity (`agy`):** SIGNIN_AGY
+- **Antigravity (`agy`):** open the link, sign in, paste the code. Not fully tested yet: Antigravity normally keeps its sign-in in a system password store, which the container does not have. If it asks again after a restart, use Claude Code or Codex.
 - **API keys** work as usual.
 
 Your existing sign-ins on your computer are not used and not changed.
@@ -112,6 +112,7 @@ If the panel does not open and `docker compose logs` says `Refused a connection 
 
 ## Limits
 
+- Codex cannot do read-only work in the container, because its sandbox needs rights that containers do not get. Read-only tasks and sessions with Codex stop with a clear message, and so do teams whose leader is a Codex account. Use Claude Code there. Codex sessions that ask first, and tasks that may edit files, work without that sandbox.
 - Mobile and desktop builds that need Xcode, Android Studio or a screen do not work in the container.
 - Other tools your projects need (Python, Java, databases) are not in the image. Build your own on top of it:
 

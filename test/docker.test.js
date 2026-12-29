@@ -82,6 +82,23 @@ test('the forwarder survives a server that is not there', async () => {
   forwarder.close();
 });
 
+test('inside Docker Codex refuses read-only work and asks before every command that is not harmless', () => {
+  const run = (docker) => JSON.parse(execFileSync(process.execPath, ['-e', `
+    const providers = require('./src/providers');
+    const sessions = require('./src/session-agents');
+    const attempt = (build) => { try { return build().join(' ').replace(/['\\\\]/g, ''); } catch (err) { return err.message.slice(0, 41); } };
+    const task = (mode) => attempt(() => providers.buildCommand('codex', { prompt: 'x', mode, workspace: '/tmp' }).args);
+    const session = (autonomy, host) => attempt(() => sessions.buildCommand({ id: 's', kind: 'codex', name: 'n', autonomy, workspace: '~', host, target: 'me@example.com' }));
+    const flags = (text) => (text.match(/-s read-only|--sandbox [a-z-]+|--ask-for-approval [a-z-]+|--dangerously-bypass-approvals-and-sandbox|^Codex cannot .*/g) || []).join(' ');
+    console.log(JSON.stringify([task('plan'), task('accept-edits'), session('plan'), session('ask'), session('auto'), session('plan', 'box')].map(flags)));
+  `], { encoding: 'utf-8', cwd: ROOT, env: { ...process.env, CODEX_BIN: process.execPath, A2A_DOCKER: docker } }));
+  const refusal = 'Codex cannot work read-only inside Docker';
+  const bypass = '--dangerously-bypass-approvals-and-sandbox';
+  const readOnly = '--ask-for-approval on-request --sandbox read-only';
+  assert.deepStrictEqual(run('1'), [refusal, bypass, refusal, '--ask-for-approval untrusted --sandbox danger-full-access', bypass, readOnly]);
+  assert.deepStrictEqual(run(''), ['-s read-only', bypass, readOnly, '--ask-for-approval on-request --sandbox workspace-write', bypass, readOnly]);
+});
+
 test('inside Docker the panel names the Docker update command, offers sign-ins that work there and accepts gateways on your computer', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-docker-'));
   const run = (docker) => JSON.parse(execFileSync(process.execPath, ['-e', `
