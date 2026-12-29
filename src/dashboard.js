@@ -241,6 +241,7 @@ function removeTasks(ids) {
       result.running.push(id);
     } else {
       for (const type of TASK_FILE_TYPES) fs.rmSync(path.join(LOGS_DIR, `${id}.${type}`), { force: true });
+      fs.rmSync(path.join(LOGS_DIR, 'mcp-tasks', `${id}.json`), { force: true });
       activeTasks.delete(id);
       result.removed.push(id);
     }

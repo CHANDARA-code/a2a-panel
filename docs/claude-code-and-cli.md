@@ -2,16 +2,33 @@
 
 ## Claude Code Integration
 
-Claude Code automatically connects to the `a2a-panel` MCP server on startup once you have run `a2a-panel init`.
+Claude Code automatically connects to the `a2a-panel` MCP server (`a2a-panel mcp` over stdio) on startup once you have run `a2a-panel init`.
+
+### MCP protocol versions
+
+a2a-panel supports the current MCP version `2026-07-28` and the older versions `2024-11-05` to `2025-11-25`. Claude Code chooses the right one by itself.
+
+With Claude Code 2.1.304 or newer in a terminal, or 2.1.331 or newer in VS Code:
+
+- **Background tasks:** Claude keeps working while an agent, a team or another session does its job, and gets the result by itself. Before, Claude had to wait or ask again and again. `/tasks` in Claude Code shows them. The same task is in the panel and in Telegram.
+- **Stop:** stopping it in `/tasks`, in the panel or in Telegram stops the agent.
+- **Finished results stay available for 24 hours**, also after a restart of Claude Code.
+
+With other programs and older versions, calls wait for the result, show their progress if the program supports that, and stop the agent when you cancel them.
+
+### MCP Tools
+
 It provides Claude Code with the following tools:
 
 - `a2a_dispatch_to_antigravity(role, task_description, workspace_path, mode, effort, model, conversation_id, acceptance_criteria, verification_command, preset, is_async, account)`
 - `a2a_list_expert_agents()`
 - `a2a_list_accounts()`
+- `a2a_account_usage()`
 - `a2a_list_presets()`
 - `a2a_get_task_status(task_id)`: status, error and the end of the output. While the task runs, `lastActivity` and `silentSeconds` show whether it is still working, and `logFile` holds the complete output
 - `a2a_cancel_task(task_id)`
 - `a2a_validate_delivery(task_summary, acceptance_criteria, verification_command, workspace_path, account)`
+- `a2a_list_teams()`, `a2a_run_team(team, goal, workspace_path, mode, is_async)`, `a2a_get_team_run(run_id)`, `a2a_cancel_team_run(run_id)`
 - `a2a_session_list`, `a2a_session_read`, `a2a_session_send`, `a2a_session_wait`, `a2a_session_start`, `a2a_session_note`: see and use the other [terminal sessions](sessions.md)
 - `a2a_notify_user(text, choices)` and `a2a_wait_for_user(timeout_seconds)`: talk to you on Telegram (see [Telegram remote control](telegram.md))
 

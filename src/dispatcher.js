@@ -497,7 +497,7 @@ function preferenceFileList(preferences) {
   return preferences.files.map((file) => (file.source === 'workspace' ? `${file.name} (workspace)` : file.name)).join(', ');
 }
 
-function runAgyTask({ role, prompt, workspace, mode = 'accept-edits', effort = 'high', model, conversation_id, preset, acceptance_criteria, verification_command, account, persona = true, onChunk, onDone, onError }) {
+function runAgyTask({ role, prompt, workspace, mode = 'accept-edits', effort = 'high', model, conversation_id, preset, acceptance_criteria, verification_command, account, persona = true, onChunk, onActivity, onDone, onError }) {
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.trim().startsWith('--')) {
     throw new Error('Invalid task prompt: ' + JSON.stringify(prompt) + ' (empty or looks like a CLI flag)');
   }
@@ -690,6 +690,7 @@ function runAgyTask({ role, prompt, workspace, mode = 'accept-edits', effort = '
     onLog: (text) => {
       taskRecord.lastActivity = text.trim();
       logStream.write(text);
+      if (onActivity) onActivity(taskRecord.lastActivity);
     },
     onInit: (conversationId) => {
       if (conversationId) taskRecord.conversationId = conversationId;
@@ -869,6 +870,7 @@ module.exports = {
   runTask,
   runAgyTask,
   cancelTask,
+  cancelMarkerPath,
   isTaskProcessLive,
   readUsageTotals,
   countRunningTasks,

@@ -14,6 +14,9 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 - **Terminals in Telegram**: start sessions, write to them, watch the live screen, press keys and copy files in both directions. Off by default, and opened with a 6-digit code from an authenticator app.
 - Messages when a session finishes, fails or waits for you.
 - **Docker**: run a2a-panel without `npm install -g`, with the image `ghcr.io/chandara-code/a2a-panel` for Intel/AMD and ARM. See [docs/docker.md](https://github.com/CHANDARA-code/a2a-panel/blob/main/docs/docker.md).
+- **Background tasks in Claude Code**: a2a-panel supports the MCP version `2026-07-28`. Claude keeps working while an agent, a team or another session does its job, and gets the result by itself. Needs Claude Code 2.1.304 or newer in a terminal. Older versions work as before.
+- Claude Code shows the progress of long calls, and cancelling a call there stops the agent.
+- Claude gets short instructions for choosing a role and an account, and for checking delegated work.
 - `a2a-panel server status`.
 - Settings: `A2A_MAX_SESSIONS`, `A2A_TELEGRAM_TERMINALS`, `A2A_TELEGRAM_UNLOCK_MINUTES`, `A2A_TELEGRAM_NOTIFY_SESSIONS`.
 
@@ -23,6 +26,7 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 
 ### Fixed
 
+- `a2a_cancel_task` says so when a task had already ended. Before, it answered "cancelled".
 - `a2a-panel server start` says that the server is running only after it answers. When it cannot start, it shows the reason. Before, it always said "started".
 - `a2a-panel server stop` never stops another program that got the saved process number, and says so when the server was started in another way.
 - `a2a-panel run` shows a short reason when a task cannot start, not a program error.

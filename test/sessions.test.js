@@ -1084,6 +1084,33 @@ test('Teamwork: idle queueing, sender label, answer, 3-step limit, circle check,
     const missingArg = await rpc(9, 'tools/call', { name: 'a2a_session_read', arguments: {} });
     assert.strictEqual(missingArg.result.isError, true);
 
+    const _meta = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': { extensions: { 'io.modelcontextprotocol/tasks': {} } } };
+    const background = async (id, args) => (await rpc(id, 'tools/call', { name: 'a2a_session_send', arguments: args, _meta })).result;
+    let nextId = 100;
+    const state = async (taskId) => (await rpc(nextId++, 'tasks/get', { taskId, _meta })).result;
+    const finished = (taskId) => waitFor(async () => {
+      const task = await state(taskId);
+      return task.status !== 'working' && task;
+    }, 10000);
+
+    const handed = await background(20, { to: 'agent-3', message: 'RULE: delay 800 answer-in-background', wait_seconds: '30' });
+    assert.strictEqual(handed.resultType, 'task');
+    assert.strictEqual((await state(handed.taskId)).status, 'working');
+    const answered = await finished(handed.taskId);
+    assert.strictEqual(answered.status, 'completed');
+    assert.strictEqual(answered.result.content[0].text, 'answer-in-background');
+
+    const impatient = await background(21, { session: 'agent-3', task: 'RULE: delay 2500 too-late', wait_seconds: 1 });
+    const gaveUp = await finished(impatient.taskId);
+    assert.strictEqual(gaveUp.statusMessage, 'Session wait ended');
+    assert.ok(gaveUp.result.content[0].text.includes(impatient.taskId));
+    assert.strictEqual((await rpc(22, 'tools/call', { name: 'a2a_session_wait', arguments: { message_id: impatient.taskId, wait_seconds: 10 } })).result.content[0].text, 'too-late');
+
+    const dropped = await background(23, { session: 'agent-3', task: 'RULE: delay 300 nobody-waits', wait_seconds: 30 });
+    assert.strictEqual((await rpc(24, 'tasks/cancel', { taskId: dropped.taskId, _meta })).result.resultType, 'complete');
+    assert.strictEqual((await state(dropped.taskId)).status, 'cancelled');
+    await rpc(25, 'tools/call', { name: 'a2a_session_wait', arguments: { message_id: dropped.taskId, wait_seconds: 10 } });
+
     const outMcp = spawn(process.execPath, [MCP_PATH], { env: sandbox.env, stdio: ['pipe', 'pipe', 'ignore'] });
     sandbox.procs.push(outMcp);
     const outReplies = new Map();
