@@ -27,7 +27,9 @@ const PROVIDERS = {
 
 const DOCKER_LOGIN_METHODS = { agy: ['browser'], claude: ['browser'], codex: ['device'] };
 const IN_DOCKER = process.env.A2A_DOCKER === '1';
-const CODEX_READ_ONLY_IN_DOCKER = 'Codex cannot work read-only inside Docker: its sandbox needs rights that containers do not get. Let it edit files, or use a Claude Code account for read-only work.';
+const CODEX_DOCKER_LIMIT = 'its sandbox needs rights that containers do not get.';
+const CODEX_READ_ONLY_IN_DOCKER = `Codex cannot work read-only inside Docker: ${CODEX_DOCKER_LIMIT} Let it edit files, or use a Claude Code account for read-only work.`;
+const CODEX_ASK_IN_DOCKER = `Codex cannot ask before it acts inside Docker: ${CODEX_DOCKER_LIMIT} Start it with "auto", or use Claude Code.`;
 if (IN_DOCKER) {
   for (const [id, methods] of Object.entries(DOCKER_LOGIN_METHODS)) PROVIDERS[id].loginMethods = methods;
 }
@@ -258,6 +260,7 @@ module.exports = {
   buildCommand,
   IN_DOCKER,
   CODEX_READ_ONLY_IN_DOCKER,
+  CODEX_ASK_IN_DOCKER,
   statusCommand,
   parseStatus,
   loginArgs,

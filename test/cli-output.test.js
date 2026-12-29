@@ -323,6 +323,15 @@ test('server stop leaves programs alone that it did not start', async () => {
   }
 });
 
+test('run explains why a task cannot start', async () => {
+  const box = makeSandbox(await freePort());
+  for (const extra of [[], ['--async']]) {
+    const res = await runCli(['run', 'code-reviewer', 'look', '--workspace', path.join(box.root, 'missing'), ...extra], box.env);
+    assert.strictEqual(res.code, 1);
+    assert.strictEqual(res.stderr.trim(), `Error: Workspace does not exist: ${path.join(box.root, 'missing')}`);
+  }
+});
+
 test('dashboard prints the address when no browser can be opened', { skip: process.platform === 'win32' }, async () => {
   const port = await freePort();
   const box = makeSandbox(port);

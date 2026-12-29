@@ -25,6 +25,7 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 
 - `a2a-panel server start` says that the server is running only after it answers. When it cannot start, it shows the reason. Before, it always said "started".
 - `a2a-panel server stop` never stops another program that got the saved process number, and says so when the server was started in another way.
+- `a2a-panel run` shows a short reason when a task cannot start, not a program error.
 - `a2a-panel dashboard` no longer ends with an error on computers without a browser.
 
 - Windows: saving accounts, settings and teams no longer fails when another program, such as a virus scanner, holds the file for a moment.

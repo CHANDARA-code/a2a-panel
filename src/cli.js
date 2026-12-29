@@ -1034,8 +1034,17 @@ async function handleRun(args) {
   console.log(`Mode: ${mode} | Effort: ${effort} | Preset: ${presetId || 'none'}`);
   console.log(`------------------------------------------------------------------------`);
 
+  const dispatch = (options) => {
+    try {
+      return runAgyTask(options);
+    } catch (err) {
+      console.error(`Error: ${err.message}`);
+      process.exit(1);
+    }
+  };
+
   if (isAsync) {
-    const { taskId, taskRecord } = runAgyTask({ role, prompt, workspace, mode, effort, preset, account });
+    const { taskId } = dispatch({ role, prompt, workspace, mode, effort, preset, account });
     console.log(`Task dispatched in background.`);
     console.log(`Task ID: ${taskId}`);
     return;
@@ -1051,7 +1060,7 @@ async function handleRun(args) {
   process.on('SIGINT', () => stopOnSignal('SIGINT'));
   process.on('SIGTERM', () => stopOnSignal('SIGTERM'));
 
-  const foreground = runAgyTask({
+  const foreground = dispatch({
     role,
     prompt,
     workspace,

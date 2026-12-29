@@ -112,7 +112,7 @@ If the panel does not open and `docker compose logs` says `Refused a connection 
 
 ## Limits
 
-- Codex cannot do read-only work in the container, because its sandbox needs rights that containers do not get. Read-only tasks and sessions with Codex stop with a clear message, and so do teams whose leader is a Codex account. Use Claude Code there. Codex sessions that ask first, and tasks that may edit files, work without that sandbox.
+- In the container, Codex can only work without asking, because its sandbox needs rights that containers do not get. Tasks that may edit files work, and so do sessions started with `auto`. Codex refuses read-only tasks, sessions that ask first, and the leader role of a team, which plans read-only. Use Claude Code for these.
 - Mobile and desktop builds that need Xcode, Android Studio or a screen do not work in the container.
 - Other tools your projects need (Python, Java, databases) are not in the image. Build your own on top of it:
 

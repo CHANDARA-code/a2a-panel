@@ -82,7 +82,7 @@ test('the forwarder survives a server that is not there', async () => {
   forwarder.close();
 });
 
-test('inside Docker Codex refuses read-only work and asks before every command that is not harmless', () => {
+test('inside Docker Codex refuses read-only work and work that asks first, because it could keep neither', () => {
   const run = (docker) => JSON.parse(execFileSync(process.execPath, ['-e', `
     const providers = require('./src/providers');
     const sessions = require('./src/session-agents');
@@ -95,7 +95,7 @@ test('inside Docker Codex refuses read-only work and asks before every command t
   const refusal = 'Codex cannot work read-only inside Docker';
   const bypass = '--dangerously-bypass-approvals-and-sandbox';
   const readOnly = '--ask-for-approval on-request --sandbox read-only';
-  assert.deepStrictEqual(run('1'), [refusal, bypass, refusal, '--ask-for-approval untrusted --sandbox danger-full-access', bypass, readOnly]);
+  assert.deepStrictEqual(run('1'), [refusal, bypass, refusal, 'Codex cannot ask before it acts inside Do', bypass, readOnly]);
   assert.deepStrictEqual(run(''), ['-s read-only', bypass, readOnly, '--ask-for-approval on-request --sandbox workspace-write', bypass, readOnly]);
 });
 
