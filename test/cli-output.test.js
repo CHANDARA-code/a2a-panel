@@ -323,6 +323,27 @@ test('server stop leaves programs alone that it did not start', async () => {
   }
 });
 
+test('status says so when the running server has another version than the command', async () => {
+  const port = await freePort();
+  const box = makeSandbox(port);
+  let panelVersion;
+  const old = http.createServer((req, res) => {
+    res.writeHead(req.url === '/health' ? 200 : 404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ status: 'healthy', service: 'antigravity-a2a-protocol-server', panelVersion }));
+  });
+  await new Promise((resolve) => old.listen(port, '127.0.0.1', resolve));
+  activeServers.push(old);
+  const unnamed = (await runCli(['status'], box.env)).stdout;
+  assert.ok(unnamed.includes('A2A Panel is running\n'));
+  assert.ok(unnamed.includes(`The server is an older version, this command is ${PKG_VERSION}. Run "a2a-panel server restart"`));
+  panelVersion = '0.6.9';
+  const named = (await runCli(['server', 'start'], box.env)).stdout;
+  assert.ok(named.includes('A2A Panel 0.6.9 is already running'));
+  assert.ok(named.includes('The server is version 0.6.9'));
+  panelVersion = PKG_VERSION;
+  assert.ok(!(await runCli(['status'], box.env)).stdout.includes('server restart'));
+});
+
 test('server start waits while a stopped server still lets go of its port', async () => {
   const port = await freePort();
   const box = makeSandbox(port);

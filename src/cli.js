@@ -452,13 +452,15 @@ const DOCKER_COMMANDS = [
   ['docker compose down', 'stop the server, your data stays']
 ];
 
-async function printServerPanel({ headline, health, managed, pid, showStatusHint = true, showUptime = false }) {
+async function printServerPanel({ state, health, managed, pid, showStatusHint = true, showUptime = false }) {
   const style = out.createOutput();
   const [telegramState, sessionsSummary] = await Promise.all([
     getTelegramSummary(true),
     getSessionsSummary()
   ]);
   const agents = formatAgents(style);
+  const running = health && health.panelVersion;
+  const oldServer = `The server is ${running ? `version ${running}` : 'an older version'}, this command is ${PKG_VERSION}. Run "a2a-panel server restart" to update it.`;
   const effectivePid = (health && health.pid) || pid || (managed ? autostart.status().pid : readPidFile());
   const serviceLabel = IN_DOCKER ? 'Docker container' : managed
     ? `login service (${loginServiceName()})${effectivePid ? `, PID ${effectivePid}` : ''}`
@@ -492,7 +494,8 @@ async function printServerPanel({ headline, health, managed, pid, showStatusHint
 
   const lines = [
     '',
-    style.ok(headline),
+    style.ok(`A2A Panel ${running ? `${running} ` : ''}${state}`),
+    ...(running === PKG_VERSION ? [] : ['', `  ${style.warn(oldServer)}`]),
     '',
     fieldBlock,
     '',
@@ -595,9 +598,8 @@ async function handleStatus() {
   const managed = autostart.isInstalled();
   const probe = await probeServer();
   if (probe.state === 'ours') {
-    const version = (probe.data && probe.data.panelVersion) || PKG_VERSION;
     await printServerPanel({
-      headline: `A2A Panel ${version} is running`,
+      state: 'is running',
       health: probe.data,
       managed,
       showStatusHint: false,
@@ -652,9 +654,8 @@ async function startServerFlow({ mode = 'start' } = {}) {
   if (mode === 'start') {
     const existing = await probePort();
     if (existing.state === 'ours') {
-      const version = (existing.data && existing.data.panelVersion) || PKG_VERSION;
       await printServerPanel({
-        headline: `A2A Panel ${version} is already running`,
+        state: 'is already running',
         health: existing.data,
         managed
       });
@@ -681,9 +682,8 @@ async function startServerFlow({ mode = 'start' } = {}) {
     if (!waited.ok) {
       printStartFailureAndExit({ reason: waited.reason, errLogPath, errOffset });
     }
-    const version = (waited.data && waited.data.panelVersion) || PKG_VERSION;
     await printServerPanel({
-      headline: mode === 'restart' ? `A2A Panel ${version} restarted` : `A2A Panel ${version} is running`,
+      state: mode === 'restart' ? 'restarted' : 'is running',
       health: waited.data,
       managed: true
     });
@@ -737,9 +737,8 @@ async function startServerFlow({ mode = 'start' } = {}) {
     printStartFailureAndExit({ reason: waited.reason, exitCode, errLogPath, errOffset });
   }
 
-  const version = (waited.data && waited.data.panelVersion) || PKG_VERSION;
   await printServerPanel({
-    headline: mode === 'restart' ? `A2A Panel ${version} restarted` : `A2A Panel ${version} is running`,
+    state: mode === 'restart' ? 'restarted' : 'is running',
     health: waited.data,
     managed: false,
     pid: child.pid
