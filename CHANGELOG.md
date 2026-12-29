@@ -13,9 +13,19 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 - **Other computers**: sessions on any computer you reach with SSH, with your own keys.
 - **Terminals in Telegram**: start sessions, write to them, watch the live screen, press keys and copy files in both directions. Off by default, and opened with a 6-digit code from an authenticator app.
 - Messages when a session finishes, fails or waits for you.
+- **Docker**: run a2a-panel without `npm install -g`, with the image `ghcr.io/chandara-code/a2a-panel` for Intel/AMD and ARM. See [docs/docker.md](https://github.com/CHANDARA-code/a2a-panel/blob/main/docs/docker.md).
+- `a2a-panel server status`.
 - Settings: `A2A_MAX_SESSIONS`, `A2A_TELEGRAM_TERMINALS`, `A2A_TELEGRAM_UNLOCK_MINUTES`, `A2A_TELEGRAM_NOTIFY_SESSIONS`.
 
+### Changed
+
+- Clearer command line output. `a2a-panel server start` and `a2a-panel status` show the panel address, host, service, agents, Telegram, log file and next steps. Colors are off when the output goes to a file or `NO_COLOR` is set.
+
 ### Fixed
+
+- `a2a-panel server start` says that the server is running only after it answers. When it cannot start, it shows the reason. Before, it always said "started".
+- `a2a-panel server stop` never stops another program that got the saved process number, and says so when the server was started in another way.
+- `a2a-panel dashboard` no longer ends with an error on computers without a browser.
 
 - Windows: saving accounts, settings and teams no longer fails when another program, such as a virus scanner, holds the file for a moment.
 - Windows: stopping an agent can no longer stop a2a-panel itself when Windows reuses a process number.

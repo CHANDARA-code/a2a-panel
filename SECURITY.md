@@ -87,6 +87,13 @@ Leader plans are untrusted text: a leader model reads repository content that co
 - The server refuses to start on any address except loopback (`127.0.0.1`, `localhost`, `::1`).
 - Do not forward the port to a network or the internet.
 
+### In Docker
+
+- The server still listens on `127.0.0.1` only, inside the container. A small forwarder passes on connections that come from Docker's own gateway, which is your computer, and refuses all others, for example from other containers.
+- `compose.yaml` publishes the port on `127.0.0.1` only. Docker Desktop hides where a connection comes from, so there this setting is the only protection against other computers. Do not change it.
+- Agents run as the owner of your projects folder, never as root, and the container has no extra rights. They see the projects folder and the container, not the rest of your computer.
+- Never add the Docker socket to the container.
+
 ### Not safe on a shared machine
 
 The web panel is served with its token embedded, and `GET` requests need no token. Any process or user on the same machine that can reach `127.0.0.1:5188` can load `/dashboard`, read the token, and start agents as you. Browsers on other sites are blocked (Host check, no CORS, same-origin check), but other local users are not. Do not run the HTTP server on a machine you share with people you do not trust. The MCP server that Claude Code starts does not open a port, so it is not affected.

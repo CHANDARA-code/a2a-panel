@@ -91,6 +91,7 @@ function resolveNpmGlobalRoot() {
 }
 
 async function installKind() {
+  if (process.env.A2A_DOCKER === '1') return 'docker';
   const globalRoot = await resolveNpmGlobalRoot();
   if (globalRoot && path.resolve(path.dirname(PACKAGE_ROOT)) === path.resolve(globalRoot)) return 'npm-global';
   if (fs.existsSync(path.join(PACKAGE_ROOT, '.git'))) return 'source';
@@ -112,6 +113,7 @@ function versionInfo(kind = cached && cached.kind) {
   let command = null;
   if (latest && kind === 'npm-global') command = `npm install -g ${PACKAGE.name}@${latest}`;
   if (kind === 'source') command = 'git pull && npm run build:panel';
+  if (kind === 'docker') command = 'docker compose pull && docker compose up -d';
   return {
     name: PACKAGE.name,
     current: PACKAGE.version,

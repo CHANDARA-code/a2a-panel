@@ -1,0 +1,31 @@
+name: a2a-panel
+
+services:
+  a2a-panel:
+    image: ghcr.io/chandara-code/a2a-panel:${A2A_VERSION:-latest}
+    build: .
+    container_name: ${A2A_CONTAINER_NAME:-a2a-panel}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${A2A_PORT:-5188}:${A2A_PORT:-5188}"
+    environment:
+      A2A_PORT: ${A2A_PORT:-5188}
+      A2A_AGENTS: ${A2A_AGENTS-claude codex}
+      A2A_PROJECTS: ${A2A_PROJECTS_IN_CONTAINER:-${A2A_PROJECTS}}
+      A2A_UID: ${A2A_UID:-}
+      A2A_GID: ${A2A_GID:-}
+      A2A_DOCKER_CLIENTS: ${A2A_DOCKER_CLIENTS:-}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - home:/home/a2a
+      - "${A2A_PROJECTS:?Write A2A_PROJECTS=/full/path/of/your/projects into the .env file next to compose.yaml}:${A2A_PROJECTS_IN_CONTAINER:-${A2A_PROJECTS}}"
+    working_dir: ${A2A_PROJECTS_IN_CONTAINER:-${A2A_PROJECTS}}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETGID, SETUID]
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  home:

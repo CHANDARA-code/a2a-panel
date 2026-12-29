@@ -23,7 +23,8 @@ The tag must equal `v` plus the `package.json` version, or the pipeline stops be
 2. **desktop-build**: builds Ubuntu (`.deb`, `.AppImage`), macOS (`arm64` & `x64` `.dmg`), and Windows (`x64` `.exe` NSIS & `.msi`) installers.
 3. **github-release**: creates a GitHub Release for the tag with generated notes and attaches the npm tarball, desktop installers, `SHA256SUMS.txt`, `a2a-panel.rb` (Homebrew Cask), and `a2a-panel-scoop.json` (Windows Scoop manifest). A version with a `-` in it (such as `0.6.0-rc.1`) is marked as a pre-release.
 4. **homebrew-tap**: if `HOMEBREW_TAP_TOKEN` is set (a fine-grained PAT with `Contents: Read & Write` on `CHANDARA-code/homebrew-tap`), automatically publishes `Casks/a2a-panel.rb` (stable) or `Casks/a2a-panel-beta.rb` (pre-release) to `CHANDARA-code/homebrew-tap`.
-5. **npm-publish**: publishes that same tarball to npm with provenance. Pre-releases go to the `next` tag, others to `latest`.
+5. **docker-image**: builds the container image for Intel/AMD and ARM and pushes it to `ghcr.io/chandara-code/a2a-panel` with the tags `<version>` and `next`, plus `latest` for a version without a `-`. The first push creates the package as **private**. Make it public once, in the package's settings on GitHub under **Danger Zone → Change visibility**; this cannot be undone.
+6. **npm-publish**: publishes that same tarball to npm with provenance. Pre-releases go to the `next` tag, others to `latest`.
 
 ## One-time setup for npm publishing
 
