@@ -121,9 +121,10 @@ test('inside Docker the panel names the Docker update command, offers sign-ins t
 });
 
 test('the image gets every file the npm package has, and the compose file keeps the panel on this computer', () => {
-  const read = (file) => fs.readFileSync(path.join(ROOT, file), 'utf-8');
+  const read = (file) => fs.readFileSync(path.join(ROOT, file), 'utf-8').replace(/\r\n/g, '\n');
   const dockerfile = read('Dockerfile');
   for (const file of require('../package.json').files) assert.ok(dockerfile.includes(file), `${file} is missing in the Dockerfile`);
+  assert.match(read('.gitattributes'), /^docker\/\*\.sh text eol=lf$/m);
   const compose = read('compose.yaml');
   const ports = compose.match(/ports:\n((?:\s+- .*\n)+)/)[1].trim().split('\n');
   assert.deepStrictEqual(ports.map((line) => line.trim()), ['- "127.0.0.1:${A2A_PORT:-5188}:${A2A_PORT:-5188}"']);

@@ -323,6 +323,19 @@ test('server stop leaves programs alone that it did not start', async () => {
   }
 });
 
+test('server start waits while a stopped server still lets go of its port', async () => {
+  const port = await freePort();
+  const box = makeSandbox(port);
+  const closing = net.createServer((socket) => socket.destroy());
+  await new Promise((resolve) => closing.listen(port, '127.0.0.1', resolve));
+  setTimeout(() => closing.close(), 1200);
+  const started = await runCli(['server', 'start'], box.env);
+  readPid(box.a2aHome);
+  assert.strictEqual(started.code, 0, started.stderr);
+  assert.ok(started.stdout.includes('is running'));
+  assert.strictEqual((await runCli(['server', 'stop'], box.env)).code, 0);
+});
+
 test('run explains why a task cannot start', async () => {
   const box = makeSandbox(await freePort());
   for (const extra of [[], ['--async']]) {

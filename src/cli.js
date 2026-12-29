@@ -25,6 +25,7 @@ const SERVER_SERVICE_NAME = 'antigravity-a2a-protocol-server';
 const START_TIMEOUT_MS = 10000;
 const STOP_TIMEOUT_MS = 5000;
 const POLL_INTERVAL_MS = 100;
+const PORT_RELEASE_MS = 3000;
 const IN_DOCKER = process.env.A2A_DOCKER === '1';
 const SERVER_COMMAND = /(a2a-panel|agy-bridge)[\\/]server\.js/;
 
@@ -223,7 +224,7 @@ function probeServer(timeoutMs = 1200) {
             }
           } catch (err) {}
         }
-        finish({ state: 'other' });
+        finish({ state: 'other', answered: true });
       });
     });
     req.on('socket', (socket) => {
@@ -245,6 +246,16 @@ function probeServer(timeoutMs = 1200) {
       finish({ state: 'free' });
     });
   });
+}
+
+async function probePort() {
+  const deadline = Date.now() + PORT_RELEASE_MS;
+  let probe = await probeServer();
+  while (probe.state === 'other' && !probe.answered && Date.now() < deadline) {
+    await sleep(POLL_INTERVAL_MS);
+    probe = await probeServer();
+  }
+  return probe;
 }
 
 function fetchJson(pathname, timeoutMs = 400) {
@@ -639,7 +650,7 @@ async function handleStatus() {
 async function startServerFlow({ mode = 'start' } = {}) {
   const managed = autostart.isInstalled();
   if (mode === 'start') {
-    const existing = await probeServer();
+    const existing = await probePort();
     if (existing.state === 'ours') {
       const version = (existing.data && existing.data.panelVersion) || PKG_VERSION;
       await printServerPanel({
@@ -680,7 +691,7 @@ async function startServerFlow({ mode = 'start' } = {}) {
   }
 
   if (mode === 'restart') {
-    const existing = await probeServer();
+    const existing = await probePort();
     if (existing.state === 'other') {
       printPortInUseAndExit();
     }
