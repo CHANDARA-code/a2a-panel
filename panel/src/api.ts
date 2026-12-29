@@ -460,7 +460,7 @@ export interface VersionInfo {
   checksEnabled: boolean;
   checkedAt: string | null;
   error: string | null;
-  install: "npm-global" | "source" | "other" | null;
+  install: "npm-global" | "source" | "docker" | "other" | null;
   canUpdate: boolean;
   command: string | null;
   notesUrl: string | null;

@@ -385,6 +385,8 @@ function readApiKey(account) {
 const API_KEY_PATTERN = /^[\x21-\x7e]{8,1024}$/;
 const LOCAL_KEY_PATTERN = /^[\x21-\x7e]{1,1024}$/;
 const LOOPBACK_URL = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?(\/|$)/;
+const DOCKER_HOST_URL = /^http:\/\/host\.docker\.internal(:\d{1,5})?(\/|$)/;
+const isLocalUrl = (text) => LOOPBACK_URL.test(text) || (process.env.A2A_DOCKER === '1' && DOCKER_HOST_URL.test(text));
 const BLOCKED_METADATA_HOSTS = new Set([
   '169.254.169.254',
   '169.254.170.2',
@@ -399,7 +401,7 @@ function validBaseUrl(value, service) {
     if (service.baseUrl === '' || /\{/.test(service.baseUrl || '')) throw new AccountError(`${service.name} needs a base URL`, 400);
     return null;
   }
-  if (text.length > 300 || /[\s"'\\<>{}\x00-\x1f\x7f]/.test(text) || !(/^https:\/\/[^/]/.test(text) || LOOPBACK_URL.test(text))) {
+  if (text.length > 300 || /[\s"'\\<>{}\x00-\x1f\x7f]/.test(text) || !(/^https:\/\/[^/]/.test(text) || isLocalUrl(text))) {
     throw new AccountError('The base URL must be an https:// address (http:// only for localhost), without spaces or placeholders like {WorkspaceId}', 400);
   }
   let parsed;
