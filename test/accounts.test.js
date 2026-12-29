@@ -821,10 +821,11 @@ function onFakeWindows(script) {
       if (bin === 'taskkill') { stopped.push(args.join(' ')); return ''; }
       const next = lookups.length > 1 ? lookups.shift() : lookups[0];
       if (next === 'fails') throw new Error('lookup failed');
-      return JSON.stringify(next.map(([ProcessId, ParentProcessId]) => ({ ProcessId, ParentProcessId, CreationDate: 'x', CommandLine: 'c' + ProcessId })));
+      const only = /ProcessId=(\\d+)/.exec(args.join(' '));
+      return JSON.stringify(next.filter(([id]) => !only || id === Number(only[1])).map(([ProcessId, ParentProcessId, CreationDate = 'x']) => ({ ProcessId, ParentProcessId, CreationDate, CommandLine: 'c' + ProcessId })));
     };
     process.kill = (pid) => { if (!alive.has(pid)) throw Object.assign(new Error('gone'), { code: 'ESRCH' }); return true; };
-    const { killProcessTree, isGroupAlive, processRows } = require('./src/platform');
+    const { killProcessTree, isGroupAlive, processRows, processStart } = require('./src/platform');
     ${script}
   `], { encoding: 'utf-8', cwd: ROOT }).trim();
 }
@@ -857,6 +858,41 @@ test('on Windows a failed process lookup is tried again and never means that not
     console.log(seen.join(', '));
   `);
   assert.strictEqual(out, 'true, true, false');
+});
+
+test('on Windows a task stays stoppable when its process number was used before or a lookup fails', () => {
+  const logs = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-win-'));
+  const out = onFakeWindows(`
+    process.env.A2A_LOGS_DIR = ${JSON.stringify(logs)};
+    const { isTaskProcessLive } = require('./src/dispatcher');
+    let now = 5000000;
+    Date.now = () => now;
+    alive.add(900001);
+    const task = 'a2a_1700000000000_win01';
+    const recorded = (start) => ['start', 'verify'].forEach((ext) => require('fs').writeFileSync(require('path').join(${JSON.stringify(logs)}, task + '.' + ext), start));
+    const seen = [];
+
+    lookups = [[[900001, 1, 'earlier program']]];
+    processRows(true);
+    now += 900;
+    lookups = [[[900001, 1, 'our program']]];
+    seen.push(processStart(900001));
+    recorded('our program');
+    seen.push(isTaskProcessLive(task, 900001));
+
+    lookups = [[[900009, 1]]];
+    processRows(true);
+    now += 100;
+    lookups = ['fails', [[900001, 1, 'our program']]];
+    seen.push(isTaskProcessLive(task, 900001));
+
+    now += 5000;
+    lookups = [[[900001, 1, 'another program']]];
+    seen.push(isTaskProcessLive(task, 900001));
+    console.log(seen.join(', '));
+  `);
+  fs.rmSync(logs, { recursive: true, force: true });
+  assert.strictEqual(out, 'our program, true, true, false');
 });
 
 test('on Windows a tree that seems to contain a2a-panel itself is stopped one process at a time', () => {

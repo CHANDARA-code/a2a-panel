@@ -28,6 +28,7 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 
 ### Fixed
 
+- On Windows, stopping a task is no longer sometimes refused with "Task process is not running" while it still runs.
 - In windows narrower than 1200 pixels, the panel's menu no longer slides under the buttons on the right.
 - `a2a_cancel_task` says so when a task had already ended. Before, it answered "cancelled".
 - `a2a-panel server start` says that the server is running only after it answers. When it cannot start, it shows the reason. Before, it always said "started".

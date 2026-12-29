@@ -264,7 +264,7 @@ function processRow(pid) {
 
 function processStart(pid) {
   if (isWindows) {
-    const row = processRow(pid);
+    const row = singleProcessRow(pid);
     return row ? row.start : '';
   }
   try {

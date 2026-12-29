@@ -98,15 +98,10 @@ function processCommand(pid) {
   return row ? row.command : '';
 }
 
-function cachedProcessStart(pid) {
-  const row = processRow(pid);
-  return row ? row.start : '';
-}
-
 function startMatches(pid, recordedStart) {
-  const current = cachedProcessStart(pid);
-  if (!current) return !processRow(pid);
-  return sameStart(current, recordedStart) || sameStart(localeProcessStart(pid), recordedStart);
+  const row = processRow(pid);
+  if (!row) return true;
+  return sameStart(row.start, recordedStart) || sameStart(localeProcessStart(pid), recordedStart);
 }
 
 function readTaskStart(taskId) {
