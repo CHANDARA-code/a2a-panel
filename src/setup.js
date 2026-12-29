@@ -97,14 +97,34 @@ function runDoctor() {
 }
 
 function printDoctor(checks) {
-  const marks = { ok: '\x1b[32m✓\x1b[0m', warn: '\x1b[33m!\x1b[0m', fail: '\x1b[31m✗\x1b[0m' };
-  console.log('\na2a-panel doctor\n');
-  for (const check of checks) {
-    console.log(`  ${marks[check.level]} ${check.label.padEnd(26)} ${check.detail}`);
+  const out = require('./cli-output').createOutput();
+  const failed = checks.filter((check) => check.level === 'fail');
+  const warned = checks.filter((check) => check.level === 'warn');
+  const passed = checks.filter((check) => check.level === 'ok');
+  const labelWidth = Math.max(0, ...checks.map((check) => out.visibleLength(check.label)));
+
+  const groups = [
+    ['Required problems', failed, (text) => out.fail(text)],
+    ['Warnings', warned, (text) => out.warn(text)],
+    ['Passed', passed, (text) => out.ok(text)]
+  ];
+
+  const lines = ['', out.heading('A2A Panel doctor')];
+  for (const [title, items, format] of groups) {
+    if (!items.length) continue;
+    lines.push('', `  ${out.heading(title)}`);
+    for (const check of items) {
+      lines.push(`    ${format(`${out.padEnd(check.label, labelWidth)}  ${check.detail}`)}`);
+    }
   }
-  const failed = checks.filter((check) => check.level === 'fail').length;
-  console.log(failed ? `\n${failed} required check(s) failed.\n` : '\nAll required checks passed.\n');
-  return failed === 0;
+  const summary = failed.length
+    ? out.fail(`${failed.length} required check(s) failed`)
+    : warned.length
+      ? out.warn(`All required checks passed (${warned.length} warning(s))`)
+      : out.ok('All required checks passed');
+  lines.push('', summary, '');
+  console.log(lines.join('\n'));
+  return failed.length === 0;
 }
 
 function registerCommand() {

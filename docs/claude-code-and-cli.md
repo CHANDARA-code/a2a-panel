@@ -36,6 +36,28 @@ a2a-panel dashboard
 # Start / Stop the HTTP & JSON-RPC daemon (listening on port 5188)
 a2a-panel server start
 a2a-panel server stop
+```
+
+Example `a2a-panel server start` output:
+
+```text
+✓ A2A Panel 0.7.0 is running
+
+  Panel      http://127.0.0.1:5188/dashboard
+  Host       127.0.0.1:5188, only reachable from this computer
+  Service    background process, PID 64647
+  Agents     Claude Code, Codex signed in · Antigravity signed out
+  Telegram   off
+  Logs       ~/.a2a-panel/server.log
+
+  Next
+    a2a-panel dashboard          open the panel in your browser
+    a2a-panel status             see what is running
+    a2a-panel server stop        stop the server
+    a2a-panel autostart enable   start it at every login
+```
+
+```bash
 
 # Start the daemon and dashboard automatically at login (macOS, Linux and Windows)
 a2a-panel autostart enable

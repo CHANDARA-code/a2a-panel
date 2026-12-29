@@ -11,226 +11,916 @@ const autostart = require('./autostart');
 const accounts = require('./accounts');
 const providers = require('./providers');
 const teams = require('./teams');
-const { execFileSyncCommand, isWindows } = require('./platform');
+const settings = require('./settings');
+const out = require('./cli-output');
+const { execFileSyncCommand, isWindows, processExists, processRow, killProcessTree } = require('./platform');
 
 const PORT = parseInt(process.env.A2A_PORT || '5188', 10);
 const HOST = process.env.A2A_HOST || '127.0.0.1';
+const PKG_VERSION = require('../package.json').version;
 const PID_FILE = path.join(DATA_DIR, 'server.pid');
 const OPEN_COMMAND = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open';
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
+const SERVER_SERVICE_NAME = 'antigravity-a2a-protocol-server';
+const START_TIMEOUT_MS = 10000;
+const STOP_TIMEOUT_MS = 5000;
+const POLL_INTERVAL_MS = 100;
+const IN_DOCKER = process.env.A2A_DOCKER === '1';
+const SERVER_COMMAND = /(a2a-panel|agy-bridge)[\\/]server\.js/;
+
+const HELP_SECTIONS = [
+  {
+    title: 'Start here',
+    commands: [
+      ['a2a-panel status', 'Show server status, agents and active work'],
+      ['a2a-panel dashboard [--no-open]', 'Open the web panel in your browser'],
+      ['a2a-panel doctor', 'Check Node.js, CLIs, sign-in and Claude Code setup'],
+      ['a2a-panel init [--dry-run]', 'Register A2A Panel as an MCP server in Claude Code'],
+      ['a2a-panel list', 'List available developer roles and specialties']
+    ]
+  },
+  {
+    title: 'Tasks',
+    commands: [
+      ['a2a-panel run <role> "<prompt>"', 'Dispatch a task to a developer role'],
+      ['a2a-panel tasks', 'List running and recent tasks (alias: ps)'],
+      ['a2a-panel logs [taskId] [-f]', 'Show or stream logs of a task'],
+      ['a2a-panel usage [--days N]', 'Show token usage, quota windows and budgets']
+    ],
+    note: 'Run options: --workspace, --mode, --effort, --async, --preset, --account'
+  },
+  {
+    title: 'Accounts',
+    commands: [
+      ['a2a-panel accounts [list]', 'List accounts and sign-in status'],
+      ['a2a-panel accounts add <id> --provider <p>', 'Add an account (agy, claude, codex)'],
+      ['a2a-panel accounts add <id> --service <s>', 'Add an API key account (stdin or A2A_API_KEY)'],
+      ['a2a-panel accounts key <id>', 'Replace an API key (--base-url, --fast-model)'],
+      ['a2a-panel accounts services', 'List supported API providers and local gateways'],
+      ['a2a-panel accounts budget <id>', 'Set or clear a token budget (--period, --tokens)'],
+      ['a2a-panel accounts login <id>', 'Sign in to an account in this terminal'],
+      ['a2a-panel accounts check <id>', 'Check account sign-in status'],
+      ['a2a-panel accounts logout <id>', 'Sign out of an account (Claude Code, Codex)'],
+      ['a2a-panel accounts delete <id>', 'Delete an account and its isolated profile']
+    ]
+  },
+  {
+    title: 'Teams',
+    commands: [
+      ['a2a-panel teams [list]', 'List configured developer teams'],
+      ['a2a-panel teams show <id>', 'Show team leader, members and settings'],
+      ['a2a-panel teams templates', 'List starter team templates'],
+      ['a2a-panel teams new <id> --template <t>', 'Create a team from a template'],
+      ['a2a-panel teams new <id> --file <f>', 'Create a team from a JSON file'],
+      ['a2a-panel teams delete <id>', 'Delete a team'],
+      ['a2a-panel teams run <id> "<goal>"', 'Run a team on a goal (--workspace, --plan)'],
+      ['a2a-panel teams runs', 'List recent team runs'],
+      ['a2a-panel teams execute <runId>', 'Execute a planned team run']
+    ]
+  },
+  {
+    title: 'Presets',
+    commands: [
+      ['a2a-panel presets [list]', 'List preference presets'],
+      ['a2a-panel presets show <id>', 'Print a preset\'s markdown files'],
+      ['a2a-panel presets templates', 'List starter preset templates'],
+      ['a2a-panel presets new <id>', 'Create a preset (--template <t> | --from <id>)'],
+      ['a2a-panel presets default <id|none>', 'Set or clear the default preset'],
+      ['a2a-panel presets delete <id>', 'Delete a preset']
+    ]
+  },
+  {
+    title: 'Sessions',
+    commands: [
+      ['a2a-panel session list', 'Show all terminal sessions'],
+      ['a2a-panel session new <type> <name>', 'Start a session (shell, claude, codex, agy)'],
+      ['a2a-panel session open <name>', 'Attach to a session (Ctrl-] leaves it running)'],
+      ['a2a-panel session send <name> "<text>"', 'Send text or hand over a task (--no-wait)'],
+      ['a2a-panel session read <name> [--lines N]', 'Show the latest answer and end of the screen'],
+      ['a2a-panel session stop <name>', 'Stop a running session'],
+      ['a2a-panel session resume <name>', 'Continue a stopped session'],
+      ['a2a-panel session delete <name>', 'Delete a stopped session'],
+      ['a2a-panel session notes [add "<text>"]', 'Read or add notes shared in this folder']
+    ]
+  },
+  {
+    title: 'Server',
+    commands: [
+      ['a2a-panel server start', 'Start the server in the background'],
+      ['a2a-panel server stop', 'Stop the background server'],
+      ['a2a-panel server restart', 'Restart the server'],
+      ['a2a-panel server run', 'Run the server in the foreground'],
+      ['a2a-panel autostart [status]', 'Show whether the server starts at login'],
+      ['a2a-panel autostart enable', 'Start the server and panel at login'],
+      ['a2a-panel autostart disable', 'Stop starting the server at login']
+    ]
+  },
+  {
+    title: 'Other',
+    commands: [
+      ['a2a-panel mcp', 'Run the MCP server for Claude Code (stdio)'],
+      ['a2a-panel version', 'Print the A2A Panel version'],
+      ['a2a-panel help', 'Show this help']
+    ]
+  }
+];
+
+function renderHelpSections(sections, title, subtitle) {
+  const style = out.createOutput();
+  const width = Math.max(...sections.flatMap((s) => s.commands.map(([cmd]) => style.visibleLength(cmd))));
+  const lines = ['', style.heading(title)];
+  if (subtitle) lines.push(style.dim(subtitle));
+  for (const section of sections) {
+    lines.push('', style.heading(section.title));
+    lines.push(style.commands(section.commands, { indent: '  ', gap: 2, minWidth: width }));
+    if (section.note) lines.push(`  ${style.dim(section.note)}`);
+  }
+  lines.push('');
+  return lines.join('\n');
+}
 
 function showHelp() {
-  console.log(`
-========================================================================
-  A2A-PANEL: Claude Code (Team Leader) <-> Antigravity (Senior Devs)
-========================================================================
+  console.log(renderHelpSections(
+    HELP_SECTIONS,
+    `A2A Panel ${PKG_VERSION}`,
+    'Delegate coding work across Antigravity, Claude Code and Codex agents.'
+  ));
+}
 
-Usage:
-  a2a-panel list                      List all Antigravity expert dev personas & specialties
-  a2a-panel status                    Show A2A server health & agent status
-  a2a-panel tasks                     List all running & recent tasks (alias: ps)
-  a2a-panel doctor                    Check Node, agy, sign-in, git, data folder and Claude Code setup
-  a2a-panel init [--dry-run]          Register this bridge as an MCP server in Claude Code
-  a2a-panel usage [--days N]          Show token usage totals, quota windows and budgets
-  a2a-panel logs [taskId] [-f]        View or stream live logs of a task (or latest task)
-  a2a-panel dashboard [--no-open]     Open the web task panel (monitor, dispatch, cancel)
-  a2a-panel run <role> "<task prompt>"  Dispatch task to an Antigravity developer
-  a2a-panel accounts [list]           List signed-in accounts and status
-  a2a-panel accounts add <id> --provider <agy|claude|codex> [--label <l>] [--model <m>]
-  a2a-panel accounts add <id> --service <service> [--base-url <u>] [--model <m>] [--fast-model <m>] [--label <l>]
-                                      Add an API key account; the key is read from stdin or A2A_API_KEY
-  a2a-panel accounts key <id> [--base-url <u>] [--fast-model <m>]  Replace an API key (stdin or A2A_API_KEY)
-  a2a-panel accounts services         List the API services (DeepSeek, Kimi, GLM, MiniMax, Qwen, OpenRouter, OpenAI, …)
-  a2a-panel accounts budget <id> --period day|week|month --tokens N [--stop]
-  a2a-panel accounts budget <id> --clear
-  a2a-panel accounts login <id>       Sign in to an account in this terminal
-  a2a-panel accounts check <id>       Check account sign-in status
-  a2a-panel accounts logout <id>      Sign out of an account (Claude Code, Codex)
-  a2a-panel accounts delete <id>      Delete an account and its isolated profile
-  a2a-panel teams [list]              List configured developer teams
-  a2a-panel teams show <id>           Show team details, leader and members
-  a2a-panel teams new <id> --file <f> Create a team from a JSON definition file
-  a2a-panel teams templates           List team templates (web, iOS, Android, Flutter, API, bug fix, review, release)
-  a2a-panel teams new <id> --template <t> Create a team from a template, with your accounts picked
-  a2a-panel teams delete <id>         Delete a team
-  a2a-panel teams run <id> "<goal>"   Run a team on a goal (--workspace, --plan)
-  a2a-panel teams runs                List recent team runs
-  a2a-panel teams execute <runId>     Execute a planned team run
-  a2a-panel presets [list]            List preference presets (coding style, libraries, tech defaults)
-  a2a-panel presets show <id>         Print a preset's markdown files
-  a2a-panel presets templates         List the starter templates presets can be created from
-  a2a-panel presets new <id> [--template <t> | --from <preset>]   Create a preset
-  a2a-panel presets default <id|none> Set or clear the preset used when none is given
-  a2a-panel presets delete <id>       Delete a preset
-  a2a-panel server start              Start A2A protocol HTTP & JSON-RPC daemon in background
-  a2a-panel server stop               Stop background A2A daemon
-  a2a-panel server restart            Restart A2A daemon
-  a2a-panel server run                Run A2A server in foreground
-  a2a-panel autostart [status]        Show whether the server starts at login
-  a2a-panel autostart enable          Start the server (and dashboard) at login, and now
-  a2a-panel autostart disable         Stop starting the server at login
-  a2a-panel mcp                       Run A2A MCP server for Claude Code (stdio)
-
-Options for "a2a-panel run":
-  --workspace <path>   Target workspace (defaults to current directory)
-  --mode <mode>        Execution mode: accept-edits (default), plan
-  --effort <effort>    Reasoning effort: low, medium, high (default), xhigh, max
-  --async              Run in background and print task ID
-  --preset <id|none>   Preference preset to include (defaults to the default preset)
-  --account <id>       Account to run the task on (defaults to "agy")
-
-Available Roles:
-  web-engineer, api-engineer, mobile-engineer, desktop-engineer,
-  test-engineer, bug-triager, security-auditor, code-reviewer,
-  web-performance-auditor, solution-architect, devops-engineer,
-  release-manager, lead-software-engineer
-`);
+function showServerHelp() {
+  const serverSection = HELP_SECTIONS.find((section) => section.title === 'Server');
+  console.log(renderHelpSections(
+    [serverSection],
+    `A2A Panel ${PKG_VERSION}`,
+    'Manage the background server and login service.'
+  ));
 }
 
 async function handleList() {
+  const style = out.createOutput();
   const card = getAgentCard();
-  console.log(`\nAgent Name: ${card.name} (v${card.version})`);
-  console.log(`Provider:   ${card.provider.organization} (${card.provider.url})`);
-  console.log(`Description:\n  ${card.description}\n`);
-  console.log('Senior Software Developer Team Skills:');
-  console.log('------------------------------------------------------------------------');
-  (card.skills || card.roles || []).forEach(r => {
-    console.log(`• \x1b[1m\x1b[36m${r.id.padEnd(25)}\x1b[0m ${r.name}`);
-    console.log(`  \x1b[90m${r.description}\x1b[0m\n`);
+  const roles = card.skills || card.roles || [];
+  const width = style.terminalWidth();
+  const idWidth = Math.max(0, ...roles.map((r) => style.visibleLength(r.id)));
+  const lines = ['', style.heading(`A2A Panel roles (${roles.length})`)];
+  for (const role of roles) {
+    lines.push('', `  ${style.padEnd(style.cyan(style.bold(role.id)), idWidth)}  ${role.name}`);
+    if (role.description) {
+      lines.push(style.dim(style.wrapText(role.description, Math.min(width, 96), '    ')));
+    }
+  }
+  lines.push(
+    '',
+    `  ${style.heading('Next')}`,
+    style.commands([['a2a-panel run <role> "<prompt>"', 'dispatch a task to a role']], { indent: '    ', gap: 3 }),
+    ''
+  );
+  console.log(lines.join('\n'));
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function hostForUrl(host) {
+  return host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
+}
+
+function serverUrl(pathname = '') {
+  return `http://${hostForUrl(HOST)}:${PORT}${pathname}`;
+}
+
+function hostDescription() {
+  return LOOPBACK_HOSTS.has(HOST)
+    ? `${HOST}:${PORT}, only reachable from this computer`
+    : `${HOST}:${PORT}`;
+}
+
+function loginServiceName() {
+  const kind = autostart.platform();
+  if (kind === 'launchd') return autostart.LABEL;
+  if (kind === 'startup') return autostart.STARTUP_FILE;
+  return autostart.UNIT;
+}
+
+function probeServer(timeoutMs = 1200) {
+  return new Promise((resolve) => {
+    let settled = false;
+    let connected = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+    const req = http.get({ hostname: HOST, port: PORT, path: '/health', timeout: timeoutMs }, (res) => {
+      let body = '';
+      res.on('data', (chunk) => { body += chunk; });
+      res.on('end', () => {
+        if (res.statusCode === 200) {
+          try {
+            const parsed = JSON.parse(body);
+            if (parsed && parsed.service === SERVER_SERVICE_NAME) {
+              finish({ state: 'ours', data: parsed });
+              return;
+            }
+          } catch (err) {}
+        }
+        finish({ state: 'other' });
+      });
+    });
+    req.on('socket', (socket) => {
+      socket.once('connect', () => { connected = true; });
+    });
+    req.on('timeout', () => {
+      req.destroy();
+      finish({ state: connected ? 'other' : 'free' });
+    });
+    req.on('error', (err) => {
+      if (err && err.code === 'ECONNREFUSED') {
+        finish({ state: 'free' });
+        return;
+      }
+      if (connected || (err && (err.code === 'ECONNRESET' || err.code === 'HPE_INVALID_CONSTANT'))) {
+        finish({ state: 'other' });
+        return;
+      }
+      finish({ state: 'free' });
+    });
   });
 }
 
-function checkServerOnline() {
+function fetchJson(pathname, timeoutMs = 400) {
   return new Promise((resolve) => {
-    const req = http.get(`http://${HOST}:${PORT}/health`, (res) => {
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    const req = http.get({ hostname: HOST, port: PORT, path: pathname, timeout: timeoutMs }, (res) => {
       let body = '';
-      res.on('data', d => body += d);
+      res.on('data', (chunk) => { body += chunk; });
       res.on('end', () => {
+        if (res.statusCode !== 200) return finish(null);
         try {
-          resolve({ online: true, data: JSON.parse(body) });
-        } catch {
-          resolve({ online: true, data: body });
+          finish(JSON.parse(body));
+        } catch (err) {
+          finish(null);
         }
       });
     });
-    req.on('error', () => resolve({ online: false }));
-    req.setTimeout(1500, () => {
+    req.on('timeout', () => {
       req.destroy();
-      resolve({ online: false });
+      finish(null);
     });
+    req.on('error', () => finish(null));
   });
 }
 
-async function handleStatus() {
-  const s = await checkServerOnline();
-  console.log('\n--- A2A Protocol Server Status ---');
-  if (s.online) {
-    console.log(`Status:      \x1b[32mONLINE\x1b[0m`);
-    console.log(`URL:         http://${HOST}:${PORT}`);
-    console.log(`Agent Card:  http://${HOST}:${PORT}/.well-known/agent-card.json`);
-    console.log(`JSON-RPC:    http://${HOST}:${PORT}/rpc`);
-    console.log(`Active Tasks: ${s.data.activeTaskCount || 0}`);
-    console.log(`Dashboard:   http://${HOST}:${PORT}/dashboard`);
-  } else {
-    console.log(`Status:      \x1b[33mOFFLINE (Background daemon not running)\x1b[0m`);
-    console.log(`(Note: Claude Code MCP connects directly via stdio without needing the HTTP daemon.)`);
+function safeFileSize(filePath) {
+  try {
+    return fs.statSync(filePath).size;
+  } catch (err) {
+    return 0;
   }
-  const atLogin = autostart.status();
-  console.log(`At login:    ${atLogin.installed ? 'starts automatically' : 'off (run "a2a-panel autostart enable")'}`);
 }
 
-async function handleServer(subcmd) {
-  const managed = autostart.isInstalled();
-  const report = (result, done) => {
-    if (result.ok) console.log(`\x1b[32m[✓] ${done}\x1b[0m`);
-    else console.error(`[A2A] ${result.output}`);
-  };
+function readAddedErrorLines(filePath, startOffset = 0, maxLines = 8) {
+  try {
+    const size = fs.statSync(filePath).size;
+    const from = size >= startOffset ? startOffset : 0;
+    const length = size - from;
+    if (length <= 0) return [];
+    const readLen = Math.min(length, 65536);
+    const readFrom = size - readLen;
+    const buf = Buffer.alloc(readLen);
+    const fd = fs.openSync(filePath, 'r');
+    try {
+      fs.readSync(fd, buf, 0, readLen, readFrom);
+    } finally {
+      fs.closeSync(fd);
+    }
+    return buf
+      .toString('utf-8')
+      .split(/\r?\n/)
+      .map((line) => line.trimEnd())
+      .filter((line) => line.trim().length > 0)
+      .slice(-maxLines);
+  } catch (err) {
+    return [];
+  }
+}
 
-  if (subcmd === 'run') {
-    require('./server').startServer();
+function readPidFile() {
+  try {
+    const raw = fs.readFileSync(PID_FILE, 'utf-8').trim();
+    const pid = parseInt(raw, 10);
+    return Number.isInteger(pid) && pid > 0 ? pid : null;
+  } catch (err) {
+    return null;
+  }
+}
+
+function savedServer(probe) {
+  const pid = readPidFile();
+  if (!pid || !processExists(pid)) return { state: fs.existsSync(PID_FILE) ? 'stale' : 'none', pid };
+  if (probe.state === 'ours' && probe.data.pid) return { state: probe.data.pid === pid ? 'ours' : 'stale', pid };
+  const row = processRow(pid);
+  if (!row || !row.command) return { state: 'unknown', pid };
+  const ours = row.command.includes(path.join(PACKAGE_ROOT, 'server.js')) || SERVER_COMMAND.test(row.command);
+  return { state: ours ? 'ours' : 'stale', pid };
+}
+
+function otherPortCommand(command) {
+  const port = PORT === 5190 ? 5191 : 5190;
+  return isWindows ? `$env:A2A_PORT=${port}; ${command}` : `A2A_PORT=${port} ${command}`;
+}
+
+function removePidFile(expectedPid) {
+  try {
+    if (!fs.existsSync(PID_FILE)) return;
+    if (expectedPid !== undefined && readPidFile() !== expectedPid) return;
+    fs.unlinkSync(PID_FILE);
+  } catch (err) {}
+}
+
+function formatAgents(style) {
+  let list;
+  try {
+    list = accounts.listAccounts();
+  } catch (err) {
+    return null;
+  }
+  const order = ['claude', 'codex', 'agy'];
+  const byProvider = new Map();
+  for (const acc of list) {
+    if (!acc || !acc.provider) continue;
+    const state = acc.status && acc.status.state;
+    const prev = byProvider.get(acc.provider);
+    if (state === 'signed-in') {
+      byProvider.set(acc.provider, 'signed-in');
+    } else if (state === 'signed-out' && prev !== 'signed-in') {
+      byProvider.set(acc.provider, 'signed-out');
+    } else if (state === 'error' && prev !== 'signed-in' && prev !== 'signed-out') {
+      byProvider.set(acc.provider, 'error');
+    } else if (!prev) {
+      byProvider.set(acc.provider, 'unknown');
+    }
+  }
+  const keys = [...new Set([...order, ...byProvider.keys()])].filter((k) => byProvider.has(k));
+  const signedIn = [];
+  const signedOut = [];
+  const errored = [];
+  for (const key of keys) {
+    const name = (providers.PROVIDERS[key] && providers.PROVIDERS[key].name) || key;
+    const state = byProvider.get(key);
+    if (state === 'signed-in') signedIn.push(name);
+    else if (state === 'signed-out') signedOut.push(name);
+    else if (state === 'error') errored.push(name);
+  }
+  const parts = [];
+  if (signedIn.length) parts.push(`${signedIn.join(', ')} signed in`);
+  if (signedOut.length) parts.push(`${signedOut.join(', ')} signed out`);
+  if (errored.length) parts.push(`${errored.join(', ')} error`);
+  return parts.length ? parts.join(style.sep) : null;
+}
+
+async function getTelegramSummary(serverOnline) {
+  if (serverOnline) {
+    const live = await fetchJson('/api/telegram/status', 350);
+    const st = live && live.status;
+    if (st && typeof st.state === 'string') {
+      if (st.state === 'listening') return st.bot ? `on (@${st.bot})` : 'on';
+      return st.state;
+    }
+  }
+  try {
+    const enabled = settings.get('A2A_TELEGRAM_ENABLED');
+    if (!enabled) return 'off';
+    const configured = Boolean(settings.get('A2A_TELEGRAM_BOT_TOKEN') && settings.get('A2A_TELEGRAM_CHAT_ID'));
+    return configured ? 'on' : 'incomplete';
+  } catch (err) {
+    return null;
+  }
+}
+
+async function getSessionsSummary() {
+  try {
+    const { SESSIONS_DIR } = require('./session-paths');
+    if (!fs.existsSync(SESSIONS_DIR)) return null;
+    const sessionClient = require('./session-client');
+    let timer;
+    const conn = await Promise.race([
+      sessionClient.connect({ start: false }).catch(() => null),
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve(null), 300);
+        if (timer.unref) timer.unref();
+      })
+    ]);
+    clearTimeout(timer);
+    if (!conn) return null;
+    try {
+      const hello = await Promise.race([
+        conn.request('hello'),
+        new Promise((resolve) => {
+          timer = setTimeout(() => resolve(null), 300);
+          if (timer.unref) timer.unref();
+        })
+      ]);
+      clearTimeout(timer);
+      return hello && hello.live > 0 ? `${hello.live} open` : null;
+    } finally {
+      conn.close();
+    }
+  } catch (err) {
+    return null;
+  }
+}
+
+const DOCKER_COMMANDS = [
+  ['docker compose logs -f', 'follow the log'],
+  ['docker compose restart', 'restart the server'],
+  ['docker compose down', 'stop the server, your data stays']
+];
+
+async function printServerPanel({ headline, health, managed, pid, showStatusHint = true, showUptime = false }) {
+  const style = out.createOutput();
+  const [telegramState, sessionsSummary] = await Promise.all([
+    getTelegramSummary(true),
+    getSessionsSummary()
+  ]);
+  const agents = formatAgents(style);
+  const effectivePid = (health && health.pid) || pid || (managed ? autostart.status().pid : readPidFile());
+  const serviceLabel = IN_DOCKER ? 'Docker container' : managed
+    ? `login service (${loginServiceName()})${effectivePid ? `, PID ${effectivePid}` : ''}`
+    : `background process${effectivePid ? `, PID ${effectivePid}` : ''}`;
+  const uptimeVal = showUptime && health && typeof health.uptime === 'number' && health.uptime >= 1
+    ? style.duration(health.uptime)
+    : null;
+  const tasksVal = health && health.activeTaskCount > 0 ? `${health.activeTaskCount} running` : null;
+  const logFile = managed ? autostart.logFiles().out : path.join(DATA_DIR, 'server.log');
+
+  const fieldBlock = style.fields([
+    ['Panel', serverUrl('/dashboard')],
+    ['Host', hostDescription()],
+    ['Service', serviceLabel],
+    ['Uptime', uptimeVal],
+    ['Agents', agents],
+    ['Telegram', telegramState],
+    ['Sessions', sessionsSummary],
+    ['Tasks', tasksVal],
+    ['Logs', IN_DOCKER ? 'docker compose logs' : style.homePath(logFile)]
+  ]);
+
+  const nextCommands = IN_DOCKER ? DOCKER_COMMANDS : [
+    ['a2a-panel dashboard', 'open the panel in your browser'],
+    showStatusHint
+      ? ['a2a-panel status', 'see what is running']
+      : ['a2a-panel tasks', 'list running and recent tasks'],
+    ['a2a-panel server stop', 'stop the server'],
+    !managed ? ['a2a-panel autostart enable', 'start it at every login'] : null
+  ];
+
+  const lines = [
+    '',
+    style.ok(headline),
+    '',
+    fieldBlock,
+    '',
+    `  ${style.heading('Next')}`,
+    style.commands(nextCommands, { indent: '    ', gap: 3 }),
+    ''
+  ];
+  console.log(lines.join('\n'));
+}
+
+function printPortInUseAndExit() {
+  const errOut = out.forStream(process.stderr);
+  const command = autostart.isInstalled() ? 'a2a-panel autostart enable' : 'a2a-panel server start';
+  const lines = [
+    '',
+    errOut.fail(`Port ${PORT} is used by another program`),
+    '',
+    `  ${errOut.heading('Choose another port')}`,
+    errOut.commands([[otherPortCommand(command), 'start on a different port']], { indent: '    ', gap: 3 }),
+    ''
+  ];
+  console.error(lines.join('\n'));
+  process.exit(1);
+}
+
+function printStartFailureAndExit({ reason, exitCode, errLogPath, errOffset, detail }) {
+  const errOut = out.forStream(process.stderr);
+  let headline = 'A2A Panel failed to start';
+  if (reason === 'exited') {
+    headline = exitCode !== null && exitCode !== undefined
+      ? `A2A Panel failed to start (exited with code ${exitCode})`
+      : 'A2A Panel exited before becoming ready';
+  } else if (reason === 'timeout') {
+    headline = `A2A Panel did not answer within ${Math.round(START_TIMEOUT_MS / 1000)} s`;
+  }
+  const errorLines = errLogPath ? readAddedErrorLines(errLogPath, errOffset, 8) : [];
+  const lines = ['', errOut.fail(headline)];
+  if (detail) {
+    lines.push('', `  ${detail}`);
+  }
+  if (errorLines.length) {
+    lines.push('');
+    for (const line of errorLines) lines.push(`  ${errOut.dim(line)}`);
+  }
+  if (errLogPath) {
+    lines.push('', errOut.fields([['Logs', errOut.homePath(errLogPath)]], { indent: '  ', gap: 2, minWidth: 4 }));
+  }
+  lines.push('');
+  console.error(lines.join('\n'));
+  process.exit(1);
+}
+
+async function waitForHealth({ child, isExited, timeoutMs = START_TIMEOUT_MS }) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (child && (isExited() || !processExists(child.pid))) {
+      return { ok: false, reason: 'exited' };
+    }
+    const probe = await probeServer(500);
+    if (probe.state === 'ours') {
+      if (child) {
+        if (isExited() || !processExists(child.pid)) return { ok: false, reason: 'exited' };
+        if (probe.data && probe.data.pid && probe.data.pid !== child.pid) {
+          await sleep(POLL_INTERVAL_MS);
+          continue;
+        }
+      }
+      return { ok: true, data: probe.data };
+    }
+    await sleep(POLL_INTERVAL_MS);
+  }
+  if (child && (isExited() || !processExists(child.pid))) {
+    return { ok: false, reason: 'exited' };
+  }
+  return { ok: false, reason: 'timeout' };
+}
+
+async function waitForProcessExit(pid, timeoutMs = STOP_TIMEOUT_MS) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!processExists(pid)) return true;
+    await sleep(POLL_INTERVAL_MS);
+  }
+  return !processExists(pid);
+}
+
+async function waitForServerDown(timeoutMs = STOP_TIMEOUT_MS) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const probe = await probeServer(400);
+    if (probe.state !== 'ours') return true;
+    await sleep(POLL_INTERVAL_MS);
+  }
+  const finalProbe = await probeServer(400);
+  return finalProbe.state !== 'ours';
+}
+
+async function handleStatus() {
+  const style = out.createOutput();
+  const managed = autostart.isInstalled();
+  const probe = await probeServer();
+  if (probe.state === 'ours') {
+    const version = (probe.data && probe.data.panelVersion) || PKG_VERSION;
+    await printServerPanel({
+      headline: `A2A Panel ${version} is running`,
+      health: probe.data,
+      managed,
+      showStatusHint: false,
+      showUptime: true
+    });
     return;
   }
 
-  if (subcmd === 'start') {
-    if (managed) {
-      report(autostart.start(), `A2A server started by the login service (${autostart.LABEL})`);
-      console.log(`    Dashboard: http://${HOST}:${PORT}/dashboard`);
+  const [telegramState, sessionsSummary] = await Promise.all([
+    getTelegramSummary(false),
+    getSessionsSummary()
+  ]);
+  const agents = formatAgents(style);
+  const atLogin = autostart.status();
+  const atLoginVal = atLogin.installed ? `on (${atLogin.detail})` : 'off';
+
+  const headline = probe.state === 'other'
+    ? style.warn(`A2A Panel is not running (port ${PORT} is used by another program)`)
+    : style.dot('A2A Panel is not running');
+
+  const fieldBlock = style.fields([
+    ['At login', atLoginVal],
+    ['Agents', agents],
+    ['Telegram', telegramState],
+    ['Sessions', sessionsSummary]
+  ]);
+
+  const startCommands = probe.state === 'other'
+    ? [[otherPortCommand(managed ? 'a2a-panel autostart enable' : 'a2a-panel server start'), 'start on a different port']]
+    : [
+        ['a2a-panel server start', 'start the server in the background'],
+        !managed ? ['a2a-panel autostart enable', 'start it at every login'] : null
+      ];
+
+  const lines = [
+    '',
+    headline,
+    '',
+    fieldBlock,
+    '',
+    `  ${style.dim('Claude Code still works without the server through MCP.')}`,
+    '',
+    `  ${style.heading('Start it')}`,
+    style.commands(startCommands, { indent: '    ', gap: 3 }),
+    ''
+  ];
+  console.log(lines.join('\n'));
+}
+
+async function startServerFlow({ mode = 'start' } = {}) {
+  const managed = autostart.isInstalled();
+  if (mode === 'start') {
+    const existing = await probeServer();
+    if (existing.state === 'ours') {
+      const version = (existing.data && existing.data.panelVersion) || PKG_VERSION;
+      await printServerPanel({
+        headline: `A2A Panel ${version} is already running`,
+        health: existing.data,
+        managed
+      });
       return;
     }
-    const s = await checkServerOnline();
-    if (s.online) {
-      console.log(`A2A Server is already running on http://${HOST}:${PORT}`);
-      return;
+    if (existing.state === 'other') {
+      printPortInUseAndExit();
     }
+  }
 
-    const outLog = fs.openSync(path.join(DATA_DIR, 'server.log'), 'a');
-    const errLog = fs.openSync(path.join(DATA_DIR, 'server.err'), 'a');
+  if (managed) {
+    const errLogPath = autostart.logFiles().err;
+    const errOffset = safeFileSize(errLogPath);
+    const result = mode === 'restart' ? autostart.restart() : autostart.start();
+    if (!result.ok) {
+      printStartFailureAndExit({
+        reason: 'service',
+        errLogPath,
+        errOffset,
+        detail: result.output || `Could not start login service (${loginServiceName()})`
+      });
+    }
+    const waited = await waitForHealth({});
+    if (!waited.ok) {
+      printStartFailureAndExit({ reason: waited.reason, errLogPath, errOffset });
+    }
+    const version = (waited.data && waited.data.panelVersion) || PKG_VERSION;
+    await printServerPanel({
+      headline: mode === 'restart' ? `A2A Panel ${version} restarted` : `A2A Panel ${version} is running`,
+      health: waited.data,
+      managed: true
+    });
+    return;
+  }
 
-    const child = spawn(process.execPath, [path.join(PACKAGE_ROOT, 'server.js')], {
+  if (mode === 'restart') {
+    const existing = await probeServer();
+    if (existing.state === 'other') {
+      printPortInUseAndExit();
+    }
+  }
+
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const outLogPath = path.join(DATA_DIR, 'server.log');
+  const errLogPath = path.join(DATA_DIR, 'server.err');
+  const errOffset = safeFileSize(errLogPath);
+
+  const outLog = fs.openSync(outLogPath, 'a');
+  const errLog = fs.openSync(errLogPath, 'a');
+  let child;
+  try {
+    child = spawn(process.execPath, [path.join(PACKAGE_ROOT, 'server.js')], {
       detached: true,
       windowsHide: isWindows,
       stdio: ['ignore', outLog, errLog]
     });
-    child.unref();
+  } finally {
+    fs.closeSync(outLog);
+    fs.closeSync(errLog);
+  }
 
-    fs.writeFileSync(PID_FILE, child.pid.toString());
-    console.log(`\x1b[32m[✓] A2A Server started in background (PID: ${child.pid})\x1b[0m`);
+  let exited = false;
+  let exitCode = null;
+  child.once('exit', (code) => {
+    exited = true;
+    exitCode = code;
+  });
+  child.unref();
+
+  fs.writeFileSync(PID_FILE, String(child.pid));
+
+  const waited = await waitForHealth({ child, isExited: () => exited });
+  if (!waited.ok) {
+    if (!exited && processExists(child.pid)) {
+      try {
+        process.kill(child.pid, 'SIGTERM');
+      } catch (err) {}
+    }
+    removePidFile(child.pid);
+    printStartFailureAndExit({ reason: waited.reason, exitCode, errLogPath, errOffset });
+  }
+
+  const version = (waited.data && waited.data.panelVersion) || PKG_VERSION;
+  await printServerPanel({
+    headline: mode === 'restart' ? `A2A Panel ${version} restarted` : `A2A Panel ${version} is running`,
+    health: waited.data,
+    managed: false,
+    pid: child.pid
+  });
+}
+
+async function stopServerFlow({ quiet = false } = {}) {
+  const style = out.createOutput();
+  const errOut = out.forStream(process.stderr);
+  const managed = autostart.isInstalled();
+
+  if (managed) {
+    const before = autostart.status();
+    const result = autostart.stop();
+    if (!result.ok) {
+      console.error(`\n${errOut.fail(`Could not stop A2A Panel (${loginServiceName()})`)}${result.output ? `\n  ${result.output}` : ''}\n`);
+      process.exit(1);
+    }
+    await waitForServerDown(STOP_TIMEOUT_MS);
+    if (!quiet) {
+      const pidText = before.pid ? `, PID ${before.pid}` : '';
+      const lines = [
+        '',
+        style.ok(`Stopped A2A Panel (login service ${loginServiceName()}${pidText})`),
+        '',
+        `  ${style.dim('It starts again at your next login.')}`,
+        `  ${style.dim('Run "a2a-panel autostart disable" to turn that off.')}`,
+        ''
+      ];
+      console.log(lines.join('\n'));
+    }
+    return;
+  }
+
+  const probe = await probeServer();
+  const { state, pid } = savedServer(probe);
+  if (state === 'unknown') {
+    console.error(`\n${errOut.fail(`Could not check whether PID ${pid} is A2A Panel, so nothing was stopped. Try again.`)}\n`);
+    process.exit(1);
+  }
+  if (state === 'stale') removePidFile();
+  if (state !== 'ours' && probe.state === 'ours') {
+    const where = IN_DOCKER
+      ? 'It is the main program of this Docker container. Use "docker compose restart" or "docker compose down".'
+      : 'Stop it where you started it: in its terminal or in the desktop app.';
+    const elsewhere = `A2A Panel is running${probe.data.pid ? ` (PID ${probe.data.pid})` : ''}, but "a2a-panel server start" did not start it`;
+    console.error(`\n${errOut.fail(elsewhere)}\n\n  ${where}\n`);
+    process.exit(1);
+  }
+  if (state !== 'ours') {
+    if (!quiet) {
+      console.log(`\n${state === 'stale' ? style.warn('A2A Panel was not running (removed stale PID file)') : style.dot('A2A Panel is not running')}\n`);
+    }
+    return;
+  }
+
+  try {
+    process.kill(pid, 'SIGTERM');
+  } catch (err) {
+    if (err.code !== 'ESRCH') {
+      console.error(`\n${errOut.fail(`Could not stop A2A Panel (PID ${pid}): ${err.message}`)}\n`);
+      process.exit(1);
+    }
+  }
+
+  let gone = await waitForProcessExit(pid, STOP_TIMEOUT_MS);
+  if (!gone) {
+    try {
+      killProcessTree(pid, 'SIGKILL');
+    } catch (err) {}
+    gone = await waitForProcessExit(pid, 1000);
+  }
+  if (!gone) {
+    console.error(`\n${errOut.fail(`A2A Panel (PID ${pid}) did not stop within ${Math.round(STOP_TIMEOUT_MS / 1000)} s`)}\n`);
+    process.exit(1);
+  }
+
+  removePidFile(pid);
+  if (!quiet) {
+    console.log(`\n${style.ok(`Stopped A2A Panel (background process, PID ${pid})`)}\n`);
+  }
+}
+
+async function handleServer(subcmd) {
+  if (subcmd === 'help' || subcmd === '--help' || subcmd === '-h') {
+    showServerHelp();
+    return;
+  }
+
+  if (subcmd === 'run') {
+    const style = out.createOutput();
+    const lines = [
+      '',
+      style.dot(`Starting A2A Panel ${PKG_VERSION}`),
+      '',
+      style.fields([
+        ['Panel', serverUrl('/dashboard')],
+        ['Host', hostDescription()]
+      ], { indent: '  ', gap: 2, minWidth: 5 }),
+      '',
+      `  ${style.dim('Press Ctrl+C to stop.')}`,
+      ''
+    ];
+    console.log(lines.join('\n'));
+    require('./server').startServer();
+    return;
+  }
+
+  if (subcmd === 'status') {
+    await handleStatus();
+    return;
+  }
+
+  if (subcmd === 'start') {
+    await startServerFlow({ mode: 'start' });
     return;
   }
 
   if (subcmd === 'stop') {
-    if (managed) {
-      report(autostart.stop(), 'Stopped the A2A server');
-      console.log('    It starts again at your next login. Run "a2a-panel autostart disable" to turn that off.');
-      return;
-    }
-    if (fs.existsSync(PID_FILE)) {
-      const pid = parseInt(fs.readFileSync(PID_FILE, 'utf-8').trim(), 10);
-      try {
-        process.kill(pid, 'SIGTERM');
-        fs.unlinkSync(PID_FILE);
-        console.log(`\x1b[32m[✓] Stopped A2A Server (PID: ${pid})\x1b[0m`);
-      } catch (err) {
-        if (fs.existsSync(PID_FILE)) fs.unlinkSync(PID_FILE);
-      }
-      return;
-    }
-    console.log('Server is not running or already stopped.');
+    await stopServerFlow({ quiet: false });
     return;
   }
 
   if (subcmd === 'restart') {
-    if (managed) {
-      report(autostart.restart(), 'A2A server restarted by the login service');
+    if (autostart.isInstalled()) {
+      await startServerFlow({ mode: 'restart' });
       return;
     }
-    await handleServer('stop');
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    await handleServer('start');
+    await stopServerFlow({ quiet: true });
+    await startServerFlow({ mode: 'restart' });
     return;
   }
 
-  console.log('Unknown server command. Use "a2a-panel server [start|stop|restart|run]"');
+  const errOut = out.forStream(process.stderr);
+  const valid = [
+    ['a2a-panel server start', 'Start the server in the background'],
+    ['a2a-panel server stop', 'Stop the background server'],
+    ['a2a-panel server restart', 'Restart the server'],
+    ['a2a-panel server status', 'Show whether the server is running'],
+    ['a2a-panel server run', 'Run the server in the foreground']
+  ];
+  const lines = [
+    '',
+    errOut.fail(`Unknown server command "${subcmd}"`),
+    '',
+    `  ${errOut.heading('Valid commands')}`,
+    errOut.commands(valid, { indent: '    ', gap: 3 }),
+    ''
+  ];
+  console.error(lines.join('\n'));
+  process.exit(1);
 }
 
 async function stopManualServer() {
   if (!fs.existsSync(PID_FILE)) return;
-  await handleServer('stop');
-  await new Promise((resolve) => setTimeout(resolve, 500));
+  await stopServerFlow({ quiet: true });
 }
 
 async function handleAutostart(args) {
   const sub = args[0] || 'status';
+  const style = out.createOutput();
+  const errOut = out.forStream(process.stderr);
   try {
     if (sub === 'status') {
       const state = autostart.status();
-      console.log(`Start at login: ${state.installed ? '\x1b[32mon\x1b[0m' : 'off'}${state.installed ? ` (${state.detail}${state.pid ? `, PID ${state.pid}` : ''})` : ''}`);
       if (state.installed) {
-        console.log(`Service file:   ${autostart.servicePath()}`);
-        console.log(`Logs:           ${autostart.logFiles().out}`);
-      }
-      else console.log('Run "a2a-panel autostart enable" to start the server and dashboard at login.');
-      if (state.installed && autostart.lingerEnabled() === false) {
-        console.log('Note: it starts when you log in. To start it at boot without logging in, run: sudo loginctl enable-linger $USER');
+        const statusDetail = `${state.detail}${state.pid ? `, PID ${state.pid}` : ''}`;
+        const lines = [
+          '',
+          style.ok('Start at login is on'),
+          '',
+          style.fields([
+            ['Service', statusDetail],
+            ['File', style.homePath(autostart.servicePath())],
+            ['Logs', style.homePath(autostart.logFiles().out)]
+          ], { indent: '  ', gap: 2, minWidth: 7 })
+        ];
+        if (autostart.lingerEnabled() === false) {
+          lines.push('', `  ${style.dim('Starts when you log in. For boot without login: sudo loginctl enable-linger $USER')}`);
+        }
+        lines.push('');
+        console.log(lines.join('\n'));
+      } else {
+        const lines = [
+          '',
+          style.dot('Start at login is off'),
+          '',
+          `  ${style.heading('Next')}`,
+          style.commands([['a2a-panel autostart enable', 'start the server and panel at login']], { indent: '    ', gap: 3 }),
+          ''
+        ];
+        console.log(lines.join('\n'));
       }
       return;
     }
@@ -242,23 +932,37 @@ async function handleAutostart(args) {
       }
       if (!autostart.isInstalled()) await stopManualServer();
       const { file } = autostart.enable();
-      console.log(`\x1b[32m[✓] The A2A server now starts at login.\x1b[0m`);
-      console.log(`    Service file: ${file}`);
-      console.log(`    Dashboard:    http://${HOST}:${PORT}/dashboard`);
-      console.log(`    Logs:         ${autostart.logFiles().out} and server.err`);
-      console.log('    Your current PATH was saved in the service. Run "a2a-panel autostart enable" again after you move agy, Node.js or this folder.');
+      const lines = [
+        '',
+        style.ok('A2A Panel now starts at login'),
+        '',
+        style.fields([
+          ['Service', style.homePath(file)],
+          ['Panel', serverUrl('/dashboard')],
+          ['Logs', style.homePath(autostart.logFiles().out)]
+        ], { indent: '  ', gap: 2, minWidth: 7 }),
+        '',
+        `  ${style.dim('Your current PATH was saved in the service. Run "a2a-panel autostart enable" again if you move agy, Node.js or this folder.')}`
+      ];
       if (autostart.lingerEnabled() === false) {
-        console.log('    It starts when you log in. To start it at boot without logging in, run: sudo loginctl enable-linger $USER');
+        lines.push(`  ${style.dim('Starts when you log in. For boot without login: sudo loginctl enable-linger $USER')}`);
       }
+      lines.push('');
+      console.log(lines.join('\n'));
       return;
     }
     if (sub === 'disable') {
-      console.log(autostart.disable() ? '\x1b[32m[✓] The A2A server no longer starts at login, and it was stopped.\x1b[0m' : 'Start at login was not enabled.');
+      const removed = autostart.disable();
+      console.log(
+        removed
+          ? `\n${style.ok('A2A Panel no longer starts at login and was stopped')}\n`
+          : `\n${style.dot('Start at login was not enabled')}\n`
+      );
       return;
     }
     throw new Error(`Unknown autostart command "${sub}". Use status, enable or disable.`);
   } catch (err) {
-    console.error(`Error: ${err.message}`);
+    console.error(`\n${errOut.fail(err.message)}\n`);
     process.exit(1);
   }
 }
@@ -429,30 +1133,19 @@ function handlePresets(args) {
 }
 
 async function handleTasks() {
-  const logsDir = path.join(DATA_DIR, 'logs');
-  const s = await checkServerOnline();
+  const style = out.createOutput();
+  const logsDir = process.env.A2A_LOGS_DIR || path.join(DATA_DIR, 'logs');
+  const probe = await probeServer();
 
   let tasks = [];
-  if (s.online) {
-    try {
-      tasks = await new Promise((resolve) => {
-        http.get(`http://${HOST}:${PORT}/tasks`, (res) => {
-          let body = '';
-          res.on('data', d => body += d);
-          res.on('end', () => {
-            try { resolve(JSON.parse(body).tasks || []); } catch { resolve([]); }
-          });
-        }).on('error', () => resolve([]));
-      });
-    } catch {
-      tasks = [];
-    }
+  if (probe.state === 'ours') {
+    const data = await fetchJson('/tasks', 1500);
+    tasks = (data && Array.isArray(data.tasks)) ? data.tasks : [];
   }
 
-  // Also check logs directory for offline history
   if (tasks.length === 0 && fs.existsSync(logsDir)) {
-    const files = fs.readdirSync(logsDir).filter(f => f.endsWith('.log'));
-    tasks = files.map(f => {
+    const files = fs.readdirSync(logsDir).filter((f) => f.endsWith('.log'));
+    tasks = files.map((f) => {
       const id = f.replace('.log', '');
       const stat = fs.statSync(path.join(logsDir, f));
       return {
@@ -466,26 +1159,66 @@ async function handleTasks() {
     }).sort((a, b) => new Date(b.startedAt) - new Date(a.startedAt)).slice(0, 15);
   }
 
-  console.log('\n--- Active & Recent A2A Tasks ---');
   if (tasks.length === 0) {
-    console.log('No recent tasks found.');
+    console.log(`\n${style.heading('A2A Panel tasks')}\n\n  ${style.dim('No recent tasks.')}\n`);
     return;
   }
 
-  console.log('-------------------------------------------------------------------------------------------------');
-  console.log(`${'TASK ID'.padEnd(26)} ${'ROLE'.padEnd(22)} ${'STATUS'.padEnd(14)} ${'STARTED'.padEnd(20)}`);
-  console.log('-------------------------------------------------------------------------------------------------');
-  tasks.forEach(t => {
-    let statusColored = t.status;
-    if (t.status === 'running') statusColored = `\x1b[33m${t.status}\x1b[0m`;
-    else if (t.status === 'completed') statusColored = `\x1b[32m${t.status}\x1b[0m`;
-    else if (t.status === 'failed') statusColored = `\x1b[31m${t.status}\x1b[0m`;
+  const rows = tasks.map((t) => ({
+    id: String(t.id || ''),
+    role: String(t.role || 'developer'),
+    status: String(t.status || 'unknown'),
+    started: style.relativeTime(t.startedAt)
+  }));
 
-    const startedTime = t.startedAt ? new Date(t.startedAt).toLocaleTimeString() : 'N/A';
-    console.log(`${t.id.padEnd(26)} ${(t.role || 'developer').padEnd(22)} ${statusColored.padEnd(23)} ${startedTime.padEnd(20)}`);
-  });
-  console.log('-------------------------------------------------------------------------------------------------');
-  console.log(`Tip: Run "a2a logs <taskId> -f" to stream a task's real-time output.\n`);
+  const headers = ['TASK ID', 'ROLE', 'STATUS', 'STARTED'];
+  const widths = [
+    Math.max(headers[0].length, ...rows.map((r) => r.id.length)),
+    Math.max(headers[1].length, ...rows.map((r) => r.role.length)),
+    Math.max(headers[2].length, ...rows.map((r) => r.status.length)),
+    Math.max(headers[3].length, ...rows.map((r) => r.started.length))
+  ];
+
+  const maxLine = style.terminalWidth();
+  const overhead = 2 + 2 * 3;
+  const totalWidth = () => overhead + widths[0] + widths[1] + widths[2] + widths[3];
+  if (totalWidth() > maxLine) {
+    const shrink = (idx, minVal) => {
+      const excess = totalWidth() - maxLine;
+      if (excess <= 0) return;
+      widths[idx] = Math.max(minVal, widths[idx] - excess);
+    };
+    shrink(1, 10);
+    shrink(0, 12);
+    shrink(3, 8);
+    shrink(2, 6);
+  }
+
+  const colorStatus = (statusText, rawStatus) => {
+    if (rawStatus === 'running') return style.yellow(statusText);
+    if (rawStatus === 'completed') return style.green(statusText);
+    if (rawStatus === 'failed') return style.red(statusText);
+    return style.dim(statusText);
+  };
+
+  const lines = [
+    '',
+    style.heading('A2A Panel tasks'),
+    '',
+    `  ${style.dim(`${style.padEnd(headers[0], widths[0])}  ${style.padEnd(headers[1], widths[1])}  ${style.padEnd(headers[2], widths[2])}  ${headers[3]}`)}`
+  ];
+
+  for (const r of rows) {
+    const idCell = style.padEnd(style.truncate(r.id, widths[0]), widths[0]);
+    const roleCell = style.padEnd(style.truncate(r.role, widths[1]), widths[1]);
+    const statusText = style.truncate(r.status, widths[2]);
+    const statusCell = style.padEnd(colorStatus(statusText, r.status), widths[2]);
+    const startedCell = style.truncate(r.started, widths[3]);
+    lines.push(`  ${idCell}  ${roleCell}  ${statusCell}  ${startedCell}`);
+  }
+
+  lines.push('', `  ${style.dim('Tip: run "a2a-panel logs <taskId> -f" to stream a task\'s output.')}`, '');
+  console.log(lines.join('\n'));
 }
 
 async function handleAccounts(args) {
@@ -1044,9 +1777,9 @@ async function main() {
   }
 
   if (cmd === 'dashboard') {
-    const panelUrl = `http://${HOST}:${PORT}/dashboard`;
+    const panelUrl = serverUrl('/dashboard');
     console.log(panelUrl);
-    if (!args.includes('--no-open')) spawn(OPEN_COMMAND, [panelUrl], { stdio: 'ignore', detached: true }).unref();
+    if (!args.includes('--no-open')) spawn(OPEN_COMMAND, [panelUrl], { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
     return;
   }
 
