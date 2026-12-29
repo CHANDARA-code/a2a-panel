@@ -5,44 +5,12 @@ const DEFAULT_WAIT_SECONDS = 600;
 const MAX_WAIT_SECONDS = 3600;
 const session = { type: 'string', description: 'Session name or id, from a2a_session_list.' };
 
-const SESSION_LIST_OUTPUT_SCHEMA = {
-  type: 'object',
-  properties: {
-    sessions: {
-      type: 'array',
-      items: {
-        type: 'object',
-        properties: {
-          id: { type: 'string' },
-          name: { type: 'string' },
-          kind: { type: 'string' },
-          account: { type: ['string', 'null'] },
-          state: { type: 'string' },
-          estimated: { type: 'boolean' },
-          message: { type: ['string', 'null'] },
-          workspace: { type: ['string', 'null'] },
-          host: { type: ['string', 'null'] },
-          goal: { type: ['string', 'null'] },
-          queued: { type: 'integer' },
-          allowAgentInput: { type: 'boolean' },
-          isSelf: { type: 'boolean' }
-        },
-        required: ['id', 'name', 'kind', 'state', 'estimated', 'queued', 'allowAgentInput', 'isSelf'],
-        additionalProperties: false
-      }
-    }
-  },
-  required: ['sessions'],
-  additionalProperties: false
-};
-
 const TOOLS = [
   {
     name: 'a2a_session_list',
     title: 'List Terminal Sessions',
     description: 'List the live terminal sessions in a2a-panel: other agents (Claude Code, Codex, Antigravity) and shells, with their folder, goal and status. Use it to see who else is working and on what.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-    outputSchema: SESSION_LIST_OUTPUT_SCHEMA,
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
   },
   {
@@ -138,24 +106,6 @@ function describe(info) {
   return parts.join('\n');
 }
 
-function structuredSession(info) {
-  return {
-    id: String(info.id),
-    name: String(info.name || info.id),
-    kind: String(info.kind || ''),
-    account: info.account ? String(info.account) : null,
-    state: String(info.state || 'unknown'),
-    estimated: Boolean(info.estimated),
-    message: info.message ? String(info.message) : null,
-    workspace: info.workspace ? String(info.workspace) : null,
-    host: info.host ? String(info.host) : null,
-    goal: info.goal ? String(info.goal) : null,
-    queued: Number.isInteger(info.queued) ? info.queued : (Number(info.queued) || 0),
-    allowAgentInput: Boolean(info.allowAgentInput),
-    isSelf: info.id === self()
-  };
-}
-
 function waitMs(value) {
   const seconds = Number(value);
   return Math.min(Number.isFinite(seconds) && seconds >= 0 ? seconds : DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS) * 1000;
@@ -189,63 +139,34 @@ async function waitMessage(messageId, timeoutMs, options) {
   return client.request('wait', { messageId, timeoutMs }, options);
 }
 
-async function runDetailed(name, args = {}) {
+async function run(name, args = {}) {
   if (name === 'a2a_session_list') {
     const { sessions } = await client.request('list');
     const live = sessions.filter((s) => s.state !== 'stopped');
-    return {
-      text: live.length ? live.map(describe).join('\n\n') : 'No session is open.',
-      structuredContent: { sessions: live.map(structuredSession) }
-    };
+    return live.length ? live.map(describe).join('\n\n') : 'No session is open.';
   }
   if (name === 'a2a_session_read') {
     const result = await client.request('read', { id: required(firstText(args.session, args.name, args.id), 'session'), lines: Math.min(Number(args.lines) || 60, 500) });
-    return {
-      text: [describe(result.session), result.answer ? `\nLatest answer:\n${result.answer}` : '', `\nEnd of the screen:\n${result.text || '(empty)'}`].filter(Boolean).join('\n')
-    };
+    return [describe(result.session), result.answer ? `\nLatest answer:\n${result.answer}` : '', `\nEnd of the screen:\n${result.text || '(empty)'}`].filter(Boolean).join('\n');
   }
   if (name === 'a2a_session_send') {
-    const sent = await delegate(args);
-    return {
-      text: describeResult(sent.messageId, await waitMessage(sent.messageId, waitMs(args.wait_seconds)))
-    };
+    const { messageId } = await delegate(args);
+    return describeResult(messageId, await waitMessage(messageId, waitMs(args.wait_seconds)));
   }
   if (name === 'a2a_session_wait') {
-    return {
-      text: describeResult(args.message_id, await waitMessage(args.message_id, waitMs(args.wait_seconds)))
-    };
+    return describeResult(args.message_id, await waitMessage(args.message_id, waitMs(args.wait_seconds)));
   }
   if (name === 'a2a_session_start') {
     const { session: created } = await client.request('create', {
       kind: args.agent, name: args.name, account: args.account, workspace: args.workspace || (self() ? '' : process.cwd()), goal: args.goal, autonomy: args.autonomy, model: args.model, from: self(), source: 'session'
     });
-    return {
-      text: `Started.\n${describe(created)}\nSend it work with a2a_session_send.`
-    };
+    return `Started.\n${describe(created)}\nSend it work with a2a_session_send.`;
   }
   const workspace = args.workspace || process.cwd();
   if (args.text) await client.request('addNote', { from: self(), workspace, text: args.text });
   const own = self() ? (await client.request('list')).sessions.find((s) => s.id === self()) : null;
   const { notes } = await client.request('notes', { workspace: own ? own.workspace : workspace });
-  return {
-    text: notes.length ? notes.map((n) => `[${n.at}] ${n.from}: ${n.text}`).join('\n') : 'There are no notes for this folder yet.'
-  };
+  return notes.length ? notes.map((n) => `[${n.at}] ${n.from}: ${n.text}`).join('\n') : 'There are no notes for this folder yet.';
 }
 
-async function run(name, args = {}) {
-  const res = await runDetailed(name, args);
-  return res.text;
-}
-
-module.exports = {
-  TOOLS,
-  STATE_WORDS,
-  handles,
-  run,
-  runDetailed,
-  describe,
-  describeResult,
-  waitMs,
-  delegate,
-  waitMessage
-};
+module.exports = { TOOLS, STATE_WORDS, handles, run, describe, describeResult, waitMs, delegate, waitMessage };

@@ -232,59 +232,6 @@ function spawnMcp(env) {
   };
 }
 
-function validateSchema(value, schema, at = '$') {
-  const errors = [];
-  if (!schema || typeof schema !== 'object') return errors;
-  if (schema.type !== undefined) {
-    const allowed = Array.isArray(schema.type) ? schema.type : [schema.type];
-    const matchesType = (t) => {
-      if (t === 'null') return value === null;
-      if (t === 'array') return Array.isArray(value);
-      if (t === 'object') return value !== null && typeof value === 'object' && !Array.isArray(value);
-      if (t === 'integer') return typeof value === 'number' && Number.isInteger(value);
-      if (t === 'number') return typeof value === 'number' && Number.isFinite(value);
-      if (t === 'string') return typeof value === 'string';
-      if (t === 'boolean') return typeof value === 'boolean';
-      return false;
-    };
-    if (!allowed.some(matchesType)) {
-      errors.push(`${at}: expected type ${allowed.join('|')}, got ${value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value}`);
-      return errors;
-    }
-  }
-  if (Array.isArray(schema.enum) && !schema.enum.includes(value)) {
-    errors.push(`${at}: value ${JSON.stringify(value)} not in enum`);
-  }
-  if (Array.isArray(value) && schema.items) {
-    for (let i = 0; i < value.length; i++) {
-      errors.push(...validateSchema(value[i], schema.items, `${at}[${i}]`));
-    }
-  }
-  if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
-    const props = schema.properties || {};
-    if (Array.isArray(schema.required)) {
-      for (const key of schema.required) {
-        if (!Object.prototype.hasOwnProperty.call(value, key) || value[key] === undefined) {
-          errors.push(`${at}: missing required property "${key}"`);
-        }
-      }
-    }
-    if (schema.additionalProperties === false) {
-      for (const key of Object.keys(value)) {
-        if (!Object.prototype.hasOwnProperty.call(props, key)) {
-          errors.push(`${at}: unexpected additional property "${key}"`);
-        }
-      }
-    }
-    for (const [key, propSchema] of Object.entries(props)) {
-      if (Object.prototype.hasOwnProperty.call(value, key) && value[key] !== undefined) {
-        errors.push(...validateSchema(value[key], propSchema, `${at}.${key}`));
-      }
-    }
-  }
-  return errors;
-}
-
 test('mcp-protocol module handles modern, legacy, errors, and notifications in isolation', () => {
   const sent = [];
   const proto = createMcpProtocol({
@@ -506,152 +453,41 @@ test('stdio server: legacy version negotiation, ping, and no task handle for leg
   }
 });
 
-test('structuredContent matches outputSchema for every structured tool and excludes account emails', async () => {
+test('answers stay short because Claude reads them, and arguments sent as text are accepted', async () => {
   const sb = await createSandbox();
-  fs.writeFileSync(path.join(sb.accountsDir, 'accounts.json'), JSON.stringify({
-    accounts: [],
-    systemStatus: {
-      claude: {
-        state: 'signed-in',
-        detail: 'Signed in as alice.secret@example.com',
-        email: 'alice.secret@example.com',
-        plan: 'pro',
-        checkedAt: new Date().toISOString(),
-        warning: null
-      }
-    },
-    systemLimits: {
-      claude: {
-        checkedAt: new Date().toISOString(),
-        status: 'ok',
-        detail: null,
-        windows: [{ name: 'five_hour', label: '5-hour', usedPercent: 15, resetsAt: null }]
-      }
-    },
-    systemBudgets: {},
-    systemIdentities: {
-      claude: { email: 'alice.secret@example.com', name: 'Alice' }
-    }
-  }, null, 2));
-
-  const teamPlan = {
-    summary: 'Single planned task',
-    tasks: [
-      {
-        id: 't1',
-        title: 'Inspect workspace',
-        assignee: 'agy',
-        role: 'code-reviewer',
-        prompt: 'Inspect the workspace files',
-        acceptance_criteria: ['ok'],
-        verification_command: null,
-        depends_on: []
-      }
-    ]
-  };
-  fs.writeFileSync(path.join(sb.teamsDir, 'alpha.json'), JSON.stringify({
-    id: 'alpha',
-    name: 'Alpha Team',
-    description: 'Test team',
-    leader: { account: 'agy', model: null, effort: 'low', instructions: '' },
-    members: [{ account: 'agy', roles: ['code-reviewer'], notes: 'Reviewer' }],
-    preset: null,
-    workspace: sb.workspace,
-    maxParallel: 1,
-    review: false,
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString()
-  }, null, 2));
-
   const mcp = spawnMcp(sb.env);
+  const call = async (name, args, meta = modernMeta()) => (await mcp.request('tools/call', { name, arguments: args, _meta: meta })).result;
   try {
-    const listRes = await mcp.request('tools/list', { _meta: modernMeta() });
-    const schemaByName = new Map(listRes.result.tools.map((t) => [t.name, t.outputSchema]));
+    const { tools } = (await mcp.request('tools/list', { _meta: modernMeta() })).result;
+    assert.ok(tools.every((tool) => tool.title && tool.annotations && !tool.outputSchema));
 
-    const expectedStructuredTools = [
-      'a2a_list_accounts',
-      'a2a_get_task_status',
-      'a2a_list_expert_agents',
-      'a2a_list_teams',
-      'a2a_get_team_run',
-      'a2a_account_usage',
-      'a2a_session_list',
-      'a2a_dispatch_to_antigravity',
-      'a2a_validate_delivery'
-    ];
-    for (const name of expectedStructuredTools) {
-      assert.ok(schemaByName.get(name), `Missing outputSchema for ${name}`);
+    const roles = (await call('a2a_list_expert_agents', {})).content[0].text;
+    assert.match(roles, /^- api-engineer \(.+\): .+/m);
+    assert.ok(roles.length < 6000, `${roles.length} characters`);
+
+    const long = `start ${'x'.repeat(30000)} end of the report`;
+    fs.writeFileSync(path.join(sb.home, '.agy-replay'), JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: long, usage: { total_tokens: 12 } } }) + '\n');
+    const work = { role: 'api-engineer', task_description: 'write a long report', workspace_path: sb.workspace, mode: 'plan' };
+    const direct = await call('a2a_dispatch_to_antigravity', work);
+    const { taskId } = await call('a2a_dispatch_to_antigravity', work, tasksMeta());
+    const task = await waitFor(async () => {
+      const { result } = await mcp.request('tasks/get', { taskId, _meta: tasksMeta() });
+      return result.status === 'completed' && result;
+    });
+    for (const answer of [direct, task.result]) {
+      assert.match(answer.content[0].text, /output truncated to last 2500 of \d+ chars; full log: /);
+      assert.match(answer.content[0].text, /end of the report/);
+      assert.ok(JSON.stringify(answer).length < 4500, `${JSON.stringify(answer).length} characters`);
+      assert.strictEqual(answer.structuredContent, undefined);
     }
 
-    const checkStructured = (name, res) => {
-      assert.strictEqual(res.error, undefined, `${name} returned RPC error`);
-      assert.ok(res.result.structuredContent !== undefined, `${name} missing structuredContent`);
-      const errs = validateSchema(res.result.structuredContent, schemaByName.get(name));
-      assert.deepStrictEqual(errs, [], `${name} schema validation failed: ${errs.join('; ')}`);
-    };
-
-    const accRes = await mcp.request('tools/call', { name: 'a2a_list_accounts', arguments: {}, _meta: modernMeta() });
-    checkStructured('a2a_list_accounts', accRes);
-    assert.ok(!JSON.stringify(accRes.result.structuredContent).includes('alice.secret@example.com'));
-    assert.ok(!JSON.stringify(accRes.result.structuredContent).includes('@example.com'));
-
-    const usageRes = await mcp.request('tools/call', { name: 'a2a_account_usage', arguments: {}, _meta: modernMeta() });
-    checkStructured('a2a_account_usage', usageRes);
-    assert.ok(!JSON.stringify(usageRes.result.structuredContent).includes('alice.secret@example.com'));
-
-    const agentsRes = await mcp.request('tools/call', { name: 'a2a_list_expert_agents', arguments: {}, _meta: modernMeta() });
-    checkStructured('a2a_list_expert_agents', agentsRes);
-    assert.ok(agentsRes.result.structuredContent.skills.length >= 10);
-
-    const teamsRes = await mcp.request('tools/call', { name: 'a2a_list_teams', arguments: {}, _meta: modernMeta() });
-    checkStructured('a2a_list_teams', teamsRes);
-    assert.strictEqual(teamsRes.result.structuredContent.teams[0].id, 'alpha');
-
-    const dispatchRes = await mcp.request('tools/call', {
-      name: 'a2a_dispatch_to_antigravity',
-      arguments: { role: 'api-engineer', task_description: 'check output schema', workspace_path: sb.workspace, mode: 'plan' },
-      _meta: modernMeta()
-    });
-    checkStructured('a2a_dispatch_to_antigravity', dispatchRes);
-    assert.strictEqual(dispatchRes.result.structuredContent.status, 'completed');
-    assert.strictEqual(dispatchRes.result.structuredContent.provider, 'agy');
-    assert.ok(dispatchRes.result.structuredContent.taskId.startsWith('a2a_'));
-
-    const statusRes = await mcp.request('tools/call', {
-      name: 'a2a_get_task_status',
-      arguments: { task_id: dispatchRes.result.structuredContent.taskId },
-      _meta: modernMeta()
-    });
-    checkStructured('a2a_get_task_status', statusRes);
-    assert.strictEqual(statusRes.result.structuredContent.id, dispatchRes.result.structuredContent.taskId);
-
-    const validateRes = await mcp.request('tools/call', {
-      name: 'a2a_validate_delivery',
-      arguments: { task_summary: 'done', acceptance_criteria: 'passes', workspace_path: sb.workspace },
-      _meta: modernMeta()
-    });
-    checkStructured('a2a_validate_delivery', validateRes);
-
-    fs.writeFileSync(
-      path.join(sb.home, '.agy-replay'),
-      JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: '```json\n' + JSON.stringify(teamPlan) + '\n```', usage: { total_tokens: 12 } } }) + '\n'
-    );
-    const runTeamRes = await mcp.request('tools/call', {
-      name: 'a2a_run_team',
-      arguments: { team: 'alpha', goal: 'Plan inspect', workspace_path: sb.workspace, mode: 'plan' },
-      _meta: modernMeta()
-    });
-    const runId = /Run: (run_\S+)/.exec(runTeamRes.result.content[0].text)[1];
-    const teamRunRes = await mcp.request('tools/call', {
-      name: 'a2a_get_team_run',
-      arguments: { run_id: runId },
-      _meta: modernMeta()
-    });
-    checkStructured('a2a_get_team_run', teamRunRes);
-    assert.strictEqual(teamRunRes.result.structuredContent.id, runId);
-    assert.strictEqual(teamRunRes.result.structuredContent.status, 'planned');
-
-    assert.deepStrictEqual(mcp.invalidStdoutLines, []);
+    const background = await call('a2a_dispatch_to_antigravity', { ...work, is_async: 'true' });
+    assert.match(background.content[0].text, /Task started in background/);
+    const id = /Task ID: (\S+)/.exec(background.content[0].text)[1];
+    await waitFor(async () => JSON.parse((await call('a2a_get_task_status', { task_id: id })).content[0].text).status === 'completed');
+    assert.match((await call('a2a_cancel_task', { task_id: id })).content[0].text, /is not running anymore. Its status is completed/);
+    const wrong = await call('a2a_dispatch_to_antigravity', { ...work, is_async: 'perhaps' });
+    assert.strictEqual(wrong.isError, true);
   } finally {
     await mcp.closeGracefully();
   }
@@ -696,12 +532,6 @@ test('MCP tasks extension: dispatch parity with blocking, failed agent, is_async
     assert.strictEqual(doneTask.resultType, 'complete');
     assert.strictEqual(doneTask.result.resultType, 'complete');
     assert.strictEqual(doneTask.result.isError, blocking.result.isError);
-    assert.strictEqual(doneTask.result.structuredContent.status, blocking.result.structuredContent.status);
-    assert.strictEqual(doneTask.result.structuredContent.output, blocking.result.structuredContent.output);
-    assert.strictEqual(doneTask.result.structuredContent.account, blocking.result.structuredContent.account);
-    assert.strictEqual(doneTask.result.structuredContent.provider, blocking.result.structuredContent.provider);
-    assert.deepStrictEqual(doneTask.result.structuredContent.usage, blocking.result.structuredContent.usage);
-
     const normalizeVolatile = (txt) => txt.replace(/Duration: .*\n/, 'Duration: <T>\n').replace(/full log: .*/g, 'full log: <L>');
     assert.strictEqual(normalizeVolatile(doneTask.result.content[0].text), normalizeVolatile(blocking.result.content[0].text));
 
@@ -878,6 +708,25 @@ test('MCP tasks: cancel via tasks/cancel, cancel via panel API, and tasks/get af
       return g.result.status === 'completed' ? g.result : null;
     });
     fs.rmSync(path.join(sb.logsDir, 'mcp-tasks', `${task4.result.taskId}.json`), { force: true });
+    const recordOf = (id) => path.join(sb.logsDir, 'mcp-tasks', `${id}.json`);
+    const twoDaysAgo = new Date(Date.now() - 2 * 86400000);
+    fs.writeFileSync(recordOf('m_0a'), '{}');
+    fs.utimesSync(recordOf('m_0a'), twoDaysAgo, twoDaysAgo);
+    const removable = await mcp1.request('tools/call', {
+      name: 'a2a_dispatch_to_antigravity',
+      arguments: { role: 'api-engineer', task_description: 'remove me', workspace_path: sb.workspace, mode: 'plan' },
+      _meta: tasksMeta()
+    });
+    await waitFor(async () => (await mcp1.request('tasks/get', { taskId: removable.result.taskId, _meta: tasksMeta() })).result.status === 'completed');
+    assert.strictEqual(fs.existsSync(recordOf('m_0a')), false);
+    assert.ok(fs.existsSync(recordOf(removable.result.taskId)));
+    const removed = await fetch(`http://127.0.0.1:${sb.port}/api/tasks`, {
+      method: 'DELETE',
+      headers: { 'X-A2A-Token': sb.token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: [removable.result.taskId] })
+    });
+    assert.deepStrictEqual((await removed.json()).removed, [removable.result.taskId]);
+    assert.strictEqual(fs.existsSync(recordOf(removable.result.taskId)), false);
 
     await mcp1.closeGracefully();
 
