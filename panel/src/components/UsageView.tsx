@@ -127,6 +127,7 @@ export function UsageView({ isMobile }: UsageViewProps) {
 
   const accountsNearLimit = useMemo(() => {
     return (report?.accounts ?? []).filter((acc) => {
+      if (acc.sharesSignInWith) return false;
       if (acc.limits?.status === "limited") return true;
       if (acc.limits?.windows?.some((w) => w.usedPercent !== null && w.usedPercent >= 70)) return true;
       if (acc.budgetUsed && acc.budgetUsed.percent >= 70) return true;
@@ -342,6 +343,7 @@ export function UsageView({ isMobile }: UsageViewProps) {
                               Default
                             </Tag>
                           )}
+                          {account.sharesSignInWith && <Tag style={{ marginInlineEnd: 0 }}>Same limits as {account.sharesSignInWith}</Tag>}
                         </Flex>
                       </Flex>
 

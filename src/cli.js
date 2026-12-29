@@ -56,6 +56,7 @@ const HELP_SECTIONS = [
       ['a2a-panel accounts [list]', 'List accounts and sign-in status'],
       ['a2a-panel accounts add <id> --provider <p>', 'Add an account (agy, claude, codex)'],
       ['a2a-panel accounts add <id> --service <s>', 'Add an API key account (stdin or A2A_API_KEY)'],
+      ['a2a-panel accounts duplicate <id>', 'Use one sign-in for more agents (--count, --model)'],
       ['a2a-panel accounts key <id>', 'Replace an API key (--base-url, --fast-model)'],
       ['a2a-panel accounts services', 'List supported API providers and local gateways'],
       ['a2a-panel accounts budget <id>', 'Set or clear a token budget (--period, --tokens)'],
@@ -1330,6 +1331,7 @@ async function handleAccounts(args) {
       const account = accounts.getAccount(id);
       if (!account) throw new Error(`Account "${id}" not found`);
       if (account.apiKey) throw new Error(`Account "${id}" uses an API key. Replace it with: a2a-panel accounts key ${id}`);
+      accounts.requireOwnSignIn(account);
       confirmDefault(account, 'Sign in to');
       const env = accounts.accountEnv(account);
       const bin = providers.resolveBin(account.provider);
@@ -1364,6 +1366,7 @@ async function handleAccounts(args) {
       const account = accounts.getAccount(id);
       if (!account) throw new Error(`Account "${id}" not found`);
       if (account.apiKey) throw new Error(`Account "${id}" uses an API key; delete the account to remove it`);
+      accounts.requireOwnSignIn(account);
       if (account.provider === 'agy') {
         throw new Error('Antigravity has no sign-out command; delete the account to remove its sign-in');
       }
@@ -1376,13 +1379,20 @@ async function handleAccounts(args) {
       console.log(`Signed out account "${id}".`);
       return;
     }
+    if (sub === 'duplicate') {
+      if (!id) throw new Error('Usage: a2a-panel accounts duplicate <id> [--count <1-10>] [--model <m>]');
+      const option = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+      const copies = accounts.duplicateAccount(id, { count: Number(option('--count') || 1), model: option('--model') });
+      console.log(`Created ${copies.map((copy) => `"${copy.id}"`).join(', ')}.${copies[0].sharesSignInWith ? ` Same sign-in and usage limits as "${copies[0].sharesSignInWith}".` : ''}`);
+      return;
+    }
     if (sub === 'delete') {
       if (!id) throw new Error('Usage: a2a-panel accounts delete <id>');
       accounts.deleteAccount(id);
       console.log(`Deleted account "${id}".`);
       return;
     }
-    throw new Error(`Unknown accounts command "${sub}". Use list, add, login, check, logout or delete.`);
+    throw new Error(`Unknown accounts command "${sub}". Use list, add, duplicate, login, check, logout or delete.`);
   } catch (err) {
     console.error(`Error: ${err.message}`);
     process.exit(1);

@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawn, execFileSync } = require('child_process');
-const { AccountError, getAccount, accountEnv, accountOverrides, checkAccount, saveAccount, getAccountsDir } = require('./accounts');
+const { AccountError, requireOwnSignIn, getAccount, accountEnv, accountOverrides, checkAccount, saveAccount, getAccountsDir } = require('./accounts');
 const { PROVIDERS, resolveBin, loginArgs } = require('./providers');
 const { isWindows, spawnCommand, processExists, killProcessTree } = require('./platform');
 
@@ -216,6 +216,7 @@ function startLogin(accountId, method) {
     throw new AccountError(`Account "${accountId}" not found`, 404);
   }
   if (account.apiKey) throw new AccountError('This account uses an API key. Use Change key instead of signing in.', 400);
+  requireOwnSignIn(account);
   const providerDef = PROVIDERS[account.provider];
   if (!providerDef || !providerDef.loginMethods.includes(method)) {
     throw new AccountError(`Provider "${account.provider}" does not support login method "${method}"`, 400);

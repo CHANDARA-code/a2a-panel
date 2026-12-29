@@ -26,6 +26,15 @@ Adding an account always **adds** a sign-in next to the existing ones: it never 
 
 > **Limits of Antigravity isolation:** verified on macOS. On Linux, check that a new account shows signed out before you sign in. Added Antigravity accounts cannot use certificates from your real login keychain (for example iOS code signing); run signed builds on your default Antigravity account.
 
+## Duplicating an account
+
+One account can already run several agents at the same time. Duplicate it to use the same sign-in as several team members, each with its own name, model and role: open the three dots on an account and choose **Duplicate**, or run `a2a-panel accounts duplicate <id> --count 3`. You can make up to 10 copies at once.
+
+- **Nothing to sign in again.** Copies use the sign-in of the original. They are signed in or out together, and deleting a copy never signs out the original. Delete the copies before the original.
+- **No extra quota.** Copies share the plan limit and the token budget of the original. To get more quota, add another account.
+- **API key accounts:** each copy gets its own copy of the key. If you change the key, change it in every copy.
+- **How many agents run at once** is set under Settings, **Agents at the same time** (6 by default).
+
 ## Choosing a model
 
 Wherever the panel asks for a model (an account's model, a team leader's model), it offers a list of the models that account can use, so you don't need to know model ids. The list comes from the account's own CLI, run with that account's sign-in, and is kept for 10 minutes (the refresh button asks again):
@@ -110,6 +119,7 @@ a2a-panel accounts                     # list accounts and their status
 a2a-panel accounts add my-claude --provider claude --label "Personal Claude"
 a2a-panel accounts login my-claude     # start sign-in flow
 a2a-panel accounts check my-claude     # check sign-in status against provider CLI
+a2a-panel accounts duplicate my-claude --count 3   # three more agents with the same sign-in
 a2a-panel accounts budget my-claude --period day --tokens 50000 --stop
 a2a-panel accounts budget my-claude --clear
 a2a-panel accounts logout my-claude    # sign out

@@ -145,6 +145,7 @@ export interface BudgetUsed {
 
 export interface AccountUsageEntry {
   id: string;
+  sharesSignInWith?: string | null;
   provider: ProviderId;
   label: string;
   system: boolean;
@@ -217,6 +218,7 @@ export interface Account {
   avatarUrl?: string | null;
   identity?: AccountIdentity | null;
   apiKey?: AccountApiKey | null;
+  sharesSignInWith?: string | null;
 }
 
 export interface AccountApiKey {
@@ -906,6 +908,8 @@ export const api = {
     request<{ account: Account }>("/api/accounts", { method: "POST", body: JSON.stringify(input) }).then((r) => r.account),
   updateAccount: (id: string, input: { label?: string; model?: string | null }) =>
     request<{ account: Account }>(`/api/accounts/${id}`, { method: "PUT", body: JSON.stringify(input) }).then((r) => r.account),
+  duplicateAccount: (id: string, input: { count: number; model: string | null }) =>
+    request<{ accounts: Account[] }>(`/api/accounts/${encodeURIComponent(id)}/duplicate`, { method: "POST", body: JSON.stringify(input) }).then((r) => r.accounts),
   deleteAccount: (id: string) => request<{ deleted: string }>(`/api/accounts/${id}`, { method: "DELETE" }),
   checkAccount: (id: string) =>
     request<{ account: Account }>(`/api/accounts/${id}/check`, { method: "POST" }).then((r) => r.account),

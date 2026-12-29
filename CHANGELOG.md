@@ -18,6 +18,7 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 - Claude Code shows the progress of long calls, and cancelling a call there stops the agent.
 - Claude gets short instructions for choosing a role and an account, and for checking delegated work.
 - `a2a-panel server status`.
+- **Duplicate an account**: use one sign-in as several agents, each with its own name, model and role in a team (three dots on an account, or `a2a-panel accounts duplicate`). Copies share the usage limit and token budget of the original.
 - The panel shows its version next to the name. Click it for the latest release, how a2a-panel was installed, how long it has been running, and to check for updates.
 - Settings: `A2A_MAX_SESSIONS`, `A2A_TELEGRAM_TERMINALS`, `A2A_TELEGRAM_UNLOCK_MINUTES`, `A2A_TELEGRAM_NOTIFY_SESSIONS`.
 

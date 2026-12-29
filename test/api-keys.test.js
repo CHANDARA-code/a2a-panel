@@ -256,6 +256,20 @@ test('a Kimi account on Codex gets its own provider config and key variable', as
   assert.match(fs.readFileSync(path.join(main.sandbox, 'accounts', 'kimi-codex-1', 'codex', 'config.toml'), 'utf-8'), /^model = "kimi-other"$/m);
 });
 
+test('a copy of an API key account has its own key and survives without the original', async () => {
+  await post('/api/accounts', { id: 'ds-dup', label: 'Bulk', apiKey: { service: 'deepseek', key: GOOD_KEY } });
+  const { status, body, raw } = await post('/api/accounts/ds-dup/duplicate', { count: 2 });
+  assert.strictEqual(status, 201);
+  assert.deepStrictEqual(body.accounts.map((a) => [a.id, a.label, a.sharesSignInWith, a.status.state, a.apiKey.last4]), [1, 2].map((n) => [`ds-dup-copy-${n}`, `Bulk copy ${n}`, null, 'signed-in', GOOD_KEY.slice(-4)]));
+  assert.ok(!raw.includes(GOOD_KEY) && !JSON.stringify(body).includes(GOOD_KEY));
+  assert.strictEqual((await fetch(`${main.base}/api/accounts/ds-dup`, { method: 'DELETE', headers: authed() })).status, 200);
+  assert.strictEqual((await runTask('ds-dup-copy-1')).status, 'completed');
+  assert.match(fs.readFileSync(main.env.FAKE_ARGS_FILE, 'utf-8').split('ARGV: ').at(-1), /ANTHROPIC_AUTH_TOKEN_SET: yes/);
+  fs.rmSync(path.join(main.sandbox, 'accounts', 'ds-dup-copy-2', 'api-key'));
+  const empty = await post('/api/accounts/ds-dup-copy-2/duplicate', {});
+  assert.deepStrictEqual([empty.status, empty.body.error], [400, 'Account "ds-dup-copy-2" has no API key saved']);
+});
+
 test('the CLI lists services and adds a key account from stdin, and deleting it removes the key', async () => {
   const cli = (args, input) => new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [path.join(ROOT, 'cli.js'), 'accounts', ...args], { env: main.env });

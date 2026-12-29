@@ -1548,3 +1548,133 @@ test('accounts evicts avatar URL cache past 2000 entries and model cache past 12
     fs.rmSync(sandbox, { recursive: true, force: true });
   }
 });
+
+async function call(instance, method, url, body) {
+  const res = await fetch(`${instance.base}/api/accounts${url}`, { method, headers: authed(), body: body && JSON.stringify(body) });
+  return { status: res.status, ...(await res.json()) };
+}
+
+async function runOn(instance, account) {
+  const res = await fetch(`${instance.base}/api/tasks`, { method: 'POST', headers: authed(), body: JSON.stringify({ role: 'web-engineer', prompt: `work for ${account}`, workspace: instance.workspace, mode: 'plan', account }) });
+  const body = await res.json();
+  return res.status === 202 ? finishedTask(instance, body.taskId) : { refused: body.error };
+}
+
+const fakeRuns = (instance, line) => fs.readFileSync(instance.argsFile, 'utf-8').split('\n').filter((text) => text.startsWith(line));
+
+test('copies of an account run agents at the same time with its sign-in, and never sign it out', async () => {
+  const dir = await signedInClaude(main, 'dup');
+  await call(main, 'POST', '/dup/check');
+  const made = await call(main, 'POST', '/dup/duplicate', { count: 3, model: 'opus' });
+  assert.strictEqual(made.status, 201);
+  assert.deepStrictEqual(made.accounts.map((a) => [a.id, a.label, a.model, a.sharesSignInWith, a.status.state, a.signInGroup]), [1, 2, 3].map((n) => [`dup-copy-${n}`, `user@example.com copy ${n}`, 'opus', 'dup', 'signed-in', undefined]));
+  const order = (await call(main, 'GET', '')).accounts.map((a) => a.id);
+  assert.deepStrictEqual(order.slice(order.indexOf('dup'), order.indexOf('dup') + 4), ['dup', 'dup-copy-1', 'dup-copy-2', 'dup-copy-3']);
+
+  fs.writeFileSync(main.argsFile, '');
+  const tasks = await Promise.all(['dup', 'dup-copy-1', 'dup-copy-2', 'dup-copy-3'].map((id) => runOn(main, id)));
+  assert.deepStrictEqual(tasks.map((task) => `${task.account} ${task.status}`), ['dup completed', 'dup-copy-1 completed', 'dup-copy-2 completed', 'dup-copy-3 completed']);
+  assert.deepStrictEqual(fakeRuns(main, 'CLAUDE_CONFIG_DIR: '), Array(4).fill(`CLAUDE_CONFIG_DIR: ${dir}`));
+  assert.strictEqual(fakeRuns(main, 'ARGV: ').filter((line) => line.includes('--model opus')).length, 3);
+  assert.strictEqual((await accountOf(main, 'dup')).usage.tasks, 1);
+  assert.strictEqual((await accountOf(main, 'dup-copy-2')).usage.tasks, 1);
+
+  const again = await call(main, 'POST', '/dup-copy-2/duplicate', {});
+  assert.deepStrictEqual(again.accounts.map((a) => [a.id, a.model, a.sharesSignInWith]), [['dup-copy-4', 'opus', 'dup']]);
+  const renamed = await call(main, 'PUT', '/dup-copy-1', { label: 'Reviewer', model: 'haiku' });
+  assert.deepStrictEqual([renamed.account.label, renamed.account.model, renamed.account.status.state], ['Reviewer', 'haiku', 'signed-in']);
+  assert.strictEqual((await accountOf(main, 'dup')).model, null);
+
+  fs.writeFileSync(main.argsFile, '');
+  for (const action of ['login', 'logout']) {
+    const refused = await call(main, 'POST', `/dup-copy-1/${action}`, { method: 'browser' });
+    assert.strictEqual(refused.status, 409);
+    assert.match(refused.error, /"dup-copy-1" is a copy and uses the sign-in of "dup"/);
+    assert.match(runCli(main, ['accounts', action, 'dup-copy-1']).stderr, /uses the sign-in of "dup"/);
+  }
+  const kept = await call(main, 'DELETE', '/dup');
+  assert.strictEqual(kept.status, 409);
+  assert.match(kept.error, /dup-copy-1, dup-copy-2, dup-copy-3, dup-copy-4 use the sign-in of "dup"/);
+  for (const n of [1, 2, 3]) assert.strictEqual((await call(main, 'DELETE', `/dup-copy-${n}`)).status, 200);
+  assert.deepStrictEqual(fakeRuns(main, 'LOGOUT: '), []);
+  assert.ok(fs.existsSync(path.join(dir, '.signed-in')));
+  assert.strictEqual((await call(main, 'POST', '/dup-copy-4/check')).account.status.state, 'signed-in');
+
+  assert.strictEqual((await call(main, 'POST', '/dup/logout')).status, 200);
+  assert.strictEqual((await accountOf(main, 'dup-copy-4')).status.state, 'signed-out');
+  fs.writeFileSync(path.join(dir, '.signed-in'), 'ok\n');
+  await call(main, 'POST', '/dup-copy-4/check');
+  assert.strictEqual((await accountOf(main, 'dup')).status.state, 'signed-in');
+  assert.match((await call(main, 'DELETE', '/dup')).error, /dup-copy-4 uses the sign-in of "dup". Delete the copy first/);
+});
+
+test('copies share the token budget and the limits, and a stopped budget stops all of them', async () => {
+  await signedInClaude(main, 'dupb');
+  await call(main, 'POST', '/dupb/duplicate', { count: 2 });
+  await runOn(main, 'dupb');
+  await runOn(main, 'dupb-copy-1');
+  const each = (await accountOf(main, 'dupb')).usage.total_tokens;
+  assert.ok(each > 0);
+  const set = await call(main, 'PUT', '/dupb-copy-2/budget', { period: 'day', tokens: 1000, stop: true });
+  assert.deepStrictEqual([set.account.budget.tokens, set.account.budgetUsed.tokens], [1000, each * 2]);
+  assert.strictEqual((await accountOf(main, 'dupb')).budgetUsed.tokens, each * 2);
+  const report = await (await fetch(`${main.base}/api/usage/accounts`, { headers: authed() })).json();
+  const entry = report.accounts.find((a) => a.id === 'dupb-copy-1');
+  assert.deepStrictEqual([entry.totals.total_tokens, entry.budgetUsed.tokens, entry.sharesSignInWith], [each, each * 2, 'dupb']);
+
+  fs.appendFileSync(path.join(main.logsDir, 'usage.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), account: 'dupb-copy-1', usage: { total_tokens: 1000 } })}\n`);
+  for (const id of ['dupb', 'dupb-copy-1', 'dupb-copy-2']) assert.match((await runOn(main, id)).refused, new RegExp(`Account ${id} reached its day budget`));
+
+  const accounts = require('../src/accounts');
+  await call(main, 'POST', '', { id: 'dupx', provider: 'codex' });
+  await call(main, 'POST', '/dupx/duplicate', {});
+  const now = new Date();
+  const day = path.join(main.accountsDir, 'dupx', 'codex', 'sessions', String(now.getFullYear()), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0'));
+  fs.mkdirSync(day, { recursive: true });
+  fs.writeFileSync(path.join(day, 'rollout-conv-7.jsonl'), JSON.stringify({ payload: { rate_limits: { primary: { used_percent: 41 } } } }));
+  assert.strictEqual(require('../src/usage').findCodexRolloutRateLimits(accounts.getAccount('dupx-copy-1'), 'conv-7').primary.used_percent, 41);
+
+  accounts.updateAccountLimits('dupb-copy-1', { status: 'limited', windows: [] });
+  accounts.markSignedOut('dupb-copy-2', 'expired');
+  const original = await accountOf(main, 'dupb');
+  assert.deepStrictEqual([original.limits.status, original.status.state, original.status.detail], ['limited', 'signed-out', 'expired']);
+});
+
+test('copies of default and Antigravity sign-ins use the same home, wrong requests are refused', async () => {
+  const made = await call(main, 'POST', '/claude/duplicate', { count: 1 });
+  assert.strictEqual(made.accounts[0].sharesSignInWith, 'claude');
+  assert.strictEqual(made.accounts[0].system, false);
+  await call(main, 'POST', '', { id: 'dupg', provider: 'agy', label: 'Antigravity account 4' });
+  await call(main, 'POST', '/dupg/duplicate', { count: 1 });
+  fs.writeFileSync(main.argsFile, '');
+  await runOn(main, 'claude-copy-1');
+  await runOn(main, 'claude');
+  const [copyDir, defaultDir] = fakeRuns(main, 'CLAUDE_CONFIG_DIR: ');
+  assert.strictEqual(copyDir, defaultDir);
+  await runOn(main, 'dupg-copy-1');
+  assert.ok(fs.readFileSync(main.argsFile, 'utf-8').includes(path.join(main.accountsDir, 'dupg', 'home')));
+  assert.ok(!fs.existsSync(path.join(main.accountsDir, 'dupg-copy-1', 'home')));
+
+  for (const body of [{ count: 0 }, { count: 11 }, { count: 1.5 }, { count: '2' }]) {
+    const refused = await call(main, 'POST', '/dupg/duplicate', body);
+    assert.deepStrictEqual([refused.status, refused.error], [400, 'count must be a whole number from 1 to 10']);
+  }
+  assert.strictEqual((await call(main, 'POST', '/dupg/duplicate', { model: '--flag' })).status, 400);
+  assert.strictEqual((await call(main, 'POST', '/nobody/duplicate', {})).status, 404);
+
+  const cli = runCli(main, ['accounts', 'duplicate', 'dupg', '--count', '2', '--model', 'gemini-3']);
+  assert.match(cli.stdout, /Created "dupg-copy-2", "dupg-copy-3"\. Same sign-in and usage limits as "dupg"/);
+  assert.strictEqual((await accountOf(main, 'dupg-copy-3')).model, 'gemini-3');
+  assert.match(runCli(main, ['accounts', 'duplicate']).stderr, /Usage: a2a-panel accounts duplicate/);
+
+  const { draftFromTemplate, listTeamTemplates } = require('../src/teams');
+  const store = JSON.parse(fs.readFileSync(path.join(main.accountsDir, 'accounts.json'), 'utf-8'));
+  const drafted = listTeamTemplates().flatMap(({ id }) => draftFromTemplate(id)).map((team) => team.members.map((m) => m.account));
+  const originals = store.accounts.filter((a) => !a.sharesSignInWith).length + 3;
+  assert.ok(originals > 5 && drafted.every((members) => members.every((id) => !/-copy-/.test(id))), JSON.stringify(drafted));
+
+  store.accounts = store.accounts.filter((a) => a.id !== 'dupg');
+  fs.writeFileSync(path.join(main.accountsDir, 'accounts.json'), JSON.stringify(store));
+  const orphan = await accountOf(main, 'dupg-copy-1');
+  assert.deepStrictEqual([orphan.status.state, orphan.status.detail], ['signed-out', 'The original account "dupg" does not exist anymore']);
+});

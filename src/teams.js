@@ -262,7 +262,7 @@ function draftFromTemplate(templateId) {
   const template = getTeamTemplate(templateId);
   const all = accounts.listAccounts();
   const signedIn = all.filter((a) => a.status && a.status.state === 'signed-in');
-  const pool = signedIn.length ? signedIn : all;
+  const pool = (signedIn.length ? [...signedIn] : [...all]).sort((a, b) => Boolean(a.sharesSignInWith) - Boolean(b.sharesSignInWith));
   const pick = (provider, taken) => pool.find((a) => a.provider === provider && !taken.has(a.id)) || pool.find((a) => !taken.has(a.id)) || null;
   const leading = new Set(listTeams().map((team) => team.leader.account));
   const leader = pool.find((a) => a.provider === template.leader.provider && !leading.has(a.id))

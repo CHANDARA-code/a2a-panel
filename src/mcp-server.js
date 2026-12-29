@@ -1122,7 +1122,7 @@ function callTool(toolName, args, ctx) {
       const lines = list.map((a) => {
         const providerName = (providers.PROVIDERS[a.provider] && providers.PROVIDERS[a.provider].name) || a.provider;
         const u = accountUsageTotals(a, records);
-        return `- ${a.id} (${providerName}, ${a.label}): ${a.status.state} - ${a.status.detail}; ${u.tasks} tasks, ${u.total_tokens} tokens`;
+        return `- ${a.id} (${providerName}, ${a.label}): ${a.status.state} - ${a.status.detail}; ${u.tasks} tasks, ${u.total_tokens} tokens${a.sharesSignInWith ? `; same sign-in and limits as ${a.sharesSignInWith}` : ''}`;
       });
       return textResult(lines.join('\n'));
     }

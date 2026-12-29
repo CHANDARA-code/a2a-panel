@@ -481,6 +481,8 @@ function decorateAccount(acc) {
   const u = accountUsageTotals(acc);
   return {
     ...acc,
+    signInGroup: undefined,
+    sharesSignInWith: acc.sharesSignInWith || null,
     system: Boolean(acc.system),
     usage: { tasks: u.tasks, total_tokens: u.total_tokens },
     budget: acc.budget || null,
@@ -613,7 +615,7 @@ async function handleAccounts(req, res, method, pathname) {
     return true;
   }
 
-  const accountMatch = pathname.match(/^\/api\/accounts(?:\/([\w-]+)(?:\/(check|login|logout|models|api-key))?)?$/);
+  const accountMatch = pathname.match(/^\/api\/accounts(?:\/([\w-]+)(?:\/(check|login|logout|models|api-key|duplicate))?)?$/);
   if (!accountMatch) return false;
   const [, id, action] = accountMatch;
 
@@ -666,6 +668,14 @@ async function handleAccounts(req, res, method, pathname) {
     return true;
   }
 
+  if (id && action === 'duplicate' && method === 'POST') {
+    await run(async () => {
+      const body = await readJson(req);
+      sendJson(res, 201, { accounts: accounts.duplicateAccount(id, body).map(decorateAccount) });
+    });
+    return true;
+  }
+
   if (id && !action && method === 'PUT') {
     await run(async () => {
       const body = await readJson(req);
@@ -713,6 +723,7 @@ async function handleAccounts(req, res, method, pathname) {
       const account = accounts.getAccount(id);
       if (!account) return sendJson(res, 404, { error: `Account "${id}" not found` });
       if (account.apiKey) return sendJson(res, 400, { error: 'This account uses an API key. Delete the account, or replace the key with Change key.' });
+      accounts.requireOwnSignIn(account);
       if (account.provider === 'agy') {
         return sendJson(res, 400, { error: 'Antigravity has no sign-out command; delete the account to remove its sign-in' });
       }

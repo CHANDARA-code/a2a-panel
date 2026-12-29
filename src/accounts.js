@@ -9,6 +9,8 @@ const { execFileCommand, execFileSyncCommand, isWindows, replaceFile } = require
 
 const RESERVED_IDS = new Set(['agy', 'claude', 'codex', 'none', 'default', 'system', 'logins']);
 const ACCOUNT_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,47}$/;
+const AUTO_LABEL = /^(Antigravity|Claude|Claude Code|Codex) account \d+$/;
+const MAX_COPIES = 10;
 
 class AccountError extends Error {
   constructor(message, code = 400) {
@@ -145,30 +147,57 @@ function getSystemAccount(id, store = readStoreForSystem()) {
   return base;
 }
 
+function copiesByOriginal(store) {
+  const copies = new Map();
+  for (const { id, sharesSignInWith } of store.accounts) {
+    if (sharesSignInWith) copies.set(sharesSignInWith, [...(copies.get(sharesSignInWith) || []), id]);
+  }
+  return copies;
+}
+
+function originalView(stored, store, copies) {
+  const { id } = stored;
+  const record = stored.system ? getSystemAccount(id, store) : stored;
+  return {
+    ...record,
+    budget: record.budget || null,
+    limits: record.limits || null,
+    identity: record.identity || null,
+    avatarUrl: getAvatarUrl(id, Boolean(record.system)),
+    signInGroup: copies.has(id) ? { ids: [id, ...copies.get(id)], since: record.createdAt } : null
+  };
+}
+
+function accountView(record, store, copies) {
+  if (!record.sharesSignInWith) return originalView(record, store, copies);
+  const stored = SYSTEM_ACCOUNTS_TEMPLATE[record.sharesSignInWith] || store.accounts.find((a) => a.id === record.sharesSignInWith);
+  if (!stored) {
+    return { ...record, status: { ...record.status, state: 'signed-out', detail: `The original account "${record.sharesSignInWith}" does not exist anymore` }, avatarUrl: getAvatarUrl(record.id, false) };
+  }
+  const original = originalView(stored, store, copies);
+  const { status, limits, budget, identity, signedInHere, signInGroup } = original;
+  return { ...record, status, limits, budget, identity, signedInHere, signInGroup, avatarUrl: getAvatarUrl(record.id, false) || original.avatarUrl };
+}
+
 function listAccounts() {
   const store = readStore();
-  const sys = ['agy', 'claude', 'codex'].map((id) => getSystemAccount(id, store));
-  const added = store.accounts.map((a) => ({
-    ...a,
-    budget: a.budget || null,
-    limits: a.limits || null,
-    identity: a.identity || null,
-    avatarUrl: getAvatarUrl(a.id, false)
-  }));
-  return [...sys, ...added];
+  const copies = copiesByOriginal(store);
+  return [...Object.values(SYSTEM_ACCOUNTS_TEMPLATE), ...store.accounts].map((record) => accountView(record, store, copies));
 }
 
 function getAccount(id) {
-  if (SYSTEM_ACCOUNTS_TEMPLATE[id]) return getSystemAccount(id);
-  const acc = readStore().accounts.find((a) => a.id === id);
-  if (!acc) return null;
-  return {
-    ...acc,
-    budget: acc.budget || null,
-    limits: acc.limits || null,
-    identity: acc.identity || null,
-    avatarUrl: getAvatarUrl(acc.id, false)
-  };
+  const store = SYSTEM_ACCOUNTS_TEMPLATE[id] ? readStoreForSystem() : readStore();
+  const record = SYSTEM_ACCOUNTS_TEMPLATE[id] || store.accounts.find((a) => a.id === id);
+  return record ? accountView(record, store, copiesByOriginal(store)) : null;
+}
+
+function signInAccount(account) {
+  return (account && account.sharesSignInWith && getAccount(account.sharesSignInWith)) || account;
+}
+
+function requireOwnSignIn(account) {
+  if (!account.sharesSignInWith) return;
+  throw new AccountError(`"${account.id}" is a copy and uses the sign-in of "${account.sharesSignInWith}". Sign in or out there.`, 409);
 }
 
 function accountFolder(account) {
@@ -323,7 +352,8 @@ const REMOVED_ENV = {
   codex: ['OPENAI_API_KEY', 'CODEX_API_KEY']
 };
 
-function accountOverrides(account) {
+function accountOverrides(target) {
+  const account = signInAccount(target);
   if (account.system) return {};
   if (account.provider === 'agy') {
     const home = ensureAgyHome(account);
@@ -336,7 +366,8 @@ function accountOverrides(account) {
   return {};
 }
 
-function accountEnv(account, baseEnv = process.env) {
+function accountEnv(target, baseEnv = process.env) {
+  const account = signInAccount(target);
   const env = { ...baseEnv, ...accountOverrides(account) };
   if (!account.system) {
     for (const name of REMOVED_ENV[account.provider] || []) delete env[name];
@@ -504,10 +535,31 @@ function validModel(model) {
 }
 
 function signOutBeforeDelete(account) {
-  if (account.apiKey || (account.provider !== 'claude' && account.provider !== 'codex')) return;
+  if (account.sharesSignInWith || account.apiKey || (account.provider !== 'claude' && account.provider !== 'codex')) return;
   try {
     execFileSyncCommand(resolveBin(account.provider), logoutArgs(account.provider), { env: accountEnv(account), stdio: 'ignore', timeout: 20000 });
   } catch (err) {}
+}
+
+function newRecord({ id, provider, label, model }) {
+  return {
+    id,
+    provider,
+    label: (label && typeof label === 'string' && label.trim()) || id,
+    model,
+    createdAt: new Date().toISOString(),
+    signedInHere: false,
+    status: {
+      state: 'unknown',
+      detail: 'Not checked yet',
+      email: null,
+      plan: null,
+      checkedAt: null,
+      warning: null
+    },
+    limits: null,
+    budget: null
+  };
 }
 
 function createAccount({ id, provider, label, model, apiKey }) {
@@ -531,24 +583,7 @@ function createAccount({ id, provider, label, model, apiKey }) {
     throw new AccountError(`Account "${id}" already exists`, 409);
   }
 
-  const record = {
-    id,
-    provider,
-    label: (label && typeof label === 'string' && label.trim()) || id,
-    model: validModel(model),
-    createdAt: new Date().toISOString(),
-    signedInHere: false,
-    status: {
-      state: 'unknown',
-      detail: 'Not checked yet',
-      email: null,
-      plan: null,
-      checkedAt: null,
-      warning: null
-    },
-    limits: null,
-    budget: null
-  };
+  const record = newRecord({ id, provider, label, model: validModel(model) });
 
   let key = '';
   if (apiKey) {
@@ -562,6 +597,39 @@ function createAccount({ id, provider, label, model, apiKey }) {
   store.accounts.push(record);
   writeStore(store);
   return record;
+}
+
+function duplicateAccount(id, { count = 1, model } = {}) {
+  if (!Number.isInteger(count) || count < 1 || count > MAX_COPIES) throw new AccountError(`count must be a whole number from 1 to ${MAX_COPIES}`, 400);
+  const source = getAccount(id);
+  if (!source) throw new AccountError(`Account "${id}" not found`, 404);
+  const original = signInAccount(source);
+  const chosenModel = validModel(model) || source.model;
+  const key = source.apiKey ? readApiKey(source) : '';
+  if (source.apiKey && !key) throw new AccountError(`Account "${id}" has no API key saved`, 400);
+  const custom = !original.system && original.label !== original.id && !AUTO_LABEL.test(original.label);
+  const name = (!custom && original.identity && (original.identity.name || original.identity.email)) || original.label;
+
+  const store = readStore();
+  const taken = new Set(store.accounts.map((a) => a.id));
+  const base = original.id.slice(0, 36);
+  const records = [];
+  for (let n = 1; records.length < count; n++) {
+    const copyId = `${base}-copy-${n}`;
+    if (taken.has(copyId)) continue;
+    const record = newRecord({ id: copyId, provider: original.provider, label: `${name} copy ${n}`, model: chosenModel });
+    if (source.apiKey) Object.assign(record, { apiKey: { ...source.apiKey }, signedInHere: true, status: { ...source.status } });
+    else record.sharesSignInWith = original.id;
+    records.push(record);
+  }
+  for (const record of records) {
+    fs.mkdirSync(path.join(getAccountsDir(), record.id), { recursive: true, mode: 0o700 });
+    if (record.apiKey) writeApiFiles(record, key);
+  }
+  const last = store.accounts.findLastIndex((a) => a.id === original.id || a.sharesSignInWith === original.id);
+  store.accounts.splice(last === -1 ? store.accounts.length : last + 1, 0, ...records);
+  writeStore(store);
+  return records.map((record) => getAccount(record.id));
 }
 
 function updateAccount(id, { label, model }) {
@@ -585,7 +653,7 @@ function updateAccount(id, { label, model }) {
     }
   }
   writeStore(store);
-  return account;
+  return getAccount(id);
 }
 
 function unlinkLinksAndRemoveDir(dir) {
@@ -610,6 +678,10 @@ function deleteAccount(id) {
   const index = store.accounts.findIndex((a) => a.id === id);
   if (index === -1) {
     throw new AccountError(`Account "${id}" not found`, 404);
+  }
+  const copies = copiesByOriginal(store).get(id);
+  if (copies) {
+    throw new AccountError(`${copies.join(', ')} ${copies.length === 1 ? 'uses' : 'use'} the sign-in of "${id}". Delete the ${copies.length === 1 ? 'copy' : 'copies'} first.`, 409);
   }
   const { teamsUsingAccount } = require('./teams');
   const using = teamsUsingAccount(id);
@@ -639,7 +711,7 @@ function deleteAccount(id) {
   invalidateAvatarCache(id);
 }
 
-function saveAccount(account) {
+function saveAccount({ signInGroup, ...account }) {
   const store = readStore();
   if (account.system) {
     store.systemStatus[account.id] = account.status;
@@ -821,7 +893,7 @@ function deleteAvatar(id) {
 }
 
 function setAccountBudget(id, budget) {
-  const account = getAccount(id);
+  const account = signInAccount(getAccount(id));
   if (!account) {
     throw new AccountError(`Account "${id}" not found`, 404);
   }
@@ -848,7 +920,7 @@ function setAccountBudget(id, budget) {
 }
 
 function updateAccountLimits(id, limits) {
-  const account = getAccount(id);
+  const account = signInAccount(getAccount(id));
   if (!account) return null;
   account.limits = limits;
   saveAccount(account);
@@ -867,7 +939,7 @@ function credentialStamp(account) {
 
 function markSignedOut(id, detail = 'Not signed in') {
   try {
-    const account = getAccount(id);
+    const account = signInAccount(getAccount(id));
     if (!account) return;
     account.status = {
       ...account.status,
@@ -1040,6 +1112,13 @@ function checkAccountNow(id) {
 }
 
 function checkAccount(id) {
+  let account;
+  try {
+    account = getAccount(id);
+  } catch (err) {
+    return Promise.reject(err);
+  }
+  if (account && account.sharesSignInWith) return checkAccount(account.sharesSignInWith).then(() => getAccount(id));
   const existing = inFlightChecks.get(id);
   if (existing) return existing;
   const promise = runWithCheckLimit(() => checkAccountNow(id)).finally(() => {
@@ -1057,6 +1136,9 @@ module.exports = {
   listAccounts,
   getAccount,
   createAccount,
+  duplicateAccount,
+  signInAccount,
+  requireOwnSignIn,
   updateAccount,
   setApiKey,
   deleteAccount,
