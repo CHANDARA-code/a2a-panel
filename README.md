@@ -97,6 +97,19 @@ scoop install https://github.com/CHANDARA-code/a2a-panel/releases/latest/downloa
 npm install -g a2a-panel
 ```
 
+### Docker (nothing to install with npm)
+
+The panel, the server and the agents run in a container. You need Docker and one folder with your projects.
+
+```bash
+mkdir a2a-panel && cd a2a-panel
+curl -fsSLO https://raw.githubusercontent.com/CHANDARA-code/a2a-panel/main/compose.yaml
+echo "A2A_PROJECTS=$HOME/projects" > .env    # the folder your agents may work in
+docker compose up -d
+```
+
+Open http://localhost:5188/dashboard and sign in to your agents under **Accounts**. Sign-ins, settings, updates, Claude Code and Telegram: [docs/docker.md](docs/docker.md).
+
 ### Verify download integrity (optional)
 
 Every GitHub Release includes `SHA256SUMS.txt` and Sigstore build provenance attestations (Homebrew and Scoop verify SHA-256 automatically):
@@ -185,6 +198,7 @@ Watch progress in the panel (`a2a-panel dashboard`) or from Telegram, and cancel
 | Page | What's in it |
 |---|---|
 | [Claude Code and the command line](docs/claude-code-and-cli.md) | MCP tools and every CLI command |
+| [Docker](docs/docker.md) | Run it in a container: agents, sign-ins, projects, updates and limits |
 | [Desktop app (Rust + Tauri)](docs/desktop.md) | Native macOS (Homebrew), Ubuntu (`.deb` / `AppImage`) & Windows (`.exe` / `.msi` / Scoop) desktop app |
 | [Open-source routers & local gateways](docs/gateways.md) | Free Claude Code, 9Router, Claude Code Router, LiteLLM, Ollama setup |
 | [Web panel](docs/panel.md) | The panel, start at login, a full walkthrough with screenshots |

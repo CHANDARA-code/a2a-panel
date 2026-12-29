@@ -82,21 +82,25 @@ test('the forwarder survives a server that is not there', async () => {
   forwarder.close();
 });
 
-test('inside Docker the panel names the Docker update command and accepts gateways on your computer', () => {
+test('inside Docker the panel names the Docker update command, offers sign-ins that work there and accepts gateways on your computer', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-docker-'));
   const run = (docker) => JSON.parse(execFileSync(process.execPath, ['-e', `
     const accounts = require('./src/accounts');
     const save = (baseUrl) => { try { accounts.createAccount({ id: 'g' + Math.random().toString(36).slice(2, 8), provider: 'claude', model: 'qwen3', apiKey: { service: 'ollama', baseUrl, key: 'local-key' } }); return 'saved'; } catch (err) { return err.message.slice(0, 40); } };
     const result = [save('http://host.docker.internal:11434'), save('http://host.docker.internal.example.com'), save('http://192.168.1.5:11434')];
-    require('./src/updates').checkForUpdate().then((info) => console.log(JSON.stringify({ result, install: info.install, command: info.command, canUpdate: info.canUpdate })));
+    const { PROVIDERS } = require('./src/providers');
+    const signIn = ['claude', 'codex', 'agy'].map((id) => PROVIDERS[id].loginMethods.join('+'));
+    require('./src/updates').checkForUpdate().then((info) => console.log(JSON.stringify({ result, signIn, install: info.install, command: info.command, canUpdate: info.canUpdate })));
   `], {
     encoding: 'utf-8',
     cwd: ROOT,
     env: { ...process.env, HOME: home, A2A_HOME: home, A2A_ACCOUNTS_DIR: path.join(home, 'accounts'), A2A_SETTINGS_FILE: path.join(home, 'settings.json'), A2A_UPDATE_CHECK: 'false', A2A_DOCKER: docker }
   }));
   const refusal = 'The base URL must be an https:// address';
-  assert.deepStrictEqual(run('1'), { result: ['saved', refusal, refusal], install: 'docker', command: 'docker compose pull && docker compose up -d', canUpdate: false });
-  assert.strictEqual(run('').result[0], refusal);
+  assert.deepStrictEqual(run('1'), { result: ['saved', refusal, refusal], signIn: ['browser', 'device', 'browser'], install: 'docker', command: 'docker compose pull && docker compose up -d', canUpdate: false });
+  const outside = run('');
+  assert.strictEqual(outside.result[0], refusal);
+  assert.deepStrictEqual(outside.signIn, ['browser+terminal', 'browser+device+terminal', 'browser+terminal']);
 });
 
 test('the image gets every file the npm package has, and the compose file keeps the panel on this computer', () => {

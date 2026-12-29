@@ -25,6 +25,11 @@ const PROVIDERS = {
   }
 };
 
+const DOCKER_LOGIN_METHODS = { agy: ['browser'], claude: ['browser'], codex: ['device'] };
+if (process.env.A2A_DOCKER === '1') {
+  for (const [id, methods] of Object.entries(DOCKER_LOGIN_METHODS)) PROVIDERS[id].loginMethods = methods;
+}
+
 const ENV_BIN_VARS = {
   agy: 'AGY_BIN',
   claude: 'CLAUDE_BIN',
