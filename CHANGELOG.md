@@ -18,6 +18,7 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 - Claude Code shows the progress of long calls, and cancelling a call there stops the agent.
 - Claude gets short instructions for choosing a role and an account, and for checking delegated work.
 - `a2a-panel server status`.
+- The panel shows its version next to the name. Click it for the latest release, how a2a-panel was installed, how long it has been running, and to check for updates.
 - Settings: `A2A_MAX_SESSIONS`, `A2A_TELEGRAM_TERMINALS`, `A2A_TELEGRAM_UNLOCK_MINUTES`, `A2A_TELEGRAM_NOTIFY_SESSIONS`.
 
 ### Changed
@@ -26,6 +27,7 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 
 ### Fixed
 
+- In windows narrower than 1200 pixels, the panel's menu no longer slides under the buttons on the right.
 - `a2a_cancel_task` says so when a task had already ended. Before, it answered "cancelled".
 - `a2a-panel server start` says that the server is running only after it answers. When it cannot start, it shows the reason. Before, it always said "started".
 - `a2a-panel server stop` never stops another program that got the saved process number, and says so when the server was started in another way.

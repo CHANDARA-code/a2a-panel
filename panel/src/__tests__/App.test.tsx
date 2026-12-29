@@ -36,7 +36,7 @@ describe("App shell (Web + Desktop)", () => {
       </ThemeProvider>,
     );
 
-    expect(await screen.findByText(/A2A/i)).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: /A2A/ })).toBeInTheDocument();
     expect(screen.queryByText("Desktop")).not.toBeInTheDocument();
   });
 
@@ -78,6 +78,51 @@ describe("App shell (Web + Desktop)", () => {
 
     expect(await screen.findByText("Desktop")).toBeInTheDocument();
     delete window.__TAURI_INTERNALS__;
+  });
+
+  it.each([
+    [1440, true, "v0.6.0"],
+    [1024, false, "v0.6.0"],
+    [390, false, "a2a-panel 0.6.0"],
+  ])("shows the version at %i pixels and opens the update window from it", async (width, menuInHeader, text) => {
+    delete window.__TAURI_INTERNALS__;
+    vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
+      matches: width >= Number(/min-width: *(\d+)/.exec(query)?.[1] ?? 0) && width <= Number(/max-width: *(\d+)/.exec(query)?.[1] ?? Infinity),
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+    vi.spyOn(api, "version").mockResolvedValue({
+      name: "a2a-panel",
+      current: "0.6.0",
+      latest: "0.7.0",
+      updateAvailable: true,
+      checksEnabled: true,
+      checkedAt: null,
+      error: null,
+      install: "npm-global",
+      canUpdate: true,
+      command: null,
+      notesUrl: null,
+      restart: "service",
+      update: { state: "idle", version: null, output: "", error: null, startedAt: null, finishedAt: null },
+    });
+    render(
+      <ThemeProvider>
+        <App />
+      </ThemeProvider>,
+    );
+    const label = await screen.findByRole("button", { name: "a2a-panel version 0.6.0, show details" });
+    expect(label).toHaveTextContent(text);
+    expect(screen.getAllByText("Accounts")).toHaveLength(1);
+    expect(Boolean(screen.getByText("Accounts").closest("header"))).toBe(menuInHeader);
+    await userEvent.click(label);
+    await userEvent.click(await screen.findByRole("button", { name: /Update$/ }));
+    expect(await screen.findByText("Update a2a-panel")).toBeInTheDocument();
   });
 
   it("applies incremental tasks SSE delta updates and removals in sorted order", async () => {
@@ -210,7 +255,7 @@ describe("App shell (Web + Desktop)", () => {
 
       shouldCrash = false;
       await user.click(screen.getByRole("button", { name: "Try again" }));
-      expect(await screen.findByText(/A2A/i)).toBeInTheDocument();
+      expect(await screen.findByRole("heading", { name: /A2A/ })).toBeInTheDocument();
       expect(screen.queryByText("A2A Panel recovered from a display error")).not.toBeInTheDocument();
     } finally {
       Object.defineProperty(window, "location", { configurable: true, value: originalLocation });

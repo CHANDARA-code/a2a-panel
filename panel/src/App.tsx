@@ -29,6 +29,7 @@ import { NewTaskModal } from "./components/NewTaskModal";
 import { TaskDrawer } from "./components/TaskDrawer";
 import { TaskList } from "./components/TaskList";
 import { UpdateModal } from "./components/UpdateModal";
+import { VersionLabel } from "./components/VersionLabel";
 
 type Filter = "all" | "running" | "completed" | "failed" | "cancelled" | "stale";
 type View = "tasks" | "sessions" | "teams" | "accounts" | "usage" | "presets" | "settings";
@@ -65,6 +66,7 @@ function Panel() {
   const { message } = AntApp.useApp();
   const screens = Grid.useBreakpoint();
   const isMobile = !screens.md;
+  const menuInHeader = Boolean(screens.xl);
 
   const { failed } = useServerConnection();
   const offline = failed;
@@ -261,6 +263,10 @@ function Panel() {
 
   const uptimeText = serverStartedAtMs !== null ? formatUptime(Math.max(0, Math.floor((uptimeNow - serverStartedAtMs) / 1000))) : "";
 
+  const versionLabel = versionInfo && (
+    <VersionLabel info={versionInfo} uptime={uptimeText} isMobile={isMobile} onChange={setVersionInfo} onUpdate={() => setUpdateOpen(true)} />
+  );
+
   return (
     <Layout style={{ minHeight: "100dvh" }}>
       <Layout.Header
@@ -297,6 +303,7 @@ function Panel() {
           <Typography.Title level={4} style={{ margin: 0, whiteSpace: "nowrap" }}>
             {isMobile ? "A2A" : "A2A Task Panel"}
           </Typography.Title>
+          {!isMobile && versionLabel}
           {!isMobile && (
             <Tag color={offline ? "error" : "success"} style={{ marginInlineStart: 4 }}>
               {offline ? "Offline" : `Online${uptimeText ? ` · up ${uptimeText}` : ""}`}
@@ -307,7 +314,7 @@ function Panel() {
               Desktop
             </Tag>
           )}
-          {!isMobile && <div style={{ marginInlineStart: 12 }}>{viewSwitch}</div>}
+          {menuInHeader && <div style={{ marginInlineStart: 12, minWidth: 0, overflowX: "auto" }}>{viewSwitch}</div>}
         </Flex>
         <Flex align="center" gap={8}>
           {isMobile && <Tag color={offline ? "error" : "success"} style={{ marginInlineEnd: 0 }}>{offline ? "Offline" : "Online"}</Tag>}
@@ -353,7 +360,7 @@ function Panel() {
             />
           )}
 
-          {isMobile && <div style={{ overflowX: "auto", paddingBottom: 2 }}>{viewSwitch}</div>}
+          {!menuInHeader && <div style={{ overflowX: "auto", paddingBottom: 2 }}>{viewSwitch}</div>}
 
           {view === "sessions" && (
             <Suspense fallback={<Skeleton active />}>
@@ -436,6 +443,8 @@ function Panel() {
               />
             </>
           )}
+
+          {isMobile && versionLabel && <Flex justify="center">{versionLabel}</Flex>}
         </Flex>
       </Layout.Content>
 
