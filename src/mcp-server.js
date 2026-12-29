@@ -39,6 +39,7 @@ const PKG = require('../package.json');
 const SERVER_INFO = { name: 'a2a-panel', version: PKG.version || '1.0.0' };
 const LEADER_OUTPUT_LIMIT = parseInt(process.env.A2A_LEADER_OUTPUT_LIMIT || '2500', 10);
 const WAIT_STEP_SECONDS = 240;
+const TEAM_WAIT_MS = 10 * 60 * 1000;
 const TASK_TTL_MS = 24 * 60 * 60 * 1000;
 const TASK_POLL_INTERVAL_MS = 3000;
 const PROGRESS_INTERVAL_MS = Math.max(100, parseInt(process.env.A2A_MCP_PROGRESS_INTERVAL_MS || '5000', 10) || 5000);
@@ -433,8 +434,12 @@ function resultFooter(taskRecord) {
   return lines.length ? '\n\n' + lines.join('\n') : '';
 }
 
+function textResult(text) {
+  return { content: [{ type: 'text', text }] };
+}
+
 function errorResult(text) {
-  return { content: [{ type: 'text', text }], isError: true };
+  return { ...textResult(text), isError: true };
 }
 
 function buildDispatchCompletedResult(taskRecord, effectiveWorkspace) {
@@ -534,9 +539,6 @@ function fromText(value, type) {
 function validateToolArgs(tool, args) {
   const schema = tool.inputSchema;
   if (!schema || typeof schema !== 'object') return null;
-  if (!args || typeof args !== 'object' || Array.isArray(args)) {
-    return 'Arguments must be an object.';
-  }
   const props = schema.properties || {};
   if (schema.additionalProperties === false) {
     for (const key of Object.keys(args)) {
@@ -728,21 +730,10 @@ function reconstructAgyTaskFromLog(taskId, savedRecord) {
   const pid = readTaskPidCheap(taskId);
   const alive = pid !== null && processExists(pid);
 
-  let status = 'running';
-  let exitCode = null;
-  if (finishedMatch) {
-    status = finishedMatch[2];
-    const parsedCode = parseInt(finishedMatch[1], 10);
-    exitCode = Number.isInteger(parsedCode) ? parsedCode : null;
-  } else if (cancelRequested && !alive) {
-    status = 'cancelled';
-  } else if (!alive) {
-    status = 'failed';
-  }
-
-  if (cancelRequested && (status === 'failed' || status === 'cancelled')) {
-    status = 'cancelled';
-  }
+  let status = finishedMatch ? finishedMatch[2] : alive ? 'running' : 'failed';
+  if (cancelRequested && status === 'failed') status = 'cancelled';
+  const parsedCode = finishedMatch ? parseInt(finishedMatch[1], 10) : NaN;
+  const exitCode = Number.isInteger(parsedCode) ? parsedCode : null;
 
   if (status === 'running') {
     const lastActivity = extractLastLogActivity(tail);
@@ -819,32 +810,13 @@ function reconstructAgyTaskFromLog(taskId, savedRecord) {
 }
 
 function getTeamRunWorkingMessage(run) {
-  if (run.status === 'planning' && run.leader && run.leader.taskId) {
-    const t = activeTasks.get(run.leader.taskId);
-    if (t) {
-      const silent = Math.max(0, Math.round((Date.now() - t.lastOutputAt) / 1000));
-      return buildActivityStatus(t.lastActivity, silent, `Planning team ${run.teamName || run.teamId}`);
-    }
-    return sanitizeStatusMessage(`Planning team ${run.teamName || run.teamId}`);
-  }
-  if (run.status === 'reviewing' && run.review && run.review.taskId) {
-    const t = activeTasks.get(run.review.taskId);
-    if (t) {
-      const silent = Math.max(0, Math.round((Date.now() - t.lastOutputAt) / 1000));
-      return buildActivityStatus(t.lastActivity, silent, `Reviewing team ${run.teamName || run.teamId}`);
-    }
-    return sanitizeStatusMessage(`Reviewing team ${run.teamName || run.teamId}`);
-  }
-  const runningSub = (run.tasks || []).find((t) => t.status === 'running');
-  if (runningSub) {
-    const live = runningSub.taskId ? activeTasks.get(runningSub.taskId) : null;
-    if (live) {
-      const silent = Math.max(0, Math.round((Date.now() - live.lastOutputAt) / 1000));
-      return buildActivityStatus(live.lastActivity, silent, `Running ${runningSub.id} (${runningSub.assignee})`);
-    }
-    return sanitizeStatusMessage(`Running ${runningSub.id} on ${runningSub.assignee}`);
-  }
-  return sanitizeStatusMessage(`Team run ${run.status}`);
+  const name = run.teamName || run.teamId;
+  const step = (run.tasks || []).find((t) => t.status === 'running');
+  const [taskId, text] = run.status === 'planning' ? [run.leader && run.leader.taskId, `Planning team ${name}`]
+    : run.status === 'reviewing' ? [run.review && run.review.taskId, `Reviewing team ${name}`]
+      : step ? [step.taskId, `Running ${step.id} (${step.assignee})`] : [null, `Team run ${run.status}`];
+  const live = activeTasks.get(taskId);
+  return live ? buildActivityStatus(live.lastActivity, Math.round((Date.now() - live.lastOutputAt) / 1000), text) : sanitizeStatusMessage(text);
 }
 
 function liveAgentTask(task) {
@@ -1016,50 +988,21 @@ async function serverRequest(pathname, body, timeoutMs, signals = []) {
   return data;
 }
 
-function waitForTeamRun(runId, ctx, timeoutMs = 600000) {
-  return new Promise((resolve) => {
-    const deadline = Date.now() + timeoutMs;
-    const progress = attachProgress(ctx, () => {
-      try {
-        return getTeamRunWorkingMessage(teams.getRun(runId));
-      } catch (err) {
-        return 'Running team';
-      }
-    });
-    let done = false;
-    const finish = (run) => {
-      if (done) return;
-      done = true;
-      clearInterval(interval);
-      progress.stop();
-      ctx.signal.removeEventListener('abort', onCancel);
-      ctx.closeSignal.removeEventListener('abort', onClose);
-      resolve(run);
-    };
-    const onCancel = () => {
-      try { teams.cancelRun(runId); } catch (err) {}
-      finish(null);
-    };
-    const onClose = () => {
-      finish(null);
-    };
-    ctx.signal.addEventListener('abort', onCancel, { once: true });
-    ctx.closeSignal.addEventListener('abort', onClose, { once: true });
-
-    const interval = setInterval(() => {
-      let run;
-      try {
-        run = teams.getRun(runId);
-      } catch (err) {
-        return finish(null);
-      }
-      if (FINISHED_RUN_STATES.includes(run.status) || Date.now() >= deadline) {
-        return finish(run);
-      }
+async function waitForTeamRun(runId, ctx) {
+  const deadline = Date.now() + TEAM_WAIT_MS;
+  const progress = attachProgress(ctx, () => getTeamRunWorkingMessage(teams.getRun(runId)));
+  try {
+    while (!ctx.isClosed() && !ctx.isCancelled()) {
+      const run = teams.getRun(runId);
+      if (FINISHED_RUN_STATES.includes(run.status) || Date.now() >= deadline) return run;
       progress.notify();
-    }, 150);
-    interval.unref();
-  });
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+    if (ctx.isCancelled()) teams.cancelRun(runId);
+    return null;
+  } finally {
+    progress.stop();
+  }
 }
 
 function startDispatchMcpTask(options, kind, workspace) {
@@ -1147,15 +1090,13 @@ function callTool(toolName, args, ctx) {
     if (toolName === 'a2a_validate_delivery') {
       return errorResult(`[A2A Validation Error]: ${validationError}`);
     }
-    return { content: [{ type: 'text', text: validationError }], isError: true };
+    return errorResult(validationError);
   }
 
   try {
     if (toolName === 'a2a_list_expert_agents') {
       const card = getAgentCard();
-      return {
-        content: [{ type: 'text', text: formatExpertAgents(card) }]
-      };
+      return textResult(formatExpertAgents(card));
     }
 
     if (toolName === 'a2a_list_presets') {
@@ -1183,23 +1124,18 @@ function callTool(toolName, args, ctx) {
         const u = accountUsageTotals(a, records);
         return `- ${a.id} (${providerName}, ${a.label}): ${a.status.state} - ${a.status.detail}; ${u.tasks} tasks, ${u.total_tokens} tokens`;
       });
-      return {
-        content: [{ type: 'text', text: lines.join('\n') }]
-      };
+      return textResult(lines.join('\n'));
     }
 
     if (toolName === 'a2a_account_usage') {
       const { formatAccountUsageForMcp } = require('./usage');
-      return { content: [{ type: 'text', text: formatAccountUsageForMcp() }] };
+      return textResult(formatAccountUsageForMcp());
     }
 
     if (toolName === 'a2a_get_task_status') {
       const task = activeTasks.get(args.task_id);
       if (!task) {
-        return {
-          content: [{ type: 'text', text: `Task "${args.task_id}" not found.` }],
-          isError: true
-        };
+        return errorResult(`Task "${args.task_id}" not found.`);
       }
       return {
         content: [
@@ -1232,60 +1168,43 @@ function callTool(toolName, args, ctx) {
     if (toolName === 'a2a_cancel_task') {
       const task = activeTasks.get(args.task_id);
       if (!task) {
-        return {
-          content: [{ type: 'text', text: `Task "${args.task_id}" not found.` }],
-          isError: true
-        };
+        return errorResult(`Task "${args.task_id}" not found.`);
       }
       if (task.status !== 'running') {
-        return { content: [{ type: 'text', text: `Task "${args.task_id}" is not running anymore. Its status is ${task.status}.` }] };
+        return textResult(`Task "${args.task_id}" is not running anymore. Its status is ${task.status}.`);
       }
       const result = cancelTask(task.id);
       if (!result.ok) return errorResult(`Could not cancel task "${args.task_id}": ${result.error}`);
-      return {
-        content: [{ type: 'text', text: `Task "${args.task_id}" has been cancelled.` }]
-      };
+      return textResult(`Task "${args.task_id}" has been cancelled.`);
     }
 
     if (toolName === 'a2a_list_teams') {
       const list = teams.listTeams();
-      return {
-        content: [{ type: 'text', text: formatTeamsList(list) }]
-      };
+      return textResult(formatTeamsList(list));
     }
 
     if (toolName === 'a2a_get_team_run') {
       try {
         const run = teams.getRun(args.run_id);
-        return {
-          content: [{ type: 'text', text: formatTeamRunSummary(run) }]
-        };
+        return textResult(formatTeamRunSummary(run));
       } catch (err) {
-        return {
-          content: [{ type: 'text', text: `Team run "${args.run_id}" not found.` }],
-          isError: true
-        };
+        return errorResult(`Team run "${args.run_id}" not found.`);
       }
     }
 
     if (toolName === 'a2a_cancel_team_run') {
       try {
         const run = teams.cancelRun(args.run_id);
-        return {
-          content: [{ type: 'text', text: formatTeamRunSummary(run) }]
-        };
+        return textResult(formatTeamRunSummary(run));
       } catch (err) {
-        return {
-          content: [{ type: 'text', text: `Could not cancel team run "${args.run_id}": ${err.message}` }],
-          isError: true
-        };
+        return errorResult(`Could not cancel team run "${args.run_id}": ${err.message}`);
       }
     }
 
     if (toolName === 'a2a_notify_user') {
       return serverRequest('/api/telegram/send', { text: args.text, choices: args.choices }, 30000, [ctx.signal, ctx.closeSignal])
-        .then(() => ({ content: [{ type: 'text', text: 'Sent to the user on Telegram.' }] }))
-        .catch((err) => ({ content: [{ type: 'text', text: `Error executing tool: ${err.message}` }], isError: true }));
+        .then(() => textResult('Sent to the user on Telegram.'))
+        .catch((err) => errorResult(`Error executing tool: ${err.message}`));
     }
 
     if (toolName === 'a2a_wait_for_user') {
@@ -1305,7 +1224,7 @@ function callTool(toolName, args, ctx) {
         return { content: [{ type: 'text', text }] };
       })().catch((err) => {
         if (ctx.isCancelled() || ctx.isClosed()) return null;
-        return { content: [{ type: 'text', text: `Error executing tool: ${err.message}` }], isError: true };
+        return errorResult(`Error executing tool: ${err.message}`);
       });
     }
 
@@ -1321,44 +1240,20 @@ function callTool(toolName, args, ctx) {
           const sent = await sessionTools.delegate(args);
           if (waitDurationMs === 0) {
             const immediate = await sessionTools.waitMessage(sent.messageId, 0);
-            return { content: [{ type: 'text', text: sessionTools.describeResult(sent.messageId, immediate) }] };
+            return textResult(sessionTools.describeResult(sent.messageId, immediate));
           }
           const progress = attachProgress(ctx, () => `Waiting for session "${sent.name}"`);
           try {
-            const waited = await new Promise((resolve, reject) => {
-              let settled = false;
-              const onStop = () => {
-                if (settled) return;
-                settled = true;
-                resolve(null);
-              };
-              ctx.signal.addEventListener('abort', onStop, { once: true });
-              ctx.closeSignal.addEventListener('abort', onStop, { once: true });
-              sessionTools.waitMessage(sent.messageId, waitDurationMs).then((res) => {
-                if (settled) return;
-                settled = true;
-                ctx.signal.removeEventListener('abort', onStop);
-                ctx.closeSignal.removeEventListener('abort', onStop);
-                resolve(res);
-              }, (err) => {
-                if (settled) return;
-                settled = true;
-                ctx.signal.removeEventListener('abort', onStop);
-                ctx.closeSignal.removeEventListener('abort', onStop);
-                reject(err);
-              });
-            });
-            if (!waited) return null;
-            return { content: [{ type: 'text', text: sessionTools.describeResult(sent.messageId, waited) }] };
+            return textResult(sessionTools.describeResult(sent.messageId, await sessionTools.waitMessage(sent.messageId, waitDurationMs)));
           } finally {
             progress.stop();
           }
-        })().catch((err) => ({ content: [{ type: 'text', text: `Error executing tool: ${err.message}` }], isError: true }));
+        })().catch((err) => errorResult(`Error executing tool: ${err.message}`));
       }
 
       return sessionTools.run(toolName, args)
-        .then((text) => ({ content: [{ type: 'text', text }] }))
-        .catch((err) => ({ content: [{ type: 'text', text: `Error executing tool: ${err.message}` }], isError: true }));
+        .then((text) => textResult(text))
+        .catch((err) => errorResult(`Error executing tool: ${err.message}`));
     }
 
     if (toolName === 'a2a_run_team') {
@@ -1372,27 +1267,18 @@ function callTool(toolName, args, ctx) {
       try {
         run = teams.startRun({ teamId, goal, workspace, mode });
       } catch (err) {
-        return {
-          content: [{ type: 'text', text: `[A2A Team Run Error]: ${err.message}` }],
-          isError: true
-        };
+        return errorResult(`[A2A Team Run Error]: ${err.message}`);
       }
 
       if (isAsync) {
-        return {
-          content: [{ type: 'text', text: formatTeamRunSummary(run) }]
-        };
+        return textResult(formatTeamRunSummary(run));
       }
 
       if (ctx.supportsTasks) {
         return createdTask(taskState({ taskId: run.id, kind: 'team', createdAt: run.startedAt }, 'working', `Started team ${run.teamName || run.teamId}`));
       }
 
-      return waitForTeamRun(run.id, ctx).then((completedRun) => {
-        if (ctx.isCancelled() || ctx.isClosed()) return null;
-        const finalRun = completedRun || teams.getRun(run.id);
-        return teamRunResult(finalRun);
-      });
+      return waitForTeamRun(run.id, ctx).then((ended) => ended && teamRunResult(ended));
     }
 
     if (toolName === 'a2a_validate_delivery') {
@@ -1404,11 +1290,7 @@ function callTool(toolName, args, ctx) {
         account
       } = args;
 
-      if (account !== undefined && account !== null) {
-        if (typeof account !== 'string' || !accounts.getAccount(account)) {
-          return errorResult(`[A2A Validation Error]: Unknown account "${account}".`);
-        }
-      }
+      if (account && !accounts.getAccount(account)) return errorResult(`[A2A Validation Error]: Unknown account "${account}".`);
 
       const badValidationWorkspace = workspaceError(workspace_path);
       if (badValidationWorkspace) {
@@ -1470,11 +1352,7 @@ function callTool(toolName, args, ctx) {
         account
       } = args;
 
-      if (account !== undefined && account !== null) {
-        if (typeof account !== 'string' || !accounts.getAccount(account)) {
-          return errorResult(`[A2A Dispatch Error]: Unknown account "${account}".`);
-        }
-      }
+      if (account && !accounts.getAccount(account)) return errorResult(`[A2A Dispatch Error]: Unknown account "${account}".`);
 
       const effectiveWorkspace = workspace_path || process.cwd();
       const badWorkspace = workspaceError(workspace_path);
@@ -1506,40 +1384,21 @@ function callTool(toolName, args, ctx) {
         account
       };
 
-      if (is_async) {
-        try {
+      try {
+        if (is_async) {
           const { taskId, taskRecord } = runAgyTask(runOptions);
-          return {
-            content: [
-              {
-                type: 'text',
-                text: `[A2A Dispatch] Task started in background.\nTask ID: ${taskId}\nAssigned Role: ${taskRecord.role}\nWorkspace: ${effectiveWorkspace}\nPreset: ${taskRecord.preset || 'none'}\nUse 'a2a_get_task_status' with task_id="${taskId}" to monitor progress.`
-              }
-            ]
-          };
-        } catch (err) {
-          return errorResult(`[A2A Dispatch Error]: ${err.message}`);
+          return textResult(`[A2A Dispatch] Task started in background.\nTask ID: ${taskId}\nAssigned Role: ${taskRecord.role}\nWorkspace: ${effectiveWorkspace}\nPreset: ${taskRecord.preset || 'none'}\nUse 'a2a_get_task_status' with task_id="${taskId}" to monitor progress.`);
         }
-      }
-
-      if (ctx.supportsTasks) {
-        try {
-          return startDispatchMcpTask(runOptions, 'dispatch', effectiveWorkspace);
-        } catch (err) {
-          return errorResult(`[A2A Dispatch Error]: ${err.message}`);
-        }
+        if (ctx.supportsTasks) return startDispatchMcpTask(runOptions, 'dispatch', effectiveWorkspace);
+      } catch (err) {
+        return errorResult(`[A2A Dispatch Error]: ${err.message}`);
       }
 
       return runDispatchBlocking(runOptions, 'dispatch', effectiveWorkspace, ctx);
     }
 
-    throw new RpcError(INVALID_PARAMS, `Unknown tool: ${toolName}`);
   } catch (err) {
-    if (err instanceof RpcError) throw err;
-    return {
-      content: [{ type: 'text', text: `Error executing tool: ${err.message}` }],
-      isError: true
-    };
+    return errorResult(`Error executing tool: ${err.message}`);
   }
 }
 

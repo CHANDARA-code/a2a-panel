@@ -344,6 +344,121 @@ test('status says so when the running server has another version than the comman
   assert.ok(!(await runCli(['status'], box.env)).stdout.includes('server restart'));
 });
 
+const FAKE_SERVICE_TOOL = `#!/bin/sh
+pidfile="$FAKE_SERVICE/pid"
+begin() {
+  [ -f "$FAKE_SERVICE/refuse" ] && { echo "service refused" >&2; exit 5; }
+  "$FAKE_NODE" "$FAKE_SERVER" >/dev/null 2>&1 &
+  echo $! > "$pidfile"
+}
+finish() { [ -f "$pidfile" ] && { kill "$(cat "$pidfile")"; rm -f "$pidfile"; }; }
+case "$*" in
+  print*) [ -f "$pidfile" ] || exit 113; echo "  pid = $(cat "$pidfile")" ;;
+  bootstrap*|kickstart*|*"--user start"*|*"enable --now"*) begin ;;
+  bootout*|*"--user stop"*|*"disable --now"*) [ -f "$FAKE_SERVICE/stuck" ] && { echo "service is stuck" >&2; exit 6; }; finish ;;
+  *"--user restart"*) finish; begin ;;
+  *is-active*) [ -f "$pidfile" ] && echo active || { echo inactive; exit 3; } ;;
+  *MainPID*) cat "$pidfile" 2>/dev/null || echo 0 ;;
+  *Linger*) echo no ;;
+esac
+exit 0
+`;
+
+test('the server as a login service: enable, status, stop, start, restart, failures and disable', { skip: process.platform === 'win32' }, async () => {
+  const port = await freePort();
+  const box = makeSandbox(port);
+  const service = path.join(box.root, 'service');
+  fs.mkdirSync(service);
+  for (const tool of ['launchctl', 'systemctl', 'loginctl']) fs.writeFileSync(path.join(service, tool), FAKE_SERVICE_TOOL, { mode: 0o755 });
+  const env = { ...box.env, PATH: `${service}${path.delimiter}${process.env.PATH}`, FAKE_SERVICE: service, FAKE_NODE: process.execPath, FAKE_SERVER: path.join(ROOT, 'server.js') };
+  const cli = async (...args) => {
+    const res = await runCli(args, env);
+    const file = path.join(service, 'pid');
+    if (fs.existsSync(file)) trackedPids.add(Number(fs.readFileSync(file, 'utf-8')));
+    return { ...res, all: res.stdout + res.stderr };
+  };
+  const pid = () => Number(fs.readFileSync(path.join(service, 'pid'), 'utf-8'));
+
+  assert.ok((await cli('autostart', 'disable')).all.includes('Start at login was not enabled'));
+  assert.ok((await cli('autostart', 'enable')).all.includes('A2A Panel now starts at login'));
+  const on = await cli('autostart', 'status');
+  assert.ok(on.all.includes('Start at login is on'));
+  assert.ok(on.all.includes(`PID ${pid()}`));
+  if (process.platform === 'linux') assert.ok(on.all.includes('enable-linger'));
+
+  const started = await cli('server', 'start');
+  assert.strictEqual(started.code, 0, started.all);
+  assert.match(started.all, new RegExp(`login service \\(.*a2a-panel.*\\), PID ${pid()}`));
+  assert.ok(!started.all.includes('autostart enable'));
+
+  const first = pid();
+  const restarted = await cli('server', 'restart');
+  assert.strictEqual(restarted.code, 0, restarted.all);
+  assert.ok(restarted.all.includes('restarted'));
+  assert.notStrictEqual(pid(), first);
+
+  const stopped = await cli('server', 'stop');
+  assert.strictEqual(stopped.code, 0, stopped.all);
+  assert.match(stopped.all, /Stopped A2A Panel \(login service .*PID \d+\)/);
+  assert.ok(stopped.all.includes('It starts again at your next login'));
+
+  fs.writeFileSync(path.join(service, 'refuse'), '');
+  const refused = await cli('server', process.platform === 'linux' ? 'restart' : 'start');
+  assert.strictEqual(refused.code, 1);
+  assert.ok(refused.all.includes('A2A Panel failed to start'));
+  assert.ok(refused.all.includes('service refused'));
+  fs.rmSync(path.join(service, 'refuse'));
+
+  fs.writeFileSync(path.join(service, 'stuck'), '');
+  const stuck = await cli('server', 'stop');
+  assert.strictEqual(stuck.code, 1);
+  assert.ok(stuck.all.includes('service is stuck'));
+  fs.rmSync(path.join(service, 'stuck'));
+
+  assert.ok((await cli('autostart', 'disable')).all.includes('no longer starts at login'));
+  const unknown = await cli('autostart', 'sometimes');
+  assert.strictEqual(unknown.code, 1);
+  assert.ok(unknown.all.includes('Unknown autostart command'));
+});
+
+test('server run shows the address and stays in the foreground, tasks fits long names in the window', async () => {
+  const port = await freePort();
+  const box = makeSandbox(port);
+  assert.ok((await runCli(['tasks'], box.env)).stdout.includes('No recent tasks.'));
+  fs.mkdirSync(box.logsDir, { recursive: true });
+  fs.writeFileSync(path.join(box.logsDir, `a2a_${'9'.repeat(140)}.log`), 'x');
+  const table = (await runCli(['tasks'], box.env)).stdout.split('\n').filter((line) => /TASK ID|a2a_9/.test(line));
+  assert.strictEqual(table.length, 2);
+  assert.ok(table.every((line) => line.length <= 100), table.join('\n'));
+
+  fs.writeFileSync(box.env.A2A_SETTINGS_FILE, JSON.stringify({ A2A_TELEGRAM_ENABLED: true }));
+  const child = spawn(process.execPath, [CLI, 'server', 'run'], { env: box.env, stdio: ['ignore', 'pipe', 'ignore'] });
+  let output = '';
+  child.stdout.on('data', (chunk) => { output += chunk; });
+  try {
+    let health = null;
+    for (let i = 0; i < 100 && !health; i++) {
+      health = await fetch(`http://127.0.0.1:${port}/health`).then((res) => res.json(), () => null);
+      if (!health) await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.strictEqual(health.pid, child.pid);
+    assert.ok(output.includes(`http://127.0.0.1:${port}/dashboard`));
+    assert.ok(output.includes('Press Ctrl+C to stop.'));
+    assert.match((await runCli(['status'], box.env)).stdout, /Telegram +\S+/);
+    assert.ok((await runCli(['tasks'], box.env)).stdout.includes('a2a_9'));
+  } finally {
+    child.kill();
+  }
+  await new Promise((resolve) => child.once('exit', resolve));
+  assert.match((await runCli(['status'], box.env)).stdout, /Telegram +incomplete/);
+  const other = http.createServer((req, res) => res.end('hello'));
+  await new Promise((resolve) => other.listen(port, '127.0.0.1', resolve));
+  activeServers.push(other);
+  const taken = (await runCli(['status'], box.env)).stdout;
+  assert.ok(taken.includes(`port ${port} is used by another program`));
+  assert.ok(taken.includes('start on a different port'));
+});
+
 test('server start waits while a stopped server still lets go of its port', async () => {
   const port = await freePort();
   const box = makeSandbox(port);

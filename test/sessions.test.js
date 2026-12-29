@@ -1100,6 +1100,16 @@ test('Teamwork: idle queueing, sender label, answer, 3-step limit, circle check,
     assert.strictEqual(answered.status, 'completed');
     assert.strictEqual(answered.result.content[0].text, 'answer-in-background');
 
+    const direct = await rpc(26, 'tools/call', { name: 'a2a_session_send', arguments: { session: 'agent-3', task: 'RULE: delay 300 waited-for-it', wait_seconds: 20 } });
+    assert.strictEqual(direct.result.content[0].text, 'waited-for-it');
+
+    const records = path.join(sandbox.env.A2A_LOGS_DIR || path.join(sandbox.env.A2A_HOME, 'logs'), 'mcp-tasks');
+    fs.writeFileSync(path.join(records, 'm_00ff.json'), JSON.stringify({ taskId: 'm_00ff', kind: 'session', status: 'working', createdAt: new Date().toISOString(), timeoutMs: 60000 }));
+    const forgotten = await state('m_00ff');
+    assert.strictEqual(forgotten.status, 'completed');
+    assert.strictEqual(forgotten.result.isError, true);
+    assert.match(forgotten.result.content[0].text, /not known anymore/);
+
     const impatient = await background(21, { session: 'agent-3', task: 'RULE: delay 2500 too-late', wait_seconds: 1 });
     const gaveUp = await finished(impatient.taskId);
     assert.strictEqual(gaveUp.statusMessage, 'Session wait ended');
@@ -1129,6 +1139,12 @@ test('Teamwork: idle queueing, sender label, answer, 3-step limit, circle check,
       assert.ok(outsideNote.includes('From agent-1'));
       const waitBad = await outRpc(2, 'tools/call', { name: 'a2a_session_wait', arguments: { message_id: 'm_0000000000000000', wait_seconds: 0 } });
       assert.strictEqual(waitBad.result.isError, true);
+      const unheard = { session: 'agent-3', task: 'RULE: delay 4000 nobody-listens', wait_seconds: 30 };
+      outMcp.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'a2a_session_send', arguments: unheard } })}\n`);
+      await waitFor(async () => (await conn.request('list')).sessions.find((s) => s.name === 'agent-3').state === 'working', 5000);
+      outMcp.stdin.end();
+      await waitFor(() => outMcp.exitCode !== null, 2500);
+      assert.strictEqual(outReplies.get(3), undefined);
     } finally {
       outMcp.kill('SIGTERM');
     }

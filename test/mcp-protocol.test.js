@@ -20,6 +20,7 @@ const {
   INVALID_REQUEST,
   METHOD_NOT_FOUND,
   INVALID_PARAMS,
+  INTERNAL_ERROR,
   UNSUPPORTED_PROTOCOL_VERSION
 } = require('../src/mcp-protocol');
 const { killProcessTree } = require('../src/platform');
@@ -289,6 +290,60 @@ test('mcp-protocol module handles modern, legacy, errors, and notifications in i
 
   proto.handleLine(JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'missing', arguments: {}, _meta: modernMeta() } }));
   assert.strictEqual(sent.at(-1).error.code, INVALID_PARAMS);
+});
+
+test('wrong requests get the error code of the protocol', async () => {
+  const sent = [];
+  let release;
+  const proto = createMcpProtocol({
+    serverInfo: { name: 'unit-server', version: '0.1.0' },
+    tools: [{ name: 'echo' }, { name: 'task' }, { name: 'slow' }, { name: 'broken' }],
+    callTool: (name) => {
+      if (name === 'task') return { resultType: 'task', taskId: 'x' };
+      if (name === 'slow') return new Promise((resolve) => { release = resolve; });
+      if (name === 'broken') throw new Error('it broke');
+      return { content: [] };
+    },
+    tasks: { get: () => ({}), cancel: () => ({}), update: () => ({}) },
+    write: (line) => sent.push(JSON.parse(line))
+  });
+  let id = 0;
+  const code = (method, params) => {
+    proto.handleMessage({ jsonrpc: '2.0', id: ++id, method, params });
+    const { error } = sent.at(-1);
+    return error ? error.code : 'ok';
+  };
+  const modern = (method, params = {}, meta = {}) => code(method, { ...params, _meta: modernMeta(meta) });
+
+  const wrongMeta = [{ [META_PROTOCOL_VERSION]: ' ' }, { [META_CLIENT_CAPABILITIES]: 'all' }, { [META_CLIENT_INFO]: { name: 1 } }, { 'io.modelcontextprotocol/logLevel': 5 }, { progressToken: {} }];
+  assert.deepStrictEqual(wrongMeta.map((meta) => modern('tools/list', {}, meta)), wrongMeta.map(() => INVALID_PARAMS));
+  assert.strictEqual(code('tasks/get', { taskId: 'x' }), INVALID_PARAMS);
+  const wrongCalls = [['tools/list', { cursor: 'x' }], ['tools/call', {}], ['tools/call', { name: 'echo', arguments: [] }], ['tools/call', { name: 'nobody' }]];
+  assert.deepStrictEqual(wrongCalls.map((call) => modern(...call)), wrongCalls.map(() => INVALID_PARAMS));
+  assert.deepStrictEqual(wrongCalls.map((call) => code(...call)), wrongCalls.map(() => INVALID_PARAMS));
+  assert.strictEqual(code('tools/call', { name: 'echo', _meta: { progressToken: [] } }), INVALID_PARAMS);
+  assert.deepStrictEqual(['tasks/get', 'tasks/cancel', 'tasks/update'].map((method) => modern(method)), [INVALID_PARAMS, INVALID_PARAMS, INVALID_PARAMS]);
+  assert.strictEqual(modern('tasks/update', { taskId: 'x' }), INVALID_PARAMS);
+  assert.strictEqual(modern('tasks/update', { taskId: 'x', inputResponses: {} }), 'ok');
+  assert.strictEqual(modern('prompts/list'), METHOD_NOT_FOUND);
+  assert.strictEqual(code('prompts/list'), METHOD_NOT_FOUND);
+  assert.strictEqual(modern('tools/call', { name: 'task' }), INTERNAL_ERROR);
+  assert.strictEqual(code('tools/call', { name: 'task' }), INTERNAL_ERROR);
+  assert.strictEqual(code('tools/call', { name: 'broken' }), INTERNAL_ERROR);
+  assert.strictEqual(sent.at(-1).error.message, 'it broke');
+
+  proto.handleMessage({ jsonrpc: '2.0', id: 1.5, method: 'ping' });
+  assert.deepStrictEqual([sent.at(-1).id, sent.at(-1).error.code], [null, INVALID_REQUEST]);
+  assert.strictEqual(code('ping', [1]), INVALID_REQUEST);
+  const before = sent.length;
+  proto.handleMessage({ jsonrpc: '2.0', method: 'ping', params: [1] });
+  proto.handleMessage({ jsonrpc: '2.0', id: 'same', method: 'tools/call', params: { name: 'slow' } });
+  assert.strictEqual(sent.length, before);
+  proto.handleMessage({ jsonrpc: '2.0', id: 'same', method: 'ping' });
+  assert.deepStrictEqual([sent.at(-1).id, sent.at(-1).error.code], ['same', INVALID_REQUEST]);
+  release({ content: [] });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepStrictEqual(sent.at(-1), { jsonrpc: '2.0', id: 'same', result: { content: [] } });
 });
 
 test('stdio server: discover, modern tools/list, metadata, errors, and clean stdout/exit', async () => {
@@ -623,6 +678,148 @@ test('MCP tasks extension: dispatch parity with blocking, failed agent, is_async
     assert.deepStrictEqual(mcp.invalidStdoutLines, []);
   } finally {
     await mcp.closeGracefully();
+  }
+});
+
+function writeTeam(sb, id, extra = {}) {
+  const at = new Date().toISOString();
+  fs.writeFileSync(path.join(sb.teamsDir, `${id}.json`), JSON.stringify({
+    id, name: `Team ${id}`, description: 'A test team', leader: { account: 'agy', model: null, effort: 'low', instructions: '' },
+    members: [{ account: 'agy', roles: ['code-reviewer'], notes: 'careful' }], preset: null, workspace: sb.workspace, maxParallel: 1, review: false, createdAt: at, updatedAt: at, ...extra
+  }));
+}
+
+function replyWithPlan(sb) {
+  const plan = { summary: 'One step', tasks: [{ id: 't1', title: 'Check code', assignee: 'agy', role: 'code-reviewer', prompt: 'Check code', acceptance_criteria: ['ok'], verification_command: null, depends_on: [] }] };
+  fs.writeFileSync(path.join(sb.home, '.agy-replay'), JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: '```json\n' + JSON.stringify(plan) + '\n```', usage: { total_tokens: 15 } } }) + '\n');
+}
+
+test('lists, team runs that wait, and reasons when something cannot start', async () => {
+  const sb = await createSandbox({ A2A_MCP_PROGRESS_INTERVAL_MS: '100' });
+  writeTeam(sb, 'gamma');
+  fs.mkdirSync(path.join(sb.presetsDir, 'house'), { recursive: true });
+  fs.writeFileSync(path.join(sb.presetsDir, 'house', 'preset.json'), JSON.stringify({ title: 'House style', description: 'Ours' }));
+  fs.writeFileSync(path.join(sb.presetsDir, 'house', 'style.md'), '# Style\nShort.\n');
+  const mcp = spawnMcp(sb.env);
+  const call = async (name, args = {}, meta = modernMeta()) => {
+    const { result } = await mcp.request('tools/call', { name, arguments: args, _meta: meta });
+    return { failed: result.isError === true, text: result.content ? result.content[0].text : '', ...result };
+  };
+  try {
+    assert.match((await call('a2a_list_accounts')).text, /^- agy \(Antigravity, .+\): .+; 0 tasks, 0 tokens$/m);
+    assert.match((await call('a2a_list_teams')).text, /Team: gamma \("Team gamma"\) - A test team\nLeader: agy \[effort: low\]\nMembers:\n {2}- agy: code-reviewer \(careful\)/);
+    assert.match((await call('a2a_list_presets')).text, /- house: .*\n {2}files: style\.md/);
+
+    const work = { role: 'api-engineer', task_description: 'x', workspace_path: sb.workspace, mode: 'plan' };
+    const review = { task_summary: 'x', acceptance_criteria: 'y', workspace_path: sb.workspace };
+    const refusals = [
+      ['a2a_dispatch_to_antigravity', { ...work, account: 'nobody' }, /Dispatch Error\]: Unknown account "nobody"/],
+      ['a2a_dispatch_to_antigravity', { ...work, workspace_path: '/does/not/exist' }, /Dispatch Error\]: Workspace does not exist/],
+      ['a2a_dispatch_to_antigravity', { ...work, preset: 'nothing' }, /Dispatch Error\]: .*nothing/],
+      ['a2a_dispatch_to_antigravity', { ...work, task_description: '--flag' }, /empty or looks like a CLI flag/],
+      ['a2a_dispatch_to_antigravity', { ...work, role: 'magician' }, /Invalid value for "role"/],
+      ['a2a_dispatch_to_antigravity', { ...work, task_description: 7 }, /must be a string/],
+      ['a2a_get_task_status', { task_id: 'x', colour: 'red' }, /Unknown argument "colour"/],
+      ['a2a_validate_delivery', { ...review, account: 'nobody' }, /Validation Error\]: Unknown account/],
+      ['a2a_validate_delivery', { task_summary: 'x' }, /Validation Error\]: Missing required argument "acceptance_criteria"/],
+      ['a2a_wait_for_user', { timeout_seconds: 'soon' }, /must be a finite number/],
+      ['a2a_notify_user', { text: 'x', choices: [1] }, /items must be strings/],
+      ['a2a_notify_user', { text: 'x' }, /server is not reachable on port/],
+      ['a2a_wait_for_user', { timeout_seconds: 1 }, /server is not reachable on port/],
+      ['a2a_get_task_status', { task_id: 'a2a_1_none' }, /not found/],
+      ['a2a_cancel_task', { task_id: 'a2a_1_none' }, /not found/],
+      ['a2a_get_team_run', { run_id: 'run_none' }, /not found/],
+      ['a2a_cancel_team_run', { run_id: 'run_none' }, /Could not cancel team run/],
+      ['a2a_run_team', { team: 'nobody', goal: 'x' }, /Team Run Error/]
+    ];
+    for (const [name, args, reason] of refusals) {
+      const answer = await call(name, args);
+      assert.ok(answer.failed, `${name} ${JSON.stringify(args)}`);
+      assert.match(answer.text, reason);
+    }
+
+    const passed = await call('a2a_validate_delivery', { ...review, verification_command: 'node --version' });
+    assert.ok(!passed.failed);
+    assert.match(passed.text, /VALIDATION REPORT[\s\S]*Verification run by the bridge \(not the agent\): PASSED, exit 0/);
+    const missed = await call('a2a_dispatch_to_antigravity', { ...work, mode: 'accept-edits', preset: 'house', verification_command: 'node -e "console.log(12345); process.exit(3)"' });
+    assert.ok(missed.failed);
+    assert.match(missed.text, /Preset: house[\s\S]*FAILED, exit 3[\s\S]*12345/);
+
+    replyWithPlan(sb);
+    const planned = await call('a2a_run_team', { team: 'gamma', goal: 'Plan it', mode: 'plan' }, modernMeta({ progressToken: 'team' }));
+    assert.ok(!planned.failed);
+    assert.match(planned.text, /Status: PLANNED/);
+    const runId = /Run: (run_\S+)/.exec(planned.text)[1];
+    assert.match((await call('a2a_get_team_run', { run_id: runId })).text, /t1 Check code -> agy \(code-reviewer\)/);
+    assert.match((await call('a2a_cancel_team_run', { run_id: runId })).text, /Status: CANCELLED/);
+    assert.match((await call('a2a_run_team', { team: 'gamma', goal: 'Later', mode: 'plan', is_async: true })).text, /Run: run_/);
+  } finally {
+    await mcp.closeGracefully();
+  }
+});
+
+test('running work is visible and can be stopped from another window, a team run stops with its call', async () => {
+  const sb = await createSandbox({ FAKE_AGY_MODE: 'tool-then-quiet', A2A_MCP_PROGRESS_INTERVAL_MS: '100', A2A_MAX_CONCURRENT: '1' });
+  writeTeam(sb, 'delta');
+  const first = spawnMcp(sb.env);
+  const second = spawnMcp(sb.env);
+  const state = async (mcp, taskId) => (await mcp.request('tasks/get', { taskId, _meta: tasksMeta() })).result;
+  const start = async (name, args) => (await first.request('tools/call', { name, arguments: args, _meta: tasksMeta() })).result;
+  const work = { role: 'code-reviewer', task_description: 'wait quietly', workspace_path: sb.workspace, mode: 'plan' };
+  try {
+    const task = await start('a2a_dispatch_to_antigravity', work);
+    const seen = await waitFor(async () => {
+      const now = await state(second, task.taskId);
+      return /npm test/.test(now.statusMessage) && now;
+    });
+    assert.strictEqual(seen.status, 'working');
+    for (const name of ['a2a_dispatch_to_antigravity', 'a2a_validate_delivery']) {
+      const busy = await start(name, name === 'a2a_validate_delivery' ? { task_summary: 'x', acceptance_criteria: 'y', workspace_path: sb.workspace } : work);
+      assert.strictEqual(busy.isError, true);
+      assert.match(busy.content[0].text, /Concurrency limit reached/);
+      const waiting = (await first.request('tools/call', { name, arguments: name === 'a2a_validate_delivery' ? { task_summary: 'x', acceptance_criteria: 'y', workspace_path: sb.workspace } : work, _meta: modernMeta() })).result;
+      assert.match(waiting.content[0].text, /Concurrency limit reached/);
+    }
+    await second.request('tasks/cancel', { taskId: task.taskId, _meta: tasksMeta() });
+    assert.strictEqual((await state(second, task.taskId)).status, 'cancelled');
+    await waitFor(async () => (await state(first, task.taskId)).status === 'cancelled');
+    fs.rmSync(path.join(sb.logsDir, 'mcp-tasks', `${task.taskId}.json`), { force: true });
+    const third = spawnMcp(sb.env);
+    await waitFor(async () => (await state(third, task.taskId)).status === 'cancelled');
+
+    const lost = 'a2a_1700000000000_lost1';
+    fs.writeFileSync(path.join(sb.logsDir, `${lost}.log`), `=== TASK STARTED: ${lost} ===\nRole: api-engineer\nAccount: agy\nProvider: agy\nWorkspace: ${sb.workspace}\nPreset: none\nStarted: 2026-01-01T00:00:00.000Z\nPrompt:\nx\n--------------------------------------------------\n\nhalf done ${'y'.repeat(600000)}`);
+    const ended = await state(third, lost);
+    assert.strictEqual(ended.status, 'completed');
+    assert.strictEqual(ended.result.isError, true);
+    assert.match(ended.result.content[0].text, /stopped unexpectedly/);
+    assert.ok(ended.result.content[0].text.length < 4500);
+    await third.closeGracefully();
+
+    const idle = () => waitFor(() => !fs.readdirSync(sb.logsDir).some((file) => file.endsWith('.pid')));
+    await idle();
+    const team = await start('a2a_run_team', { team: 'delta', goal: 'Plan it', mode: 'plan' });
+    const planning = await waitFor(async () => {
+      const now = await state(first, team.taskId);
+      return /npm test/.test(now.statusMessage) && now;
+    });
+    assert.strictEqual(planning.status, 'working');
+    assert.match((await state(second, team.taskId)).statusMessage, /Planning team Team delta/);
+    await first.request('tasks/cancel', { taskId: team.taskId, _meta: tasksMeta() });
+    assert.strictEqual((await state(first, team.taskId)).status, 'cancelled');
+    await idle();
+
+    first.send({ jsonrpc: '2.0', id: 900, method: 'tools/call', params: { name: 'a2a_run_team', arguments: { team: 'delta', goal: 'Plan it again', mode: 'plan' }, _meta: modernMeta({ progressToken: 'wait' }) } });
+    await waitFor(() => first.notifications.some((note) => note.params.progressToken === 'wait' && /npm test/.test(note.params.message)));
+    first.send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 900 } });
+    await idle();
+    assert.strictEqual(first.responses.get('number:900'), undefined);
+    assert.strictEqual((await second.request('tasks/get', { taskId: 'run_none', _meta: tasksMeta() })).error.code, INVALID_PARAMS);
+    assert.strictEqual((await second.request('tasks/get', { taskId: '../token', _meta: tasksMeta() })).error.code, INVALID_PARAMS);
+    assert.strictEqual((await second.request('tasks/get', { taskId: 'm_ff', _meta: tasksMeta() })).error.code, INVALID_PARAMS);
+  } finally {
+    await first.closeGracefully();
+    await second.closeGracefully();
   }
 });
 

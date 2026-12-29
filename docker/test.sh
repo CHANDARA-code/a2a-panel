@@ -98,7 +98,7 @@ check "a terminal session works" "$(echo "$screen" | grep -c '^ *terminal 42' | 
 
 mcp='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}
 {"jsonrpc":"2.0","id":2,"method":"tools/list"}'
-check "Claude Code on this computer can connect with docker exec" "$( (echo "$mcp"; sleep 2) | docker exec -i "$A2A_CONTAINER_NAME" a2a-panel mcp | grep -c a2a_dispatch_to_antigravity)" 1
+check "Claude Code on this computer can connect with docker exec" "$( (echo "$mcp"; sleep 2) | docker exec -i "$A2A_CONTAINER_NAME" a2a-panel mcp | grep -c '"name":"a2a_dispatch_to_antigravity"')" 1
 
 started="$(date +%s)"
 docker compose stop --timeout 20 >/dev/null 2>&1

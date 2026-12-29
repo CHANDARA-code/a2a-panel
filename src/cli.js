@@ -413,37 +413,20 @@ async function getTelegramSummary(serverOnline) {
   }
 }
 
+function within(promise, ms) {
+  let timer;
+  const late = new Promise((resolve) => { timer = setTimeout(() => resolve(null), ms); });
+  return Promise.race([promise, late]).catch(() => null).finally(() => clearTimeout(timer));
+}
+
 async function getSessionsSummary() {
-  try {
-    const { SESSIONS_DIR } = require('./session-paths');
-    if (!fs.existsSync(SESSIONS_DIR)) return null;
-    const sessionClient = require('./session-client');
-    let timer;
-    const conn = await Promise.race([
-      sessionClient.connect({ start: false }).catch(() => null),
-      new Promise((resolve) => {
-        timer = setTimeout(() => resolve(null), 300);
-        if (timer.unref) timer.unref();
-      })
-    ]);
-    clearTimeout(timer);
-    if (!conn) return null;
-    try {
-      const hello = await Promise.race([
-        conn.request('hello'),
-        new Promise((resolve) => {
-          timer = setTimeout(() => resolve(null), 300);
-          if (timer.unref) timer.unref();
-        })
-      ]);
-      clearTimeout(timer);
-      return hello && hello.live > 0 ? `${hello.live} open` : null;
-    } finally {
-      conn.close();
-    }
-  } catch (err) {
-    return null;
-  }
+  const { SESSIONS_DIR } = require('./session-paths');
+  if (!fs.existsSync(SESSIONS_DIR)) return null;
+  const conn = await within(require('./session-client').connect({ start: false }), 300);
+  if (!conn) return null;
+  const hello = await within(conn.request('hello'), 300);
+  conn.close();
+  return hello && hello.live > 0 ? `${hello.live} open` : null;
 }
 
 const DOCKER_COMMANDS = [
@@ -582,15 +565,9 @@ async function waitForProcessExit(pid, timeoutMs = STOP_TIMEOUT_MS) {
   return !processExists(pid);
 }
 
-async function waitForServerDown(timeoutMs = STOP_TIMEOUT_MS) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const probe = await probeServer(400);
-    if (probe.state !== 'ours') return true;
-    await sleep(POLL_INTERVAL_MS);
-  }
-  const finalProbe = await probeServer(400);
-  return finalProbe.state !== 'ours';
+async function waitForServerDown() {
+  const deadline = Date.now() + STOP_TIMEOUT_MS;
+  while ((await probeServer(400)).state === 'ours' && Date.now() < deadline) await sleep(POLL_INTERVAL_MS);
 }
 
 async function handleStatus() {
@@ -757,7 +734,7 @@ async function stopServerFlow({ quiet = false } = {}) {
       console.error(`\n${errOut.fail(`Could not stop A2A Panel (${loginServiceName()})`)}${result.output ? `\n  ${result.output}` : ''}\n`);
       process.exit(1);
     }
-    await waitForServerDown(STOP_TIMEOUT_MS);
+    await waitForServerDown();
     if (!quiet) {
       const pidText = before.pid ? `, PID ${before.pid}` : '';
       const lines = [

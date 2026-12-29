@@ -21,7 +21,7 @@ const MISSING_REQUIRED_CLIENT_CAPABILITY = -32021;
 const UNSUPPORTED_PROTOCOL_VERSION = -32022;
 
 const MODERN_ONLY_METHODS = new Set(['server/discover', 'tasks/get', 'tasks/cancel', 'tasks/update']);
-const MODERN_DISALLOWED_METHODS = new Set(['ping', 'logging/setLevel', 'initialize']);
+const TASK_ACTIONS = { 'tasks/get': 'get', 'tasks/cancel': 'cancel', 'tasks/update': 'update' };
 
 class RpcError extends Error {
   constructor(code, message, data) {
@@ -131,21 +131,6 @@ function createMcpProtocol(options) {
     existingMeta[META_SERVER_INFO] = { ...serverInfo };
     base._meta = existingMeta;
     return base;
-  }
-
-  function decorateLegacyResult(result) {
-    if (!isPlainObject(result)) return {};
-    const copy = { ...result };
-    delete copy.resultType;
-    delete copy.ttlMs;
-    delete copy.cacheScope;
-    if (isPlainObject(copy._meta) && hasOwn(copy._meta, META_SERVER_INFO)) {
-      const nextMeta = { ...copy._meta };
-      delete nextMeta[META_SERVER_INFO];
-      if (Object.keys(nextMeta).length === 0) delete copy._meta;
-      else copy._meta = nextMeta;
-    }
-    return copy;
   }
 
   function buildDiscoverResult() {
@@ -267,120 +252,58 @@ function createMcpProtocol(options) {
     };
   }
 
-  function executeMethod(method, params, era, metaInfo, entry) {
-    if (era === 'modern') {
-      if (MODERN_DISALLOWED_METHODS.has(method)) {
-        throw new RpcError(METHOD_NOT_FOUND, `Method not found: ${method}`);
-      }
-      if (method === 'server/discover') {
-        return buildDiscoverResult();
-      }
-      if (method === 'tools/list') {
-        if (hasOwn(params, 'cursor') && params.cursor !== undefined) {
-          throw new RpcError(INVALID_PARAMS, 'Invalid cursor');
-        }
-        return decorateModernResult({
-          resultType: 'complete',
-          tools,
-          ttlMs: toolsTtlMs,
-          cacheScope: toolsCacheScope
-        });
-      }
-      if (method === 'tools/call') {
-        if (typeof params.name !== 'string' || !params.name) {
-          throw new RpcError(INVALID_PARAMS, 'Missing or invalid tool name');
-        }
-        if (params.arguments !== undefined && !isPlainObject(params.arguments)) {
-          throw new RpcError(INVALID_PARAMS, 'Tool arguments must be an object');
-        }
-        if (!toolMap.has(params.name)) {
-          throw new RpcError(INVALID_PARAMS, `Unknown tool: ${params.name}`);
-        }
-        const ctx = createContext(entry, 'modern', metaInfo.protocolVersion, metaInfo.clientCapabilities, metaInfo.progressToken);
-        const outcome = callTool(params.name, params.arguments || {}, ctx);
-        const finalize = (res) => {
-          if (res && res.resultType === 'task' && !ctx.supportsTasks) {
-            throw new RpcError(INTERNAL_ERROR, 'Cannot return task without client tasks capability');
-          }
-          return decorateModernResult(res, 'complete');
-        };
-        if (outcome && typeof outcome.then === 'function') {
-          return outcome.then(finalize);
-        }
-        return finalize(outcome);
-      }
-      if (method === 'tasks/get') {
-        if (!tasks) throw new RpcError(METHOD_NOT_FOUND, `Method not found: ${method}`);
-        if (typeof params.taskId !== 'string' || !params.taskId) {
-          throw new RpcError(INVALID_PARAMS, 'Missing or invalid taskId');
-        }
-        const ctx = createContext(entry, 'modern', metaInfo.protocolVersion, metaInfo.clientCapabilities, metaInfo.progressToken);
-        const outcome = tasks.get(params.taskId, ctx);
-        const finalize = (res) => decorateModernResult(res, 'complete');
-        return outcome && typeof outcome.then === 'function' ? outcome.then(finalize) : finalize(outcome);
-      }
-      if (method === 'tasks/cancel') {
-        if (!tasks) throw new RpcError(METHOD_NOT_FOUND, `Method not found: ${method}`);
-        if (typeof params.taskId !== 'string' || !params.taskId) {
-          throw new RpcError(INVALID_PARAMS, 'Missing or invalid taskId');
-        }
-        const ctx = createContext(entry, 'modern', metaInfo.protocolVersion, metaInfo.clientCapabilities, metaInfo.progressToken);
-        const outcome = tasks.cancel(params.taskId, ctx);
-        const finalize = (res) => decorateModernResult(res || {}, 'complete');
-        return outcome && typeof outcome.then === 'function' ? outcome.then(finalize) : finalize(outcome);
-      }
-      if (method === 'tasks/update') {
-        if (!tasks) throw new RpcError(METHOD_NOT_FOUND, `Method not found: ${method}`);
-        if (typeof params.taskId !== 'string' || !params.taskId) {
-          throw new RpcError(INVALID_PARAMS, 'Missing or invalid taskId');
-        }
-        if (!isPlainObject(params.inputResponses)) {
-          throw new RpcError(INVALID_PARAMS, 'Missing or invalid inputResponses');
-        }
-        const ctx = createContext(entry, 'modern', metaInfo.protocolVersion, metaInfo.clientCapabilities, metaInfo.progressToken);
-        const outcome = tasks.update(params.taskId, params.inputResponses, ctx);
-        const finalize = (res) => decorateModernResult(res || {}, 'complete');
-        return outcome && typeof outcome.then === 'function' ? outcome.then(finalize) : finalize(outcome);
-      }
-      throw new RpcError(METHOD_NOT_FOUND, `Method not found: ${method}`);
-    }
+  function settle(outcome, finalize) {
+    return outcome && typeof outcome.then === 'function' ? outcome.then(finalize) : finalize(outcome);
+  }
 
-    if (method === 'initialize') {
-      const requested = isPlainObject(params) ? params.protocolVersion : undefined;
-      return buildInitializeResult(requested);
-    }
-    if (method === 'ping') {
-      return {};
-    }
+  function refuseCursor(params) {
+    if (params.cursor !== undefined) throw new RpcError(INVALID_PARAMS, 'Invalid cursor');
+  }
+
+  function checkToolCall({ name, arguments: args }) {
+    if (typeof name !== 'string' || !name) throw new RpcError(INVALID_PARAMS, 'Missing or invalid tool name');
+    if (args !== undefined && !isPlainObject(args)) throw new RpcError(INVALID_PARAMS, 'Tool arguments must be an object');
+    if (!toolMap.has(name)) throw new RpcError(INVALID_PARAMS, `Unknown tool: ${name}`);
+  }
+
+  function executeModern(method, params, metaInfo, entry) {
+    if (method === 'server/discover') return buildDiscoverResult();
     if (method === 'tools/list') {
-      if (isPlainObject(params) && hasOwn(params, 'cursor') && params.cursor !== undefined) {
-        throw new RpcError(INVALID_PARAMS, 'Invalid cursor');
-      }
+      refuseCursor(params);
+      return decorateModernResult({ tools, ttlMs: toolsTtlMs, cacheScope: toolsCacheScope });
+    }
+    if (method === 'tools/call') {
+      checkToolCall(params);
+      const ctx = createContext(entry, 'modern', metaInfo.protocolVersion, metaInfo.clientCapabilities, metaInfo.progressToken);
+      return settle(callTool(params.name, params.arguments || {}, ctx), (result) => {
+        if (result && result.resultType === 'task' && !ctx.supportsTasks) throw new RpcError(INTERNAL_ERROR, 'Cannot return task without client tasks capability');
+        return decorateModernResult(result);
+      });
+    }
+    if (tasks && TASK_ACTIONS[method]) {
+      if (typeof params.taskId !== 'string' || !params.taskId) throw new RpcError(INVALID_PARAMS, 'Missing or invalid taskId');
+      if (method === 'tasks/update' && !isPlainObject(params.inputResponses)) throw new RpcError(INVALID_PARAMS, 'Missing or invalid inputResponses');
+      return settle(tasks[TASK_ACTIONS[method]](params.taskId, params.inputResponses), (result) => decorateModernResult(result));
+    }
+    throw new RpcError(METHOD_NOT_FOUND, `Method not found: ${method}`);
+  }
+
+  function executeLegacy(method, params, entry) {
+    if (method === 'initialize') return buildInitializeResult(params.protocolVersion);
+    if (method === 'ping') return {};
+    if (method === 'tools/list') {
+      refuseCursor(params);
       return { tools };
     }
     if (method === 'tools/call') {
-      if (!isPlainObject(params) || typeof params.name !== 'string' || !params.name) {
-        throw new RpcError(INVALID_PARAMS, 'Missing or invalid tool name');
-      }
-      if (params.arguments !== undefined && !isPlainObject(params.arguments)) {
-        throw new RpcError(INVALID_PARAMS, 'Tool arguments must be an object');
-      }
-      if (!toolMap.has(params.name)) {
-        throw new RpcError(INVALID_PARAMS, `Unknown tool: ${params.name}`);
-      }
+      checkToolCall(params);
       const progress = extractProgressToken(params);
-      if (!progress.valid) {
-        throw new RpcError(INVALID_PARAMS, 'Invalid _meta.progressToken');
-      }
+      if (!progress.valid) throw new RpcError(INVALID_PARAMS, 'Invalid _meta.progressToken');
       const ctx = createContext(entry, 'legacy', legacyVersion || DEFAULT_LEGACY_VERSION, {}, progress.token);
-      const outcome = callTool(params.name, params.arguments || {}, ctx);
-      const finalize = (res) => {
-        if (res && res.resultType === 'task') {
-          throw new RpcError(INTERNAL_ERROR, 'Cannot return task to legacy client');
-        }
-        return decorateLegacyResult(res);
-      };
-      return outcome && typeof outcome.then === 'function' ? outcome.then(finalize) : finalize(outcome);
+      return settle(callTool(params.name, params.arguments || {}, ctx), (result) => {
+        if (result && result.resultType === 'task') throw new RpcError(INTERNAL_ERROR, 'Cannot return task to legacy client');
+        return result || {};
+      });
     }
     throw new RpcError(METHOD_NOT_FOUND, `Method not found: ${method}`);
   }
@@ -437,11 +360,7 @@ function createMcpProtocol(options) {
       try {
         metaInfo = parseModernMeta(params);
       } catch (err) {
-        if (err instanceof RpcError) {
-          sendError(id, err.code, err.message, err.data);
-        } else {
-          sendError(id, INTERNAL_ERROR, err && err.message ? err.message : 'Internal error');
-        }
+        sendError(id, err.code, err.message, err.data);
         return;
       }
     }
@@ -460,15 +379,11 @@ function createMcpProtocol(options) {
       entry.finished = true;
       inFlight.delete(key);
       if (entry.cancelled || closed) return;
-      if (err instanceof RpcError) {
-        sendError(id, err.code, err.message, err.data);
-      } else {
-        sendError(id, INTERNAL_ERROR, err && err.message ? err.message : 'Internal error');
-      }
+      sendError(id, err instanceof RpcError ? err.code : INTERNAL_ERROR, err.message, err.data);
     };
 
     try {
-      const outcome = executeMethod(method, params, isModern ? 'modern' : 'legacy', metaInfo, entry);
+      const outcome = isModern ? executeModern(method, params, metaInfo, entry) : executeLegacy(method, params, entry);
       if (outcome && typeof outcome.then === 'function') {
         outcome.then(finishSuccess, finishError);
       } else {
