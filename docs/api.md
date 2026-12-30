@@ -12,7 +12,7 @@ When running `a2a-panel server start`:
 - **Server-Sent Events Stream**: `GET http://127.0.0.1:5188/api/events` (`text/event-stream`). Streams real-time updates to the web panel so idle clients make no repeating polling requests. Emits initial burst on connect, then pushes updates only when data changes:
   - `hello`: `{"uptimeSeconds": <number>, "pid": <number>}` on client connect.
   - `tasks`: `{"tasks": [...], "removed": [], "full": true}` with the whole list on connect, then `{"tasks": [<changed tasks>], "removed": [<task ids>], "full": false}` with only the tasks that changed. A running task whose only change is more output is sent at most every 5 seconds.
-  - `settings`: `{}` when settings are saved; `telegram`: the Telegram connection status whenever it changes.
+  - `settings`: `{}` when settings are saved; `telegram`: the Telegram connection status whenever it changes; `approvals`: the requests that wait and the latest decisions; `miniapp`: the state of the mini app and its tunnel.
   - `teams`: `{}` on connect and whenever team definitions or team run records change.
   - `usage`: `{}` on connect and whenever `usage.jsonl` changes.
   - `login`: `{"id": <loginId>, "state": <state>}` whenever an account login session updates (session details are fetched separately via `GET /api/accounts/logins/:id`).
@@ -27,6 +27,9 @@ When running `a2a-panel server start`:
   - `GET /api/sessions/:id/stream` streams `snapshot`, `data`, `resize` and `end` events.
   - `GET|POST /api/session-notes`, `DELETE /api/session-notes/:id` and `PUT /api/session-hosts`.
   - Changes of the list arrive as `sessions` events on `GET /api/events`, which needs no token.
+- **Approvals** (panel API): `GET /api/approvals`; `POST /api/approvals` (`{title, details, risk, minutes}`) asks for a decision, `POST /api/approvals/:id/wait` (`{timeoutSeconds}`) waits for it, `/withdraw` takes the request back, and `/decision` (`{decision, fingerprint}`) decides.
+- **Mini app** (panel API): `GET /api/miniapp` for its state and `POST /api/miniapp/reconnect`. The page itself is served on its own port, see [Telegram mini app](mini-app.md).
+- **Batches**: `POST /api/batches` (`{title, workspace, maxParallel, tasks}`) starts up to 12 tasks as one run.
 - **Unlock code for Telegram terminals** (panel API; every request needs the token): `GET` and `DELETE /api/remote-lock`, `POST /api/remote-lock/setup`, `/confirm` (`{code}`) and `/lock`.
 - **JSON-RPC 2.0**: `POST http://127.0.0.1:5188/rpc` with `message/send`, `tasks/get`, `tasks/list` and `tasks/cancel`. Streaming and push notifications are not implemented; the agent card says so.
 

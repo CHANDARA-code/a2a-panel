@@ -6,10 +6,22 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 
 ### Added
 
+- **Telegram mini app**: a control page inside Telegram with live status, logs, new tasks, terminal sessions and approvals. It reaches your computer through a Cloudflare tunnel, so no port is opened, and cannot reach the rest of the panel. Off by default. See [docs/mini-app.md](https://github.com/CHANDARA-code/a2a-panel/blob/main/docs/mini-app.md).
+- **Approvals**: every action from the mini app becomes a card that shows exactly what will be done, and runs only after Approve. Agents can ask too, with the new tool `a2a_request_approval`. Decide in the panel, the mini app or the Telegram chat. Every step is recorded.
+- **Teams repair themselves**: a failed team task is tried again in a different way, depending on why it failed. After its review, the leader can add up to 2 rounds of fixes. See [docs/teams.md](https://github.com/CHANDARA-code/a2a-panel/blob/main/docs/teams.md#when-a-task-fails).
+- **Batches**: `a2a_run_batch` runs up to 12 tasks with one call and without a planning agent.
+- Team template **Master coordinator**: small checkable tasks, every result verified, failures diagnosed and repaired.
+- **Limits per task**: agents that use more than 8 GB of memory are stopped, and agents give way to your other programs. A processor limit can be turned on.
+- `/app` in Telegram opens the mini app.
+- Settings: `A2A_MINIAPP_ENABLED`, `A2A_TUNNEL_HOSTNAME`, `A2A_TUNNEL_TOKEN`, `A2A_MINIAPP_PORT`, `A2A_CLOUDFLARED_BIN`, `A2A_APPROVAL_MINUTES`, `A2A_TASK_MAX_MEMORY_MB`, `A2A_TASK_MAX_CPU_PERCENT`, `A2A_TASK_LOW_PRIORITY`, `A2A_TEAM_ATTEMPTS`, `A2A_TEAM_FIX_ROUNDS`.
 - **Keeping sign-ins alive**: while the panel runs, it checks each sign-in once a day. That renews Codex and Antigravity before they get too old. See [docs/accounts.md](https://github.com/CHANDARA-code/a2a-panel/blob/main/docs/accounts.md#keeping-sign-ins-alive).
 - The Accounts page shows when a Claude sign-in ends and warns 10 days before. A line at the top lists the sign-ins that end soon or stopped working, and Telegram sends one message for each.
 - **One-year token for Claude**: added Claude accounts can use the token from `claude setup-token`, so you sign in once a year (three dots on an account, or `a2a-panel accounts token`).
 - Settings: `A2A_KEEP_SIGN_INS`, `A2A_TELEGRAM_NOTIFY_ACCOUNTS`.
+
+### Changed
+
+- When Telegram is busy, messages wait as long as Telegram asks and are sent again. Before, they failed.
 
 ### Fixed
 

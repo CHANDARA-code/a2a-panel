@@ -29,6 +29,7 @@ Everything stays editable before you save.
 | `api-service` Backend API | Claude | api-engineer ×2, test-engineer + security-auditor |
 | `bug-fix` Bug fix squad | Claude | bug-triager, a fixer (any engineering role), test-engineer; one step at a time |
 | `review-audit` Review and audit | Claude | code-reviewer, security-auditor, web-performance-auditor; read-only |
+| `master-coordinator` Master coordinator | Claude | lead-software-engineer, test-engineer, code-reviewer; checks every result and repairs what fails |
 | `release-prep` Release preparation | Claude | release-manager, test-engineer, devops-engineer; nothing is published |
 
 Templates are JSON files in `team-templates/`; `npm run check` validates their roles, CLIs and limits. API: `GET /api/team-templates` and `GET /api/team-templates/:id/draft` (a ready-to-save team with your accounts filled in).
@@ -62,6 +63,27 @@ Imagine an iOS app project where you want Claude Code to architect and coordinat
 
 - **Plan-first (`mode: "plan"`)**: The leader generates the task plan and stops at status `planned`. You can inspect the task breakdown, assignees, and dependencies before executing with `a2a-panel teams execute <runId>` or through the web dashboard.
 - **Plan-and-build (`mode: "accept-edits"`)**: The leader generates the plan and the scheduler immediately starts executing tasks across available members as dependencies are satisfied.
+
+## When a task fails
+
+A failed task is tried again, up to 3 tries in total (Settings, **Tries per team task**). No try repeats the one before:
+
+| Why it failed | Next try |
+|---|---|
+| Connection problem, overloaded service | The same member after a pause, in the same conversation |
+| Usage limit, signed out | Another member that may do this role and has its own sign-in |
+| Check command failed | The same conversation, with the end of the check's output |
+| Anything else | None |
+
+When a task cannot be saved, tasks that don't need it still finish, and the run names the exact cause.
+
+With leader review on, the leader can also add tasks that fix what it found, up to 2 rounds (Settings, **Fix rounds after a review**). These tasks run without asking you again, and a2a-panel does not run their check commands itself, because you did not see them in the plan.
+
+## Batches without a leader
+
+If you already know the tasks, your team leader can start up to 12 at once with the tool `a2a_run_batch`. No planning agent is needed, which saves tokens. Tasks can depend on each other and are tried again like team tasks. After a usage limit, a task moves only to another account named in the batch. If a task names no account, any account of the same CLI as your default account can take over.
+
+API: `POST /api/batches` with `workspace`, `tasks` and optionally `title` and `maxParallel`.
 
 ## Concurrency and the Same-Folder Warning
 

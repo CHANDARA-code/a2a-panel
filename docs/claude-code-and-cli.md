@@ -29,8 +29,10 @@ It provides Claude Code with the following tools:
 - `a2a_cancel_task(task_id)`
 - `a2a_validate_delivery(task_summary, acceptance_criteria, verification_command, workspace_path, account)`
 - `a2a_list_teams()`, `a2a_run_team(team, goal, workspace_path, mode, is_async)`, `a2a_get_team_run(run_id)`, `a2a_cancel_team_run(run_id)`
+- `a2a_run_batch(tasks, title, workspace_path, max_parallel, is_async)`: up to 12 tasks with one call, without a planning agent (see [Teams](teams.md#batches-without-a-leader))
 - `a2a_session_list`, `a2a_session_read`, `a2a_session_send`, `a2a_session_wait`, `a2a_session_start`, `a2a_session_note`: see and use the other [terminal sessions](sessions.md)
 - `a2a_notify_user(text, choices)` and `a2a_wait_for_user(timeout_seconds)`: talk to you on Telegram (see [Telegram remote control](telegram.md))
+- `a2a_request_approval(title, details, risk, timeout_minutes)`: ask you to approve one risky step, and wait for your decision (see [Approvals](mini-app.md#approvals))
 
 ### In Claude Code, you can:
 > "Design the database schema, then delegate the API endpoints to the Antigravity api-engineer and have the test-engineer cover them."

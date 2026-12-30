@@ -25,15 +25,21 @@ The bot only listens to that one chat, ignores other people and other bots, and 
 | `/cancel <task or run id>` | Stop a task or a team run |
 | `/usage` | Tokens per account today, with budget use |
 | `/do <text>` or any text | A message for your team leader |
+| `/app` | Opens the [control page](mini-app.md), once it is set up |
 
 You also get a message when a task finishes (with a Log button), when a team plan is ready (with Build and Cancel), and when a team run ends. Tasks that belong to a team run are reported once, with the run, so six parallel agents don't send six messages.
 
-**Your team leader listens too.** Claude Code (after `a2a-panel init`) and any other MCP client that runs `a2a-panel mcp`, Antigravity included, get two tools:
+**Your team leader listens too.** Claude Code (after `a2a-panel init`) and any other MCP client that runs `a2a-panel mcp`, Antigravity included, get three tools:
 
 - `a2a_notify_user(text, choices)` sends you a message; `choices` adds up to six answer buttons.
 - `a2a_wait_for_user(timeout_seconds)` waits for your next message, `/do` text or button tap and returns it.
+- `a2a_request_approval(title, details, risk)` asks you to approve or reject one risky step, with buttons, and waits for the decision.
 
-Tell your leader, for example: "When you finish a step or need a decision, message me with a2a_notify_user and wait for my answer with a2a_wait_for_user." Messages sent while no leader is waiting are kept (up to 50) until one asks. Both tools talk to the running server, so the server must be running (`a2a-panel server start` or start at login).
+Tell your leader, for example: "When you finish a step or need a decision, message me with a2a_notify_user and wait for my answer with a2a_wait_for_user." Messages sent while no leader is waiting are kept (up to 50) until one asks. All three talk to the running server, so the server must be running (`a2a-panel server start` or start at login).
+
+## Control page
+
+The [mini app](mini-app.md) opens inside Telegram and shows your agents, logs, requests that wait for you and your terminal sessions. It needs a Cloudflare tunnel and is off until you turn it on.
 
 ## Terminal sessions
 
