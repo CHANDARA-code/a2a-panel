@@ -310,7 +310,7 @@ test('through the tunnel nobody reaches the panel, its token, other files or ano
   assert.strictEqual((await main.app('GET', '/api/state', { token, headers: { Origin: 'https://evil.example.com' } })).status, 403);
   assert.strictEqual((await main.app('POST', '/api/lock', { token, headers: { Origin: `https://${main.host}` } })).status, 204);
   assert.notStrictEqual((await fetch(`${main.base}/dashboard`)).status, 403);
-  const viaPanelPort = await new Promise((resolve) => http.get({ host: '127.0.0.1', port: main.port, path: '/dashboard', headers: { Host: main.host } }, (res) => resolve(res.statusCode)));
+  const viaPanelPort = await new Promise((resolve, reject) => http.get({ host: '127.0.0.1', port: main.port, path: '/dashboard', headers: { Host: main.host } }, (res) => res.resume().on('end', () => resolve(res.statusCode))).on('error', reject));
   assert.strictEqual(viaPanelPort, 403);
 });
 
