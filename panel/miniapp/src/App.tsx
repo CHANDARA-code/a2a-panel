@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { createMiniAppApi, type MiniAppApi } from "./api/calls";
 import { MiniAppApiClient } from "./api/client";
 import { ApprovalsScreen } from "./components/ApprovalsScreen";
@@ -60,6 +60,10 @@ export default function App({
   useEffect(() => {
     return subscribeBackButton(detail !== null, handleBack);
   }, [detail, handleBack]);
+
+  useLayoutEffect(() => {
+    document.documentElement.scrollTop = 0;
+  }, [detail, tab]);
 
   useEffect(() => {
     setClosingConfirmation(hasUnsentText);

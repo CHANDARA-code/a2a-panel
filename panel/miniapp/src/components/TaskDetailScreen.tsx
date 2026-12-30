@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { MiniAppApi } from "../api/calls";
 import { ApiError } from "../api/resilience";
+import { useServerNow } from "../state/serverClock";
 import type { Approval, Task, TaskDetail } from "../types";
 import { formatDuration, statusLabel } from "./format";
 
@@ -27,7 +28,6 @@ export function TaskDetailScreen({
   const [promptExpanded, setPromptExpanded] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [stopError, setStopError] = useState<string | null>(null);
-  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const summaryKey = summary
     ? `${summary.status}|${summary.finishedAt ?? ""}|${summary.preview}|${summary.error ?? ""}|${summary.cancellable}`
@@ -59,11 +59,7 @@ export function TaskDetailScreen({
 
   const currentStatus = detail?.status ?? summary?.status ?? "running";
 
-  useEffect(() => {
-    if (currentStatus !== "running") return;
-    const timer = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [currentStatus]);
+  const nowMs = useServerNow({ running: currentStatus === "running" });
 
   const handleStopTask = async () => {
     if (stopping) return;

@@ -6,6 +6,7 @@ import {
   showNativeConfirm,
   triggerHapticNotification,
 } from "../telegram";
+import { useServerNow } from "../state/serverClock";
 import type { Approval } from "../types";
 import { formatCountdown, formatShortTime, statusLabel } from "./format";
 
@@ -38,7 +39,6 @@ export function ApprovalsScreen({
   onOpenTask,
   onOpenRun,
 }: ApprovalsScreenProps) {
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const [busyAction, setBusyAction] = useState<Record<string, "approve" | "reject">>({});
   const inFlightRef = useRef<Set<string>>(new Set());
   const [notices, setNotices] = useState<Record<string, CardNotice>>({});
@@ -48,11 +48,7 @@ export function ApprovalsScreen({
   const pending = sortNewestFirst(approvals.filter((a) => a.state === "pending"));
   const history = sortNewestFirst(approvals.filter((a) => a.state !== "pending"));
 
-  useEffect(() => {
-    if (pending.length === 0) return;
-    const timer = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [pending.length]);
+  const nowMs = useServerNow({ running: pending.length > 0 });
 
   const sendDecision = async (approval: Approval, decision: "approve" | "reject") => {
     if (inFlightRef.current.has(approval.id)) return;
@@ -67,14 +63,10 @@ export function ApprovalsScreen({
     try {
       const updated = await api.decideApproval(approval.id, decision, approval.fingerprint);
       onApprovalUpdated(updated);
-      triggerHapticNotification(decision === "approve" ? "success" : "warning");
-      const text =
-        decision === "approve"
-          ? updated.state === "failed"
-            ? updated.error || "Approved, but running the action failed."
-            : `Approved: ${updated.title}`
-          : `Rejected: ${updated.title}`;
-      setFeedback({ approval: updated, text });
+      const failed = updated.state === "failed";
+      triggerHapticNotification(failed ? "error" : decision === "approve" ? "success" : "warning");
+      const outcome = failed ? "Approved, but it failed" : decision === "approve" ? "Approved" : "Rejected";
+      setFeedback({ approval: updated, text: `${outcome}: ${updated.title}` });
     } catch (err: unknown) {
       triggerHapticNotification("error");
       if (err instanceof ApiError && err.status === 409 && err.approval) {
@@ -166,8 +158,14 @@ export function ApprovalsScreen({
   return (
     <div className="screen">
       {feedback ? (
-        <section className="card feedback-card" aria-live="polite">
+        <section
+          className={`card feedback-card ${feedback.approval.state === "failed" ? "feedback-card-failed" : ""}`}
+          aria-live="polite"
+        >
           <p className="feedback-text">{feedback.text}</p>
+          {feedback.approval.state === "failed" && feedback.approval.error ? (
+            <p className="feedback-error">{feedback.approval.error}</p>
+          ) : null}
           <div className="feedback-actions">
             {feedback.approval.result?.taskId ? (
               <button

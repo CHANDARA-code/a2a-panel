@@ -341,6 +341,8 @@ describe("ApprovalsScreen", () => {
     await waitFor(() => {
       expect(screen.getByText("Runner crashed")).toBeInTheDocument();
     });
+    const failure = screen.getByText("Approved, but it failed: Run engineer agent").closest("section");
+    expect(failure).toHaveClass("feedback-card-failed");
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByText("Runner crashed")).not.toBeInTheDocument();
   });

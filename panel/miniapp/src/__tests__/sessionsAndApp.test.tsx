@@ -510,13 +510,18 @@ describe("App integration and Telegram wrapper", () => {
     fireEvent.click(screen.getByRole("button", { name: "Overview" }));
     expect(screen.getByText("1 of 6 running")).toBeInTheDocument();
 
+    const page = document.documentElement;
+    page.scrollTop = 400;
     fireEvent.click(screen.getByRole("button", { name: "Sessions" }));
     expect(screen.getByText("main-shell")).toBeInTheDocument();
+    expect(page.scrollTop).toBe(0);
 
+    page.scrollTop = 400;
     fireEvent.click(screen.getByRole("button", { name: /main-shell/ }));
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
     });
+    expect(page.scrollTop).toBe(0);
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
 
     fireEvent.click(screen.getByRole("button", { name: "New" }));
@@ -524,10 +529,12 @@ describe("App integration and Telegram wrapper", () => {
       expect(screen.getByLabelText("Prompt")).toBeInTheDocument();
     });
     fireEvent.change(screen.getByLabelText("Prompt"), { target: { value: "Verify build" } });
+    page.scrollTop = 400;
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     await waitFor(() => {
       expect(screen.getByText("Created approval")).toBeInTheDocument();
     });
+    expect(page.scrollTop).toBe(0);
 
     for (let i = 0; i < 5; i += 1) {
       client.breaker.recordFailure();

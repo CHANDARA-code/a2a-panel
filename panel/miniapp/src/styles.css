@@ -452,9 +452,16 @@ textarea {
 .pill-blocked,
 .pill-planned,
 .pill-pending,
+.pill-stale,
 .pill-warn {
   background: var(--app-warn-bg);
   color: var(--app-warn);
+}
+
+.detail-header .pill-completed,
+.detail-header .pill-done,
+.detail-header .pill-cancelled {
+  background: var(--app-section-bg);
 }
 
 .approval-card {
@@ -675,6 +682,16 @@ button:disabled {
 
 .feedback-card {
   border-color: var(--app-ok);
+}
+
+.feedback-card-failed {
+  border-color: var(--app-danger);
+}
+
+.feedback-error {
+  margin: 0;
+  color: var(--app-danger);
+  overflow-wrap: anywhere;
 }
 
 .feedback-text {

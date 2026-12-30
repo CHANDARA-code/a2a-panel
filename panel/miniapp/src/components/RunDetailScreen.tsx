@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { MiniAppApi } from "../api/calls";
 import { ApiError } from "../api/resilience";
+import { useServerNow } from "../state/serverClock";
 import type { Approval, Run } from "../types";
 import { formatDuration, isActiveRunStatus, statusLabel } from "./format";
 
@@ -19,15 +20,10 @@ export function RunDetailScreen({
 }: RunDetailScreenProps) {
   const [stopping, setStopping] = useState(false);
   const [stopError, setStopError] = useState<string | null>(null);
-  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const active = Boolean(run && isActiveRunStatus(run.status));
 
-  useEffect(() => {
-    if (!active) return;
-    const timer = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [active]);
+  const nowMs = useServerNow({ running: active });
 
   const handleStopRun = async () => {
     if (!run || stopping) return;

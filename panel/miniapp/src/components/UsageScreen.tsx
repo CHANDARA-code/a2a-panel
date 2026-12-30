@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { budgetLabel, isLimited, isOutdated, levelOf, pressureOf } from "../../../src/limits";
 import type { MiniAppApi } from "../api/calls";
 import { ApiError } from "../api/resilience";
+import { useServerNow } from "../state/serverClock";
 import type { AccountUsage } from "../types";
 import { formatAge, formatTokens, formatUntil } from "./format";
 
@@ -69,12 +70,7 @@ export function UsageScreen({ api, usageStamp }: UsageScreenProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [retryCount, setRetryCount] = useState(0);
-  const [nowMs, setNowMs] = useState(() => Date.now());
-
-  useEffect(() => {
-    const timer = setInterval(() => setNowMs(Date.now()), 30_000);
-    return () => clearInterval(timer);
-  }, []);
+  const nowMs = useServerNow({ intervalMs: 30_000 });
 
   useEffect(() => {
     const controller = new AbortController();

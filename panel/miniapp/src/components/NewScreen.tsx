@@ -1,7 +1,9 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { MiniAppApi } from "../api/calls";
 import { ApiError } from "../api/resilience";
 import type { Approval, Options, Permissions } from "../types";
+
+const KEYBOARD_CLOSE_MS = 1000;
 
 export interface NewScreenProps {
   permissions: Permissions;
@@ -39,6 +41,21 @@ export function NewScreen({
   const [leaderText, setLeaderText] = useState("");
   const [sendingMsg, setSendingMsg] = useState(false);
   const [msgNotice, setMsgNotice] = useState<{ type: "ok" | "error"; text: string } | null>(null);
+  const msgNoticeRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!msgNotice) return;
+    const viewport = window.visualViewport;
+    const reveal = () => msgNoticeRef.current?.scrollIntoView?.({ block: "center" });
+    const stop = () => viewport?.removeEventListener("resize", reveal);
+    reveal();
+    viewport?.addEventListener("resize", reveal);
+    const timer = setTimeout(stop, KEYBOARD_CLOSE_MS);
+    return () => {
+      clearTimeout(timer);
+      stop();
+    };
+  }, [msgNotice]);
 
   useEffect(() => {
     const dirty =
@@ -409,6 +426,7 @@ export function NewScreen({
           </div>
           {msgNotice ? (
             <div
+              ref={msgNoticeRef}
               className={`banner ${msgNotice.type === "error" ? "banner-error" : "banner-ok"}`}
               aria-live="polite"
             >

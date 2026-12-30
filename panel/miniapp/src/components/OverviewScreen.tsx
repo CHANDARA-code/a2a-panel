@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useServerNow } from "../state/serverClock";
 import type { Run, ServerInfo, Task } from "../types";
 import { formatDuration, isActiveRunStatus, statusLabel } from "./format";
 
@@ -17,12 +17,7 @@ export function OverviewScreen({
   onOpenTask,
   onOpenRun,
 }: OverviewScreenProps) {
-  const [nowMs, setNowMs] = useState(() => Date.now());
-
-  useEffect(() => {
-    const timer = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
+  const nowMs = useServerNow();
 
   const runningTasks = tasks.filter((t) => t.status === "running");
   const finishedTasks = tasks.filter((t) => t.status !== "running");

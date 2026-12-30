@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MiniAppApi } from "../api/calls";
 import { ApiError } from "../api/resilience";
@@ -147,6 +147,38 @@ describe("NewScreen", () => {
       expect(api.sendMessage).toHaveBeenCalledWith("Please pause soon");
       expect(screen.getByText("Message sent to your team leader.")).toBeInTheDocument();
     });
+  });
+
+  it("keeps the confirmation of a sent message in view while the phone keyboard closes", async () => {
+    const viewport = new EventTarget();
+    const revealed: string[] = [];
+    vi.stubGlobal("visualViewport", viewport);
+    Element.prototype.scrollIntoView = function () {
+      revealed.push(this.textContent ?? "");
+    };
+    try {
+      render(
+        <NewScreen
+          permissions={{ startWork: true, startWorkReason: null, terminals: "off" }}
+          api={makeMockApi()}
+          onApprovalCreated={vi.fn()}
+          onDirtyChange={vi.fn()}
+        />,
+      );
+      fireEvent.change(await screen.findByLabelText("Message"), { target: { value: "Check the footer" } });
+      expect(revealed).toEqual([]);
+      fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+      await screen.findByText("Message sent to your team leader.");
+      expect(revealed).toEqual(["Message sent to your team leader."]);
+      viewport.dispatchEvent(new Event("resize"));
+      expect(revealed).toHaveLength(2);
+      cleanup();
+      viewport.dispatchEvent(new Event("resize"));
+      expect(revealed).toHaveLength(2);
+    } finally {
+      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+      vi.unstubAllGlobals();
+    }
   });
 });
 

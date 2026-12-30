@@ -6,6 +6,7 @@ import axios, {
   type AxiosResponse,
   type InternalAxiosRequestConfig,
 } from "axios";
+import { syncClock } from "../state/serverClock";
 import type { Approval, AuthSession } from "../types";
 import {
   ApiError,
@@ -176,11 +177,15 @@ export class MiniAppApiClient {
     });
 
     this.axiosInstance.interceptors.response.use(
-      (response) => response,
+      (response) => {
+        syncClock(response.headers.date);
+        return response;
+      },
       async (error: unknown) => {
         if (!axios.isAxiosError(error) || !error.config || !error.response) {
           throw error;
         }
+        syncClock(error.response.headers.date);
         const cfg = error.config as InternalConfig;
         const status = error.response.status;
         const data =
