@@ -590,6 +590,10 @@ textarea {
   gap: 8px;
 }
 
+.button-row > :only-child {
+  grid-column: 1 / -1;
+}
+
 .btn-primary,
 .btn-secondary,
 .btn-danger,

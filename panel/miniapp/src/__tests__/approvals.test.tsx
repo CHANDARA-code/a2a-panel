@@ -58,6 +58,25 @@ describe("ApprovalsScreen", () => {
     delete (window as { Telegram?: unknown }).Telegram;
   });
 
+  it("offers only Reject for a request that has to be approved on the computer", async () => {
+    const card = makeApproval({ kind: "config-change", title: "Change the setup of a2a-panel: 1 change", onlyInPanel: true });
+    const decideApproval = vi.fn().mockResolvedValue({ ...card, state: "rejected" });
+    render(
+      <ApprovalsScreen
+        approvals={[card]}
+        api={makeMockApi({ decideApproval })}
+        onApprovalUpdated={vi.fn()}
+        onOpenTask={vi.fn()}
+        onOpenRun={vi.fn()}
+        onOpenSession={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("You can approve this only in the panel on your computer.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+    await waitFor(() => expect(decideApproval).toHaveBeenCalledWith(card.id, "reject", card.fingerprint));
+  });
+
   it("sends exact fingerprint, blocks double tap, and links to started task", async () => {
     let resolveDecision: ((a: Approval) => void) | null = null;
     const decideApproval = vi.fn(

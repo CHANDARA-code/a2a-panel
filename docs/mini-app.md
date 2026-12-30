@@ -98,6 +98,7 @@ These need an approval:
 - starting, continuing, moving, interrupting, stopping and deleting a session, sending text or keys to it, and changing its mode or effort
 - deleting a conversation
 - anything an agent asks for with the tool `a2a_request_approval`
+- larger changes of the setup by an AI. You can approve these only in the panel on your computer, see [Let an AI set up a2a-panel](claude-code-and-cli.md#let-an-ai-set-up-a2a-panel)
 
 What to know:
 

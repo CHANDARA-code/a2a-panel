@@ -157,18 +157,28 @@ function describe() {
   });
 }
 
-function update(patch) {
+function check(patch) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new SettingsError('Send an object of settings to change');
-  const next = { ...readFile() };
+  const parsed = {};
   for (const [key, raw] of Object.entries(patch)) {
     const definition = BY_KEY.get(key);
     if (!definition || definition.group === 'hidden') throw new SettingsError(`Unknown setting ${key}`);
     if (source(key) === 'env') throw new SettingsError(`${definition.label} is set by the environment variable ${key}; change it there`, 409);
     if (raw === null) {
-      delete next[key];
+      parsed[key] = null;
       continue;
     }
-    next[key] = parseValue(definition, raw);
+    parsed[key] = parseValue(definition, raw);
+  }
+  return parsed;
+}
+
+function update(patch) {
+  const checked = check(patch);
+  const next = { ...readFile() };
+  for (const [key, value] of Object.entries(checked)) {
+    if (value === null) delete next[key];
+    else next[key] = value;
   }
   fs.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true, mode: 0o700 });
   const temp = `${SETTINGS_FILE}.${process.pid}.tmp`;
@@ -179,4 +189,4 @@ function update(patch) {
   return describe();
 }
 
-module.exports = { DEFINITIONS, SettingsError, get, describe, update, SETTINGS_FILE };
+module.exports = { DEFINITIONS, SettingsError, get, describe, check, update, SETTINGS_FILE };

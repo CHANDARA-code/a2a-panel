@@ -133,7 +133,8 @@ export type ApprovalKind =
   | "session-keys"
   | "conversation-remove"
   | SessionActionKind
-  | "agent-question";
+  | "agent-question"
+  | "config-change";
 
 export type SessionActionKind =
   | "session-interrupt"
@@ -165,6 +166,7 @@ export interface Approval {
   title: string;
   facts: ApprovalFact[];
   details: string | null;
+  onlyInPanel?: boolean;
   source: "mini-app" | "panel" | "telegram" | "agent" | "team";
   requestedBy: string;
   createdAt: string;

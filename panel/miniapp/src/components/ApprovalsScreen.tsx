@@ -309,6 +309,10 @@ export function ApprovalsScreen({
                     </span>
                   </div>
 
+                  {approval.onlyInPanel ? (
+                    <p className="hint-text">You can approve this only in the panel on your computer.</p>
+                  ) : null}
+
                   <div className="button-row">
                     <button
                       type="button"
@@ -318,14 +322,16 @@ export function ApprovalsScreen({
                     >
                       {activeBusy === "reject" ? "Sending..." : "Reject"}
                     </button>
-                    <button
-                      type="button"
-                      className={approval.risk === "high" ? "btn-danger" : "btn-primary"}
-                      disabled={isBusy || countdown.expired}
-                      onClick={() => void handleApproveClick(approval)}
-                    >
-                      {activeBusy === "approve" ? "Sending..." : "Approve"}
-                    </button>
+                    {approval.onlyInPanel ? null : (
+                      <button
+                        type="button"
+                        className={approval.risk === "high" ? "btn-danger" : "btn-primary"}
+                        disabled={isBusy || countdown.expired}
+                        onClick={() => void handleApproveClick(approval)}
+                      >
+                        {activeBusy === "approve" ? "Sending..." : "Approve"}
+                      </button>
+                    )}
                   </div>
                 </article>
               );

@@ -8,6 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { codeFor } = require('../src/remote-lock');
+const { killProcessTree } = require('../src/platform');
 const { findBrowser, openBrowser, openLine, sleep } = require('./browser-driver');
 
 const ROOT = path.join(__dirname, '..');
@@ -104,6 +105,13 @@ async function startServer() {
     const gone = new Promise((resolve) => started.proc.once('exit', resolve));
     started.proc.kill();
     await gone;
+  };
+  started.stopTasks = () => {
+    for (const file of fs.readdirSync(logs).filter((name) => name.endsWith('.pid'))) {
+      try {
+        killProcessTree(Number(fs.readFileSync(path.join(logs, file), 'utf-8')), 'SIGKILL');
+      } catch (err) {}
+    }
   };
   started.ask = async (title, extra = {}) => (await started.panel('POST', '/api/approvals', { title, details: 'A question of the test.', ...extra })).approval;
   started.stateOf = async (id) => {
@@ -204,6 +212,7 @@ if (!missing) {
   after(async () => {
     if (server) await stopSessionHost();
     await Promise.all([browser?.close(), server?.stop()]);
+    server?.stopTasks();
     telegram?.closeAllConnections();
     telegram?.close();
     if (server) fs.rmSync(server.box, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });

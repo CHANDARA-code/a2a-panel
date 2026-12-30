@@ -152,6 +152,7 @@ async function create({ kind, params, source, requestedBy, requesterId = null, c
     title: oneLine(card.title, 200),
     facts: card.facts || [],
     details: card.details || null,
+    onlyInPanel: Boolean(card.onlyInPanel),
     source,
     requestedBy: oneLine(requestedBy, 80),
     createdAt: new Date(now).toISOString(),

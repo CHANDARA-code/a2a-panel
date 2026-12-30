@@ -95,6 +95,7 @@ interface Approval {
   risk: "normal" | "high";
   title: string;
   facts: { label: string; value: string }[];
+  onlyInPanel: boolean;
   details: string | null;
   source: "mini-app" | "panel" | "telegram" | "agent" | "team";
   requestedBy: string; createdAt: string; expiresAt: string;

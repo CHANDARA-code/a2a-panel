@@ -28,6 +28,7 @@ When running `a2a-panel server start`:
   - `GET|POST /api/session-notes`, `DELETE /api/session-notes/:id` and `PUT /api/session-hosts`.
   - Changes of the list arrive as `sessions` events on `GET /api/events`, which needs no token.
 - **Approvals** (panel API): `GET /api/approvals`; `POST /api/approvals` (`{title, details, risk, minutes}`) asks for a decision, `POST /api/approvals/:id/wait` (`{timeoutSeconds}`) waits for it, `/withdraw` takes the request back, and `/decision` (`{decision, fingerprint}`) decides.
+- **Configuration** (panel API; every request needs the token and same origin, `GET` too): `GET /api/config` returns the sanitized setup (`version`, `settings`, `accounts`, `teams`, `presets`, `services`, `telegram`, never secrets or emails); `POST /api/config/changes` (`{changes, reason?}`) validates all 1 to 20 changes first, applies free changes immediately (`200`), or creates one `config-change` approval card (`202`, `onlyInPanel: true`) that can only be approved in the panel on this computer. Events on `GET /api/events`: `settings`, `teams`, `presets`, `accounts`.
 - **Mini app** (panel API): `GET /api/miniapp` for its state and `POST /api/miniapp/reconnect`. The page itself is served on its own port, see [Telegram mini app](mini-app.md).
 - **Batches**: `POST /api/batches` (`{title, workspace, maxParallel, tasks}`) starts up to 12 tasks as one run.
 - **Unlock code for Telegram terminals** (panel API; every request needs the token): `GET` and `DELETE /api/remote-lock`, `POST /api/remote-lock/setup`, `/confirm` (`{code}`) and `/lock`.

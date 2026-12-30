@@ -431,7 +431,8 @@ export type ApprovalKind =
   | "cancel-task"
   | "cancel-run"
   | "session-send"
-  | "agent-question";
+  | "agent-question"
+  | "config-change";
 
 export type ApprovalState =
   | "pending"

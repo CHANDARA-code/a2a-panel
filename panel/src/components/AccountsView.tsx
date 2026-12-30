@@ -290,6 +290,10 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
 
   const [finishingLoginId, setFinishingLoginId] = useState<string | null>(null);
 
+  useServerEvent("accounts", () => {
+    refresh();
+  });
+
   useServerEvent("login", (data: { id: string; state: string }) => {
     if (data.id !== finishingLoginId || data.state === "starting" || data.state === "waiting") return;
     setFinishingLoginId(null);

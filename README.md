@@ -32,6 +32,7 @@ https://github.com/user-attachments/assets/9fc3335d-5e1a-44a3-8db2-5e69468beff8
 - **Telegram remote control**: check on agents, start work, approve plans, answer your leader and, with an unlock code, use your terminal sessions from your phone.
 - **Telegram mini app**: a control page inside Telegram with live status, logs and approval cards. It reaches your computer through a Cloudflare tunnel, without an open port.
 - **Approvals**: agents ask before a risky step, and you decide in the panel or on your phone.
+- **Setup by asking**: tell your AI what you want, and it sets limits, budgets, teams, presets and accounts. Risky changes wait for your approval.
 - **Teams that repair themselves**: a failed task is tried again in a different way, and the leader can order fixes after its review.
 - **Safe process control**: timeouts, memory and processor limits per task, a concurrency cap, and cancel stops the whole process tree.
 - **Standard interfaces**: an MCP server for Claude Code and an A2A-style HTTP / JSON-RPC server.
@@ -134,7 +135,7 @@ a2a-panel init                # registers the MCP server with Claude Code
 a2a-panel autostart enable    # optional: start the server and panel at login
 ```
 
-Restart Claude Code (or run `/mcp`) afterwards.
+Restart Claude Code (or run `/mcp`) afterwards. Then you can ask it to do the rest, for example "Set up my a2a-panel: at most 3 tasks at the same time, and a team that reviews my code". See [Let an AI set up a2a-panel](docs/claude-code-and-cli.md#let-an-ai-set-up-a2a-panel).
 
 From a clone: `git clone https://github.com/CHANDARA-code/a2a-panel.git`, then `npm run build:panel` and use `node cli.js` in place of `a2a-panel`.
 

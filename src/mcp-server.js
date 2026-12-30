@@ -26,6 +26,7 @@ const providers = require('./providers');
 const teams = require('./teams');
 const sessionTools = require('./session-tools');
 const sessionClient = require('./session-client');
+const configTools = require('./config-tools');
 const { hideSecrets } = require('./secret-filter');
 const { replaceFile, processExists } = require('./platform');
 const {
@@ -438,6 +439,7 @@ const TOOLS = [
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
   },
   ...sessionTools.TOOLS,
+  ...configTools.TOOLS,
   {
     name: 'a2a_account_usage',
     title: 'Get Account Token Usage',
@@ -1057,7 +1059,7 @@ function approvalAnswer({ state, decidedBy, decidedAt }) {
   return 'NO ANSWER in time. Treat this as not approved: do not do this step.';
 }
 
-async function serverRequest(pathname, body, timeoutMs, signals = []) {
+async function serverRequest(pathname, body, timeoutMs, signals = [], method = 'POST') {
   const { TOKEN_FILE } = require('./security');
   let token = '';
   try {
@@ -1078,12 +1080,10 @@ async function serverRequest(pathname, body, timeoutMs, signals = []) {
   }
   let res;
   try {
-    res = await fetch(`http://127.0.0.1:${port}${pathname}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-A2A-Token': token },
-      body: JSON.stringify(body),
-      signal: controller.signal
-    });
+    const options = method === 'GET'
+      ? { method: 'GET', headers: { 'X-A2A-Token': token }, signal: controller.signal }
+      : { method, headers: { 'Content-Type': 'application/json', 'X-A2A-Token': token }, body: JSON.stringify(body), signal: controller.signal };
+    res = await fetch(`http://127.0.0.1:${port}${pathname}`, options);
   } catch (err) {
     if (activeSignals.some((s) => s.aborted)) throw err;
     throw new Error(`the a2a-panel server is not reachable on port ${port}; start it with "a2a-panel server start"`);
@@ -1096,6 +1096,25 @@ async function serverRequest(pathname, body, timeoutMs, signals = []) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `the server answered ${res.status}`);
   return data;
+}
+
+async function waitForApproval(initialApproval, ctx) {
+  const signals = [ctx.signal, ctx.closeSignal];
+  const stopped = () => ctx.isCancelled() || ctx.isClosed();
+  let approval = initialApproval;
+  const { id } = approval;
+  try {
+    while ((approval.state === 'pending' || approval.state === 'executing') && !stopped()) {
+      ({ approval } = await serverRequest(`/api/approvals/${id}/wait`, { timeoutSeconds: WAIT_STEP_SECONDS }, (WAIT_STEP_SECONDS + 30) * 1000, signals));
+    }
+  } catch (err) {
+    if (!stopped()) throw err;
+  }
+  if (stopped()) {
+    await serverRequest(`/api/approvals/${id}/withdraw`, {}, 5000).catch(() => {});
+    return null;
+  }
+  return approval;
 }
 
 async function waitForTeamRun(runId, ctx) {
@@ -1344,21 +1363,26 @@ function callTool(toolName, args, ctx) {
       const minutes = args.timeout_minutes;
       if (minutes !== undefined && (minutes < 1 || minutes > 60)) return errorResult('timeout_minutes must be 1 to 60');
       return (async () => {
-        let { approval } = await serverRequest('/api/approvals', { title: args.title, details: args.details, risk: args.risk, minutes, from: 'An agent' }, 30000, signals);
-        const { id } = approval;
-        try {
-          while (approval.state === 'pending' && !stopped()) {
-            ({ approval } = await serverRequest(`/api/approvals/${id}/wait`, { timeoutSeconds: WAIT_STEP_SECONDS }, (WAIT_STEP_SECONDS + 30) * 1000, signals));
-          }
-        } catch (err) {
-          if (!stopped()) throw err;
-        }
-        if (stopped()) {
-          await serverRequest(`/api/approvals/${id}/withdraw`, {}, 5000).catch(() => {});
-          return null;
-        }
-        return textResult(approvalAnswer(approval));
+        const { approval } = await serverRequest('/api/approvals', { title: args.title, details: args.details, risk: args.risk, minutes, from: 'An agent' }, 30000, signals);
+        const decided = await waitForApproval(approval, ctx);
+        if (!decided) return null;
+        return textResult(approvalAnswer(decided));
       })().catch((err) => (stopped() ? null : errorResult(`Error executing tool: ${err.message}`)));
+    }
+
+    if (configTools.handles(toolName)) {
+      const signals = [ctx.signal, ctx.closeSignal];
+      const stopped = () => ctx.isCancelled() || ctx.isClosed();
+      return configTools.run(toolName, args, {
+        serverRequest: (pathname, body, timeoutMs, method) => serverRequest(pathname, body, timeoutMs, signals, method),
+        waitForApproval: (approval) => waitForApproval(approval, ctx)
+      })
+        .then((outcome) => {
+          if (outcome === null) return null;
+          if (typeof outcome === 'string') return textResult(outcome);
+          return outcome.isError ? errorResult(outcome.text) : textResult(outcome.text);
+        })
+        .catch((err) => (stopped() ? null : errorResult(`Error executing tool: ${err.message}`)));
     }
 
     if (sessionTools.handles(toolName)) {

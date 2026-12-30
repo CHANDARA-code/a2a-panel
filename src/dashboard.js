@@ -17,6 +17,8 @@ const sessionApi = require('./session-api');
 const approvals = require('./approvals');
 const actions = require('./remote-actions');
 const miniapp = require('./miniapp');
+const security = require('./security');
+const configChanges = require('./config-changes');
 const { usageStamp } = require('./usage');
 
 const BASE_PATH = '/dashboard';
@@ -468,7 +470,7 @@ async function handleApprovals(req, res, method, pathname) {
   }
   if (method === 'POST' && match && match[2] === 'withdraw') {
     await run(async () => {
-      approvals.withdraw((record) => record.id === match[1] && record.kind === 'agent-question', 'The agent does not wait for this anymore.');
+      approvals.withdraw((record) => record.id === match[1] && (record.kind === 'agent-question' || record.kind === 'config-change'), 'The agent does not wait for this anymore.');
       sendJson(res, 200, { approval: approvals.get(match[1]) });
     });
     return true;
@@ -1296,6 +1298,72 @@ sessionApi.onChange((sessions) => {
   miniapp.changed();
 });
 
+async function afterSettingsChange() {
+  telegram.reconfigure();
+  await miniapp.reconfigure();
+  broadcastEvent('settings', {});
+}
+
+configChanges.connect({
+  onSettingsChanged: afterSettingsChange,
+  onTeamsChanged: () => {
+    broadcastEvent('teams', {});
+    miniapp.changed();
+  },
+  onPresetsChanged: () => broadcastEvent('presets', {}),
+  onAccountsChanged: () => {
+    broadcastEvent('accounts', {});
+    broadcastEvent('usage', {});
+    miniapp.changed();
+  }
+});
+
+async function handleConfig(req, res, method, pathname, token) {
+  if (!security.isSameOrigin(req)) {
+    sendJson(res, 403, { error: 'Cross-origin requests are not allowed' });
+    return true;
+  }
+  if (!security.isValidToken(req, token)) {
+    sendJson(res, 401, { error: `Missing or invalid token. Send it as "Authorization: Bearer <token>" or "X-A2A-Token"; it is stored in ${security.TOKEN_FILE}` });
+    return true;
+  }
+  if (pathname === '/api/config') {
+    if (method !== 'GET') {
+      sendJson(res, 405, { error: 'Method not allowed' });
+      return true;
+    }
+    sendJson(res, 200, configChanges.readConfig());
+    return true;
+  }
+  if (pathname === '/api/config/changes') {
+    if (method !== 'POST') {
+      sendJson(res, 405, { error: 'Method not allowed' });
+      return true;
+    }
+    try {
+      const body = await readJson(req);
+      const result = await configChanges.submitChanges({
+        changes: body && body.changes,
+        reason: body && body.reason,
+        source: 'agent',
+        requestedBy: typeof (body && body.from) === 'string' && body.from.trim() ? body.from : 'An agent'
+      });
+      sendJson(res, result.status === 'pending' ? 202 : 200, result);
+    } catch (err) {
+      const status = err instanceof configChanges.ConfigChangeError
+        ? err.code
+        : err instanceof approvals.ApprovalError
+          ? err.status
+          : err.message === 'Payload too large' || err.message === 'Invalid JSON'
+            ? 400
+            : 500;
+      sendJson(res, status, { error: err.message, ...(err.code && typeof err.code === 'string' ? { code: err.code } : {}) });
+    }
+    return true;
+  }
+  return false;
+}
+
 updates.onUpdateChange((info) => {
   broadcastEvent('version', info);
 });
@@ -1363,6 +1431,10 @@ async function handle(req, res, pathname, { token }) {
     return true;
   }
 
+  if (pathname === '/api/config' || pathname === '/api/config/changes') {
+    if (await handleConfig(req, res, method, pathname, token)) return true;
+  }
+
   if (method === 'GET' && pathname === '/api/settings') {
     sendJson(res, 200, { settings: settings.describe() });
     return true;
@@ -1372,9 +1444,7 @@ async function handle(req, res, pathname, { token }) {
     try {
       const body = await readJson(req);
       const described = settings.update(body && body.values);
-      telegram.reconfigure();
-      await miniapp.reconfigure();
-      broadcastEvent('settings', {});
+      await afterSettingsChange();
       sendJson(res, 200, { settings: described });
     } catch (err) {
       sendJson(res, err instanceof settings.SettingsError ? err.code : 400, { error: err.message });

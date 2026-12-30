@@ -687,10 +687,11 @@ async function decideApproval(decision, value, query, answer) {
   return null;
 }
 
-function approvalText({ title, risk, facts, details, requestedBy }) {
+function approvalText({ title, risk, facts, details, requestedBy, onlyInPanel }) {
   const lines = [`🙋 <b>${escapeHtml(requestedBy)} asks for approval</b>${risk === 'high' ? ' · ⚠️ high risk' : ''}`, escapeHtml(title)];
   for (const { label, value } of facts) lines.push(`${escapeHtml(label)}: ${escapeHtml(value)}`);
   if (details) lines.push('', `<pre>${escapeHtml(details)}</pre>`);
+  if (onlyInPanel) lines.push('', 'You can approve this only in the panel on your computer.');
   return lines;
 }
 
@@ -699,7 +700,9 @@ async function askApproval(approval) {
   let html = lines.join('\n');
   const fits = html.length <= MAX_MESSAGE;
   if (!fits) html = `${lines.slice(0, 2).join('\n')}\n\nThe request is too long for a message. Read it in the control page (/app) or in the panel.`;
-  const buttons = fits ? [[{ text: '✅ Approve', callback_data: `ay:${approval.id}:${approval.fingerprint}` }, { text: '✖️ Reject', callback_data: `an:${approval.id}:${approval.fingerprint}` }]] : undefined;
+  const approve = { text: '✅ Approve', callback_data: `ay:${approval.id}:${approval.fingerprint}` };
+  const reject = { text: '✖️ Reject', callback_data: `an:${approval.id}:${approval.fingerprint}` };
+  const buttons = fits ? [approval.onlyInPanel ? [reject] : [approve, reject]] : undefined;
   const sent = await send(html, { buttons });
   approvalMessages.set(approval.id, { chatId: sent.chat.id, messageId: sent.message_id, html: fits ? html : lines.slice(0, 2).join('\n') });
 }

@@ -516,6 +516,17 @@ test('an agent asks for approval: it waits, the chat shows buttons, a stranger c
   assert.strictEqual((await main.panel('GET', '/api/approvals/nothing')).status, 404);
   assert.strictEqual((await fetch(`${main.base}/api/approvals`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"title":"x"}' })).status, 401);
 
+  const setup = await main.panel('POST', '/api/config/changes', { changes: [{ action: 'settings.set', values: { A2A_NPM_REGISTRY: 'https://registry.example.com' } }], reason: 'A mirror' });
+  assert.strictEqual(setup.status, 202);
+  const setupChat = await waitFor(() => telegram.of('sendMessage').find((message) => /Change the setup of a2a-panel/.test(message.text)), 'the setup message');
+  assert.match(setupChat.text, /only in the panel on your computer/);
+  assert.deepStrictEqual(setupChat.reply_markup.inline_keyboard[0].map((button) => button.text), ['✖️ Reject']);
+  telegram.tap(`ay:${setup.body.approval.id}:${setup.body.approval.fingerprint}`);
+  await waitFor(() => telegram.of('answerCallbackQuery').some((answer) => /Approve this in the panel/.test(answer.text)), 'the refusal of a forged tap');
+  assert.strictEqual((await main.panel('GET', '/api/approvals')).body.pending[0].state, 'pending');
+  telegram.tap(setupChat.reply_markup.inline_keyboard[0][0].callback_data);
+  await waitFor(async () => (await main.panel('GET', '/api/approvals')).body.pending.length === 0, 'the rejection');
+
   const second = (await main.panel('POST', '/api/approvals', { title: 'And this?' })).body.approval;
   const inPanel = await main.panel('POST', `/api/approvals/${second.id}/decision`, { decision: 'reject', fingerprint: second.fingerprint });
   assert.strictEqual(inPanel.body.approval.state, 'rejected');

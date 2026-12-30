@@ -33,10 +33,31 @@ It provides Claude Code with the following tools:
 - `a2a_session_list`, `a2a_session_read`, `a2a_session_send`, `a2a_session_wait`, `a2a_session_start`, `a2a_session_note`: see and use the other [terminal sessions](sessions.md)
 - `a2a_notify_user(text, choices)` and `a2a_wait_for_user(timeout_seconds)`: talk to you on Telegram (see [Telegram remote control](telegram.md))
 - `a2a_request_approval(title, details, risk, timeout_minutes)`: ask you to approve one risky step, and wait for your decision (see [Approvals](mini-app.md#approvals))
+- `a2a_config_read(area)` and `a2a_config_change(changes, reason)`: read and change the setup of a2a-panel (see [below](#let-an-ai-set-up-a2a-panel))
 
 ### In Claude Code, you can:
 > "Design the database schema, then delegate the API endpoints to the Antigravity api-engineer and have the test-engineer cover them."
 
+
+### Let an AI set up a2a-panel
+
+Say what you want in Claude Code, Codex, Antigravity or any other program that uses the a2a-panel MCP server:
+
+> "Set up my a2a-panel: at most 3 tasks at the same time, stop my Claude account at 2 million tokens a day, and make a team that reviews the code in ~/shop."
+
+| Changes at once | Needs your approval |
+|---|---|
+| Limits for tasks, teams and sessions, and which Telegram messages you get | Everything else in Settings: Telegram, the mini app, the tunnel, programs, addresses |
+| Creating and changing teams and presets, the default preset | Deleting a team, a preset or an account |
+| Adding an account you sign in to yourself, its name, model and budget | Adding an account with an API key or its own address |
+| Making a budget stricter | Removing or loosening a budget that stops the account |
+
+- The AI checks all changes first. If one is wrong, none is made.
+- One card shows all changes of a request, old and new value. Approve it in the panel on your computer (bell button). From the phone and Telegram you can only reject it.
+- The AI cannot read keys, tokens, email addresses or sign-in folders. A key or token you give it is hidden on the card and in the records, but it stays in your chat with the AI. If you do not want that, enter it in the panel.
+- Signing in to an account stays your step. The AI tells you the command.
+- What was changed is recorded in `session-audit.jsonl` in your data folder.
+- The card protects against mistakes, not against an AI that runs commands without asking: such an AI can change files of your user, also those of a2a-panel.
 
 ## Command line
 
