@@ -471,14 +471,14 @@ test('a batch starts through the panel, never through the tunnel', async () => {
 
 test('/app: a button in the private chat of an allowed person, a hint in the group, nothing for strangers', async () => {
   const count = telegram.of('sendMessage').length;
-  const later = () => telegram.of('sendMessage').slice(count);
+  const later = () => telegram.of('sendMessage').slice(count).filter((message) => !message.text.includes('run_'));
   telegram.message('/app', { user: STRANGER, chat: STRANGER, type: 'private' });
   telegram.message('/run web-engineer do it', { user: USER, chat: USER, type: 'private' });
   telegram.message('/app');
   telegram.message('/start app', { user: USER, chat: USER, type: 'private' });
   const button = await waitFor(() => later().find((message) => message.chat_id === String(USER)), 'the button');
   assert.deepStrictEqual(button.reply_markup.inline_keyboard[0][0].web_app, { url: `https://${main.host}` });
-  const hint = later().find((message) => message.chat_id === String(GROUP));
+  const hint = await waitFor(() => later().find((message) => message.chat_id === String(GROUP)), 'the hint');
   assert.strictEqual(hint.reply_markup.inline_keyboard[0][0].url, 'https://t.me/a2a_test_bot?start=app');
   assert.strictEqual(later().length, 2);
 });
