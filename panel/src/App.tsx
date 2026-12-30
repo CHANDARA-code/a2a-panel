@@ -18,16 +18,18 @@ import {
   Typography,
   theme,
 } from "antd";
-import { CloudDownloadOutlined, DesktopOutlined, MoonOutlined, PlusOutlined, ReloadOutlined, SettingOutlined, SunOutlined } from "@ant-design/icons";
+import { BellOutlined, CloudDownloadOutlined, DesktopOutlined, MoonOutlined, PlusOutlined, ReloadOutlined, SettingOutlined, SunOutlined } from "@ant-design/icons";
 import { api } from "./api";
-import type { DispatchInput, Session, Task, VersionInfo } from "./api";
+import type { Approval, DispatchInput, Session, Task, VersionInfo } from "./api";
 import { isDesktopApp } from "./desktop";
 import { formatUptime } from "./format";
 import { useServerConnection, useServerEvent } from "./events";
 import { darkAntdTheme, lightAntdTheme, useTheme } from "./theme";
+import { ApprovalsDrawer } from "./components/ApprovalsDrawer";
 import { NewTaskModal } from "./components/NewTaskModal";
 import { TaskDrawer } from "./components/TaskDrawer";
 import { TaskList } from "./components/TaskList";
+import { TeamRunDrawer } from "./components/TeamRunDrawer";
 import { UpdateModal } from "./components/UpdateModal";
 import { VersionLabel } from "./components/VersionLabel";
 
@@ -74,6 +76,9 @@ function Panel() {
   const [rawTasks, setRawTasks] = useState<Task[] | null>(null);
   const [tasksLoading, setTasksLoading] = useState(true);
   const [sessions, setSessions] = useState<Session[]>([]);
+  const [pendingApprovals, setPendingApprovals] = useState<Approval[]>([]);
+  const [approvalsOpen, setApprovalsOpen] = useState(false);
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [serverStartedAtMs, setServerStartedAtMs] = useState<number | null>(null);
   const [uptimeNow, setUptimeNow] = useState(() => Date.now());
 
@@ -102,6 +107,11 @@ function Panel() {
   useServerEvent("sessions", (data: { sessions: Session[] }) => {
     if (!Array.isArray(data?.sessions)) return;
     setSessions(data.sessions);
+  });
+
+  useServerEvent("approvals", (data: { pending?: Approval[] }) => {
+    if (!Array.isArray(data?.pending)) return;
+    setPendingApprovals(data.pending);
   });
 
   useServerEvent("tasks", (data: { tasks: Task[]; removed?: string[]; full?: boolean }) => {
@@ -330,6 +340,16 @@ function Panel() {
               {isMobile ? null : updating ? "Updating…" : `Update to ${versionInfo.update.version ?? versionInfo.latest}`}
             </Button>
           )}
+          <Badge count={pendingApprovals.length} size="small">
+            <Button
+              aria-label={`Approvals, ${pendingApprovals.length} waiting`}
+              title="Approvals"
+              type={approvalsOpen ? "primary" : "default"}
+              ghost={approvalsOpen}
+              icon={<BellOutlined />}
+              onClick={() => setApprovalsOpen(true)}
+            />
+          </Badge>
           <Button
             aria-label="Settings"
             title="Settings"
@@ -457,6 +477,30 @@ function Panel() {
         onCancel={cancelTask}
         onRerun={rerun}
       />
+
+      {approvalsOpen && (
+        <ApprovalsDrawer
+          open
+          isMobile={isMobile}
+          onClose={() => setApprovalsOpen(false)}
+          onPendingChange={setPendingApprovals}
+          onOpenTask={(taskId) => setSelectedId(taskId)}
+          onOpenRun={(runId) => setSelectedRunId(runId)}
+        />
+      )}
+
+      {selectedRunId !== null && (
+        <TeamRunDrawer
+          runId={selectedRunId}
+          open
+          isMobile={isMobile}
+          onClose={() => setSelectedRunId(null)}
+          onOpenTask={(taskId) => {
+            setSelectedRunId(null);
+            setSelectedId(taskId);
+          }}
+        />
+      )}
 
       {versionInfo && (
         <UpdateModal open={updateOpen} info={versionInfo} onClose={() => setUpdateOpen(false)} onChange={setVersionInfo} />
