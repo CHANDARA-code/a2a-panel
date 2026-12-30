@@ -4,7 +4,7 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
-## [0.7.0-rc.1] - 2026-12-28
+## [0.7.0-rc.1] - 2026-12-30
 
 ### Added
 
