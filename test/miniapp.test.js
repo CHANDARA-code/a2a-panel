@@ -8,6 +8,7 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const readline = require('node:readline');
 const { codeFor } = require('../src/remote-lock');
 
 const ROOT = path.join(__dirname, '..');
@@ -96,6 +97,7 @@ async function startInstance({ settings = {}, env: extra = {} } = {}) {
   fs.writeFileSync(path.join(dist, 'index.html'), '<!doctype html><title>Mini</title><meta name="a2a-token" content="__A2A_TOKEN__">');
   fs.writeFileSync(path.join(dist, 'assets', 'app-1.js'), 'console.log(1)');
   fs.writeFileSync(path.join(dist, 'secret.txt'), 'secret');
+  fs.writeFileSync(path.join(dist, 'notes.js'), 'secret');
   const modeFile = path.join(sandbox, 'cloudflared-mode');
   const record = path.join(sandbox, 'cloudflared-starts');
   const env = {
@@ -250,7 +252,7 @@ test('through the tunnel nobody reaches the panel, its token, other files or ano
   assert.strictEqual((await main.app('GET', '/assets/app-1.js')).status, 200);
 
   const token = await main.signIn();
-  for (const url of ['/dashboard', '/dashboard/', '/health', '/tasks', '/rpc', '/secret.txt', '/assets/../secret.txt', '/assets/..%2fsecret.txt', '/../../../settings.json', '/assets/', '/.well-known/agent-card.json']) {
+  for (const url of ['/dashboard', '/dashboard/', '/health', '/tasks', '/rpc', '/secret.txt', '/notes.js', '/assets/..%2fnotes.js', '/assets/../secret.txt', '/assets/..%2fsecret.txt', '/../../../settings.json', '/assets/', '/.well-known/agent-card.json']) {
     const answer = await main.app('GET', url, { token });
     assert.strictEqual(answer.status, 404, url);
     assert.ok(!answer.text.includes(TOKEN));
@@ -403,6 +405,68 @@ test('an agent asks for approval: it waits, the chat shows buttons, a stranger c
   const inPanel = await main.panel('POST', `/api/approvals/${second.id}/decision`, { decision: 'reject', fingerprint: second.fingerprint });
   assert.strictEqual(inPanel.body.approval.state, 'rejected');
   assert.strictEqual((await main.panel('POST', `/api/approvals/${second.id}/decision`, { decision: 'approve', fingerprint: second.fingerprint })).status, 409);
+});
+
+test('the approval tool: approved, rejected, no answer, and withdrawn when the agent stops waiting', async () => {
+  const mcp = spawn(process.execPath, [path.join(ROOT, 'mcp-server.js')], { env: main.env, stdio: ['pipe', 'pipe', 'ignore'] });
+  const replies = new Map();
+  readline.createInterface({ input: mcp.stdout }).on('line', (line) => {
+    const message = JSON.parse(line);
+    if (message.id !== undefined) replies.set(message.id, message);
+  });
+  const write = (message) => mcp.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
+  const ask = (id, args) => write({ id, method: 'tools/call', params: { name: 'a2a_request_approval', arguments: args } });
+  const answered = async (id) => (await waitFor(() => replies.get(id), `answer ${id}`)).result;
+  const card = (title) => waitFor(async () => (await main.panel('GET', '/api/approvals')).body.pending.find((entry) => entry.title === title), title);
+  const decide = ({ id, fingerprint }, decision) => main.panel('POST', `/api/approvals/${id}/decision`, { decision, fingerprint });
+  try {
+    ask(1, { title: 'Publish version 9?', details: 'npm publish', risk: 'high' });
+    const publish = await card('Publish version 9?');
+    assert.strictEqual(publish.risk, 'high');
+    await sleep(200);
+    assert.strictEqual(replies.has(1), false);
+    await decide(publish, 'approve');
+    assert.match((await answered(1)).content[0].text, /^APPROVED by You, in the panel at 20/);
+
+    ask(2, { title: 'Drop the table?' });
+    await decide(await card('Drop the table?'), 'reject');
+    assert.match((await answered(2)).content[0].text, /^REJECTED .*Do not do this step/);
+
+    ask(3, { title: 'Still there?' });
+    const left = await card('Still there?');
+    write({ method: 'notifications/cancelled', params: { requestId: 3 } });
+    const gone = await waitFor(async () => (await main.panel('GET', '/api/approvals')).body.history.find((entry) => entry.id === left.id), 'the withdrawn card');
+    assert.strictEqual(gone.state, 'withdrawn');
+    assert.match(gone.error, /does not wait for this anymore/);
+    assert.strictEqual((await decide(left, 'approve')).status, 409);
+
+    for (const [id, args] of [[4, { title: 'x', timeout_minutes: 0 }], [5, { title: ' ' }], [6, { title: 'x', risk: 'extreme' }]]) {
+      ask(id, args);
+      const refused = await waitFor(() => replies.get(id), `refusal ${id}`);
+      assert.ok(refused.error || refused.result.isError, JSON.stringify(refused));
+    }
+    assert.deepStrictEqual((await main.panel('GET', '/api/approvals')).body.pending, []);
+  } finally {
+    mcp.kill();
+  }
+});
+
+test('a batch starts through the panel, never through the tunnel', async () => {
+  const tasks = [{ id: 'one', role: 'web-engineer', prompt: 'First' }, { id: 'two', role: 'test-engineer', prompt: 'Second', depends_on: ['one'] }];
+  const started = await main.panel('POST', '/api/batches', { title: 'Two steps', workspace: main.workspace, tasks });
+  assert.strictEqual(started.status, 202, JSON.stringify(started.body));
+  const run = await waitFor(async () => {
+    const { body } = await main.panel('GET', `/api/team-runs/${started.body.run.id}`);
+    return body.run.status === 'completed' && body.run;
+  }, 'the batch');
+  assert.deepStrictEqual(run.tasks.map((task) => [task.id, task.status, task.tries]), [['one', 'completed', 1], ['two', 'completed', 1]]);
+  assert.strictEqual((await main.panel('POST', '/api/batches', { workspace: main.workspace, tasks: [] })).status, 400);
+  assert.strictEqual((await main.panel('GET', '/api/batches')).status, 405);
+  assert.strictEqual((await fetch(`${main.base}/api/batches`, { method: 'POST', body: '{}' })).status, 401);
+  const token = await main.signIn();
+  assert.ok([404, 405].includes((await main.app('POST', '/api/batches', { token, body: { workspace: main.workspace, tasks } })).status));
+  const { body } = await main.app('GET', '/api/state', { token });
+  assert.strictEqual(body.runs.find((entry) => entry.id === run.id).tasks[1].tries, 1);
 });
 
 test('/app: a button in the private chat of an allowed person, a hint in the group, nothing for strangers', async () => {

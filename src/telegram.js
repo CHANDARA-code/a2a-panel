@@ -4,6 +4,7 @@ const path = require('path');
 const settings = require('./settings');
 const { DATA_DIR } = require('./config');
 const { replaceFile } = require('./platform');
+const { withRetry, createBreaker, backoffDelay, BreakerOpenError } = require('./resilience');
 
 const STATE_FILE = process.env.A2A_TELEGRAM_STATE_FILE || path.join(DATA_DIR, 'telegram-state.json');
 const INBOX_FILE = process.env.A2A_TELEGRAM_INBOX_FILE || path.join(DATA_DIR, 'telegram-inbox.json');
@@ -13,6 +14,9 @@ const INBOX_LIMIT = 50;
 const STALE_COMMAND_SECONDS = 600;
 const LIST_LIMIT = 10;
 const LOG_TAIL_CHARS = 3000;
+const RETRY_BASE_MS = Number(process.env.A2A_TELEGRAM_RETRY_MS) || 1000;
+const LONGEST_WAIT_MS = 30000;
+const NOT_CONNECTED = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);
 
 const COMMANDS = [
   ['status', 'Server, running agents and team runs'],
@@ -50,6 +54,8 @@ let hooks = {
   cancelTask: () => ({ ok: false, error: 'not connected' }),
   miniAppUrl: () => null
 };
+
+let breaker = createBreaker();
 
 function connect(next) {
   hooks = { ...hooks, ...next };
@@ -91,7 +97,7 @@ function duration(ms) {
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
-async function call(method, params = {}, { token, api, signal, timeoutMs = 15000 } = {}) {
+async function request(method, params = {}, { token, api, signal, timeoutMs = 15000 } = {}) {
   const cfg = config();
   const botToken = token || cfg.token;
   if (!botToken) throw new TelegramError('Add the bot token first', 400);
@@ -109,7 +115,8 @@ async function call(method, params = {}, { token, api, signal, timeoutMs = 15000
     });
   } catch (err) {
     if (signal && signal.aborted) throw new TelegramError('stopped');
-    throw new TelegramError(controller.signal.aborted ? 'Telegram did not answer in time' : 'Cannot reach Telegram');
+    const slow = controller.signal.aborted;
+    throw Object.assign(new TelegramError(slow ? 'Telegram did not answer in time' : 'Cannot reach Telegram'), { unreachable: true, notDelivered: !slow && NOT_CONNECTED.has(err.cause?.code) });
   } finally {
     clearTimeout(timer);
     if (signal) signal.removeEventListener('abort', onAbort);
@@ -120,9 +127,24 @@ async function call(method, params = {}, { token, api, signal, timeoutMs = 15000
   } catch (err) {}
   if (!body || !body.ok) {
     const description = body && body.description ? body.description : `HTTP ${res.status}`;
-    throw new TelegramError(`Telegram: ${description}`, res.status === 401 || res.status === 404 ? 400 : res.status === 409 ? 409 : 502);
+    const wait = res.status === 429 ? Math.max(1, Number(body?.parameters?.retry_after) || 1) * 1000 : null;
+    throw Object.assign(new TelegramError(`Telegram: ${description}`, res.status === 401 || res.status === 404 ? 400 : res.status === 409 ? 409 : 502), { unreachable: res.status >= 500, waitMs: wait, notDelivered: wait !== null && wait <= LONGEST_WAIT_MS });
   }
   return body.result;
+}
+
+async function call(method, params, options = {}) {
+  if (options.signal || options.token) return request(method, params, options);
+  try {
+    return await withRetry(() => breaker.run(() => request(method, params, options), { counts: (err) => err.unreachable }), {
+      attempts: 3,
+      baseMs: RETRY_BASE_MS,
+      shouldRetry: (err) => err.notDelivered,
+      delayFor: (err) => err.waitMs ?? undefined
+    });
+  } catch (err) {
+    throw err instanceof BreakerOpenError ? new TelegramError('Cannot reach Telegram. It is tried again soon') : err;
+  }
 }
 
 async function upload(method, params, { field, name, data }) {
@@ -789,6 +811,7 @@ function runsChanged() {
     } else if (RUN_DONE.has(run.status)) {
       const lines = [runLine(run)];
       if (run.error) lines.push(escapeHtml(oneLine(run.error, 300)));
+      if (run.reviewVerdict === 'revision-needed') lines.push('The leader still found problems. See the review in the panel.');
       notify(lines.join('\n'));
     }
   }
@@ -828,7 +851,7 @@ async function prepare(cfg, signal) {
 async function pollLoop(cfg, signal) {
   setStatus({ state: 'starting', lastError: null });
   let ready = false;
-  let delay = 0;
+  let failures = 0;
   while (!signal.aborted) {
     try {
       if (!ready) {
@@ -843,7 +866,7 @@ async function pollLoop(cfg, signal) {
         timeout: POLL_SECONDS,
         allowed_updates: ['message', 'callback_query']
       }, { token: cfg.token, api: cfg.api, signal, timeoutMs: (POLL_SECONDS + 15) * 1000 });
-      delay = 0;
+      failures = 0;
       if (outbox.length) await flushOutbox().catch(() => {});
       if (status.state !== 'listening' || status.lastError) setStatus({ state: 'listening', lastError: outbox.length ? status.lastError : null });
       for (const update of updates) {
@@ -854,7 +877,8 @@ async function pollLoop(cfg, signal) {
       }
     } catch (err) {
       if (signal.aborted) return;
-      delay = Math.min(delay ? delay * 2 : 3000, 60000);
+      failures += 1;
+      const delay = err.waitMs ?? backoffDelay(failures, { baseMs: 3000 });
       setStatus({ state: ready ? 'retrying' : 'error', lastError: err.message });
       await sleep(delay, signal);
     }
@@ -872,6 +896,7 @@ function reconfigure() {
   const key = configKey(cfg);
   if (loop && loop.key === key) return;
   sessions.stopAll();
+  breaker = createBreaker();
   if (loop) {
     loop.controller.abort();
     loop = null;

@@ -166,6 +166,7 @@ const buildPlan = {
   describe({ runId }) {
     const run = plannedRun(runId);
     const commands = run.tasks.filter((task) => task.verification_command).length;
+    const fixRounds = run.team?.review ? settings.get('A2A_TEAM_FIX_ROUNDS') : 0;
     return {
       title: `Build the plan of ${run.teamName || run.teamId}`,
       risk: commands ? 'high' : 'normal',
@@ -173,7 +174,8 @@ const buildPlan = {
         { label: 'Goal', value: short(run.goal, 300) },
         { label: 'Folder', value: run.workspace },
         { label: 'Tasks', value: String(run.tasks.length) },
-        { label: 'Commands', value: commands ? `${commands} run on your computer as checks` : 'None' }
+        { label: 'Commands', value: commands ? `${commands} run on your computer as checks` : 'None' },
+        ...(fixRounds ? [{ label: 'After the review', value: `The leader may add up to ${fixRounds} round${fixRounds === 1 ? '' : 's'} of fixes without asking again` }] : [])
       ],
       details: planText(run),
       params: { runId, plan: planOf(run) }

@@ -457,11 +457,18 @@ async function handleApprovals(req, res, method, pathname) {
     });
     return true;
   }
-  const match = pathname.match(/^\/api\/approvals\/(ap_[a-f0-9]{16})\/(decision|wait)$/);
+  const match = pathname.match(/^\/api\/approvals\/(ap_[a-f0-9]{16})\/(decision|wait|withdraw)$/);
   if (method === 'POST' && match && match[2] === 'decision') {
     await run(async () => {
       const { decision, fingerprint } = await readJson(req);
       sendJson(res, 200, { approval: await approvals.decide(match[1], { decision, fingerprint, by: 'You, in the panel', via: 'panel' }) });
+    });
+    return true;
+  }
+  if (method === 'POST' && match && match[2] === 'withdraw') {
+    await run(async () => {
+      approvals.withdraw((record) => record.id === match[1] && record.kind === 'agent-question', 'The agent does not wait for this anymore.');
+      sendJson(res, 200, { approval: approvals.get(match[1]) });
     });
     return true;
   }
@@ -806,6 +813,17 @@ async function handleAccounts(req, res, method, pathname) {
 
   sendJson(res, 405, { error: 'Method not allowed' });
   return true;
+}
+
+async function handleBatches(req, res, method) {
+  if (method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
+  try {
+    const { title, workspace, maxParallel, tasks } = await readJson(req);
+    sendJson(res, 202, { run: teams.startBatch({ title, workspace, maxParallel, tasks }) });
+  } catch (err) {
+    const status = err instanceof teams.TeamError ? err.code : err.message === 'Payload too large' || err.message === 'Invalid JSON' ? 400 : 500;
+    sendJson(res, status, { error: err.message });
+  }
 }
 
 async function handleTeams(req, res, method, pathname) {
@@ -1543,6 +1561,11 @@ async function handle(req, res, pathname, { token }) {
     } catch (err) {
       sendJson(res, err instanceof teams.TeamError ? err.code : 500, { error: err.message });
     }
+    return true;
+  }
+
+  if (pathname === '/api/batches') {
+    await handleBatches(req, res, method);
     return true;
   }
 

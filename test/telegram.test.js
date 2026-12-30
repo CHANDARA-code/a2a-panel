@@ -32,7 +32,7 @@ function freePort() {
 }
 
 function startFakeTelegram() {
-  const state = { updates: [], sent: [], calls: [], answers: [], edits: [], webhook: '', failSends: 0, nextUpdate: 1, nextMessage: 100, pollers: [] };
+  const state = { updates: [], sent: [], calls: [], answers: [], edits: [], webhook: '', failSends: 0, busyReplies: 0, nextUpdate: 1, nextMessage: 100, pollers: [] };
   const reply = (res, result) => {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ ok: true, result }));
@@ -59,6 +59,12 @@ function startFakeTelegram() {
           state.failSends--;
           res.writeHead(502, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ ok: false, error_code: 502, description: 'Bad Gateway' }));
+          return null;
+        }
+        if (state.busyReplies > 0) {
+          state.busyReplies--;
+          res.writeHead(429, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error_code: 429, description: 'Too Many Requests: retry after 1', parameters: { retry_after: 1 } }));
           return null;
         }
         state.sent.push(body);
@@ -374,6 +380,31 @@ test('/team plans first, sends the plan with Build, and reports the finished run
   before = fake.state.sent.length;
   fake.tap(build.callback_data);
   await sentAfter(before, /⚠️/);
+});
+
+test('Telegram is busy: the message waits as long as asked and arrives once', async () => {
+  const before = fake.state.sent.length;
+  fake.state.busyReplies = 1;
+  const startedAt = Date.now();
+  const sent = await post(main, '/api/telegram/send', { text: 'after a pause' });
+  assert.strictEqual(sent.status, 200, JSON.stringify(sent.body));
+  assert.ok(Date.now() - startedAt >= 950);
+  assert.deepStrictEqual(fake.state.sent.slice(before).map((message) => message.text), ['after a pause']);
+});
+
+test('Telegram is down: after five failures nothing is sent for a while, and saving the settings starts again', async () => {
+  const send = (text) => post(main, '/api/telegram/send', { text });
+  await send('works');
+  fake.state.failSends = 6;
+  for (let i = 0; i < 5; i++) assert.match((await send('lost')).body.error, /Bad Gateway/);
+  assert.strictEqual(fake.state.failSends, 1);
+  assert.match((await send('not even tried')).body.error, /tried again soon/);
+  assert.strictEqual(fake.state.failSends, 1);
+  fake.state.failSends = 0;
+  await put(main, { A2A_TELEGRAM_ENABLED: false });
+  await put(main, { A2A_TELEGRAM_ENABLED: true });
+  await waitFor(async () => (await status(main)).state === 'listening');
+  assert.strictEqual((await send('works again')).status, 200);
 });
 
 test('a bot with a webhook is refused with a clear reason', async () => {
