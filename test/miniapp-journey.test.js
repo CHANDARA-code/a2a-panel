@@ -524,8 +524,7 @@ journey('a session from the phone alone: start, answer its menu, write, rename, 
   await page.type('#session-send-input', 'RULE: delay 60000 done');
   await page.tap('Send');
   await approve('Send to shop work');
-  await goTo('Sessions');
-  await page.tap('shop work');
+  await page.tap('Open session', '.feedback-card');
   await page.tap('Interrupt');
   await approve('Interrupt shop work');
   await page.tap('Open session', '.feedback-card');

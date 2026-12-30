@@ -352,7 +352,7 @@ const sessionSend = {
     }
     checkNotElsewhere(session);
     await sessionClient.request('send', { id: sessionId, text, source: 'telegram' }, { start: false });
-    return null;
+    return { sessionId };
   }
 };
 

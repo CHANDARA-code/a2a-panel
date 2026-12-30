@@ -5,6 +5,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const STANDS_STILL_MS = 80;
 
 const CANDIDATES = {
   darwin: ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'],
@@ -126,7 +127,12 @@ async function openBrowser() {
       await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
     };
     page.tap = async (text, inside) => {
-      const place = await page.place(text, inside);
+      let place = await page.place(text, inside);
+      for (let before = null; !before || before.x !== place.x || before.y !== place.y;) {
+        before = place;
+        await sleep(STANDS_STILL_MS);
+        place = await page.place(text, inside);
+      }
       await page.tapAt(place);
       return place;
     };
