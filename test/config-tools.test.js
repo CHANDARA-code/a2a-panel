@@ -848,6 +848,26 @@ test('a limit that stops an account is only loosened after approval, making it s
   }
 });
 
+test('when the AI stops waiting, its request goes away and nothing changes', async () => {
+  const sb = await createSandbox();
+  await sb.startServer();
+  const mcp = spawnMcp(sb.env);
+  const send = (message) => mcp.proc.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
+  try {
+    send({ id: 900, method: 'tools/call', params: { name: 'a2a_config_change', arguments: { changes: [{ action: 'settings.set', values: { A2A_TELEGRAM_BOT_TOKEN: BOT_TOKEN } }] }, _meta: modernMeta() } });
+    const card = await waitFor(async () => (await sb.pendingApprovals())[0]);
+    send({ method: 'notifications/cancelled', params: { requestId: 900 } });
+    await waitFor(async () => (await sb.pendingApprovals()).length === 0);
+    const late = await sb.decideApproval(card, 'approve');
+    assert.strictEqual(late.status, 409);
+    assert.strictEqual(late.body.approval.state, 'withdrawn');
+    assert.strictEqual(fs.existsSync(sb.settingsFile), false);
+  } finally {
+    await mcp.close();
+    await sb.stopServer();
+  }
+});
+
 test('the panel hears about changed presets, teams, accounts and settings', async () => {
   const sb = await createSandbox();
   await sb.startServer();
