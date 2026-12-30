@@ -892,6 +892,17 @@ test('the guard comes before every script, and only guarded scripts are allowed'
   assert.ok(guardPage('<p>no script</p>').headers['Content-Security-Policy'].includes("script-src 'none'"));
 });
 
+test('plugins also start when git gave the panel Windows line endings', () => {
+  const dir = makeTempDir('a2a-plugin-crlf-');
+  const source = fs.readFileSync(path.join(ROOT, 'src', 'plugin-guard.js'), 'utf-8').replace(/\r?\n/g, '\r\n');
+  fs.writeFileSync(path.join(dir, 'plugin-guard.js'), source);
+  const { html, headers } = require(path.join(dir, 'plugin-guard.js')).guardPage('<script>\r\none()\r\n</script>');
+  const text = html.toString();
+  assert.ok(!text.includes('\r'));
+  const asTheBrowserReadsIt = text.replace(/\r\n?/g, '\n').match(/<script>([\s\S]*)<\/script>/)[1];
+  assert.ok(headers['Content-Security-Policy'].includes(`'sha256-${crypto.createHash('sha256').update(asTheBrowserReadsIt).digest('base64')}'`));
+});
+
 test('pages with links, frames, outside scripts or strange characters are refused', () => {
   for (const html of ['<a href="x">', '<A\nHREF=x>', '<link rel=preconnect href=//x>', '<iframe/srcdoc=x>', '<object data=x>', '<embed src=x>', '<base href=x>', '<area href=x>', '<frameset>', '<script src="https://x">', "<script async src='x'>".concat('</script>'), 'a\0b']) {
     const page = html.startsWith('<script src') ? `${html}</script>` : html;

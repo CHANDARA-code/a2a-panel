@@ -67,7 +67,7 @@ function guard(banned) {
   if (root.trustedTypes) root.trustedTypes.createPolicy('default', { createHTML: check });
 }
 
-const GUARD = `(${guard})(${JSON.stringify(BANNED_TAGS)});`;
+const GUARD = `(${guard})(${JSON.stringify(BANNED_TAGS)});`.replace(/\r\n?/g, '\n');
 
 function pageProblem(html) {
   if (html.includes('\0')) return 'index.html contains a character that is not allowed';
