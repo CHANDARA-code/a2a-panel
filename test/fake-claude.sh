@@ -1,4 +1,7 @@
 #!/bin/sh
+if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] || [ -f "$CLAUDE_CONFIG_DIR/.ends-at" ] || grep -qs login-ended "$CLAUDE_CONFIG_DIR/.claude-mode"; then
+  exec node "$(dirname "$0")/fake-claude.js" "$@"
+fi
 if [ -n "$FAKE_ARGS_FILE" ]; then
   {
     echo "ARGV: $*"

@@ -14,6 +14,7 @@ const DEFINITIONS = [
   { key: 'A2A_VERIFY_TIMEOUT_MS', group: 'limits', type: 'int', default: 600000, min: 0, unit: 'ms', label: 'Check command time limit', help: "Limit for the bridge's own run of a task's verification command. 0 turns it off." },
   { key: 'A2A_LOG_RETENTION_DAYS', group: 'limits', type: 'int', default: 14, min: 0, max: 3650, label: 'Keep task logs (days)', help: 'Task logs older than this are deleted when a new task starts. 0 keeps them forever.' },
   { key: 'A2A_MAX_SESSIONS', group: 'limits', type: 'int', default: 20, min: 1, max: 100, label: 'Open sessions', help: 'Refuses a new terminal session while this many are open.' },
+  { key: 'A2A_KEEP_SIGN_INS', group: 'limits', type: 'bool', default: true, label: 'Keep sign-ins alive', help: 'Checks every sign-in once a day while the panel runs. That renews Codex and Antigravity before they get too old, and finds sign-ins that ended.' },
   { key: 'A2A_UPDATE_CHECK', group: 'updates', type: 'bool', default: true, label: 'Check for updates', help: 'Asks the npm registry for a newer version at most every 6 hours and shows the Update button.' },
   { key: 'A2A_NPM_REGISTRY', group: 'updates', type: 'url', default: 'https://registry.npmjs.org', label: 'npm registry', help: 'Registry the update check asks.' },
   { key: 'A2A_NPM_BIN', group: 'updates', type: 'path', default: '', label: 'npm command', help: 'npm used to install an update. Empty uses the npm next to Node.js.' },
@@ -28,6 +29,7 @@ const DEFINITIONS = [
   { key: 'A2A_TELEGRAM_TERMINALS', group: 'telegram', type: 'bool', default: false, label: 'Control terminals from Telegram', help: 'Lets you open, read and type into sessions from Telegram. Needs an unlock code from an authenticator app. Whoever has your Telegram account and that code can run any command on your computers.' },
   { key: 'A2A_TELEGRAM_UNLOCK_MINUTES', group: 'telegram', type: 'int', default: 30, min: 1, max: 480, label: 'Lock terminals again after (minutes)', help: 'Terminal control locks when it was not used for this long.' },
   { key: 'A2A_TELEGRAM_NOTIFY_SESSIONS', group: 'telegram', type: 'bool', default: true, label: 'Tell me about sessions', help: 'A message when a session finishes, fails or waits for you.' },
+  { key: 'A2A_TELEGRAM_NOTIFY_ACCOUNTS', group: 'telegram', type: 'bool', default: true, label: 'Tell me about sign-ins', help: 'A message when a sign-in ends within 10 days or stopped working.' },
   { key: 'A2A_TELEGRAM_API', group: 'hidden', type: 'url', default: 'https://api.telegram.org', label: 'Telegram API', help: 'Telegram Bot API base URL.' }
 ];
 

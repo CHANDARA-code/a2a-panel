@@ -26,6 +26,22 @@ if (args[0] === 'debug' && args[1] === 'models') {
   process.exit(0);
 }
 
+if (args[0] === 'app-server') {
+  const authFile = path.join(configDir, 'auth.json');
+  const answerFile = path.join(configDir, '.renew-answer');
+  const answer = fs.existsSync(answerFile) ? fs.readFileSync(answerFile, 'utf-8') : 'renewed';
+  require('readline').createInterface({ input: process.stdin }).on('line', (line) => {
+    const { id, method, params } = JSON.parse(line);
+    if (method === 'initialize') console.log(JSON.stringify({ id, result: { userAgent: 'fake' } }));
+    if (method !== 'account/read' || !params.refreshToken || answer === 'silent') return;
+    if (answer === 'renewed') fs.writeFileSync(authFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(authFile, 'utf-8')), last_refresh: new Date().toISOString() }));
+    if (answer === 'rejected') process.stderr.write('ERROR codex_login::auth::manager: Failed to refresh token: Your access token could not be refreshed. Please log out and sign in again.\n');
+    if (answer === 'offline') process.stderr.write('ERROR codex_login::auth::manager: Failed to refresh token: error sending request\n');
+    console.log(JSON.stringify({ id, result: { account: answer === 'renewed' ? { type: 'chatgpt' } : null, requiresOpenaiAuth: true } }));
+  }).on('close', () => process.exit(0));
+  return;
+}
+
 if (args[0] === 'login' && args[1] === 'status') {
   process.stderr.write(fs.existsSync(marker) ? 'Logged in using ChatGPT\n' : 'Not logged in\n');
   process.exit(0);
@@ -61,7 +77,17 @@ if (args[0] === 'logout') {
 
 let stdinInput = '';
 if (!process.stdin.isTTY) {
-  stdinInput = fs.readFileSync(0, 'utf-8');
+  const chunk = Buffer.alloc(65536);
+  for (let size = 1; size;) {
+    try {
+      size = fs.readSync(0, chunk);
+      stdinInput += chunk.toString('utf-8', 0, size);
+    } catch (err) {
+      if (err.code === 'EOF') break;
+      if (err.code !== 'EAGAIN') throw err;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+  }
 }
 if (process.env.FAKE_ARGS_FILE && stdinInput) {
   fs.appendFileSync(process.env.FAKE_ARGS_FILE, `STDIN: ${stdinInput}\n`);

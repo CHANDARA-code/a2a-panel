@@ -712,6 +712,14 @@ function runsChanged() {
   trimMap(knownRuns, MAX_KNOWN_RUNS);
 }
 
+function accountNeedsSignIn({ id, label, yearToken, apiKey, status }, attention) {
+  const day = status.endsAt && new Date(status.endsAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+  const what = apiKey ? 'API key' : yearToken ? 'one-year token' : 'sign-in';
+  const next = apiKey ? 'Replace the key' : yearToken ? 'Save a new token' : 'Sign in again';
+  const name = `<b>${escapeHtml(label)}</b> (${escapeHtml(id)})`;
+  notify(attention === 'ending' ? `⏳ ${name}: the ${what} ends by ${day}. ${next} before that, in the panel under Accounts.` : `🔑 ${name}: the ${what} does not work anymore. ${next} in the panel under Accounts.`);
+}
+
 function sleep(ms, signal) {
   return new Promise((resolve) => {
     const timer = setTimeout(resolve, ms);
@@ -854,6 +862,7 @@ module.exports = {
   isActive,
   tasksChanged,
   runsChanged,
+  accountNeedsSignIn,
   sessionsChanged: (list) => sessions.changed(list),
   waitForUser,
   requeue,

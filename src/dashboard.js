@@ -484,6 +484,8 @@ function decorateAccount(acc) {
     signInGroup: undefined,
     sharesSignInWith: acc.sharesSignInWith || null,
     system: Boolean(acc.system),
+    attention: accounts.attentionOf(acc),
+    yearToken: acc.yearToken || null,
     usage: { tasks: u.tasks, total_tokens: u.total_tokens },
     budget: acc.budget || null,
     limits: acc.limits || null,
@@ -615,7 +617,7 @@ async function handleAccounts(req, res, method, pathname) {
     return true;
   }
 
-  const accountMatch = pathname.match(/^\/api\/accounts(?:\/([\w-]+)(?:\/(check|login|logout|models|api-key|duplicate))?)?$/);
+  const accountMatch = pathname.match(/^\/api\/accounts(?:\/([\w-]+)(?:\/(check|login|logout|models|api-key|duplicate|token))?)?$/);
   if (!accountMatch) return false;
   const [, id, action] = accountMatch;
 
@@ -664,6 +666,15 @@ async function handleAccounts(req, res, method, pathname) {
       const account = accounts.setApiKey(id, body);
       const checked = await accounts.checkAccount(account.id).catch(() => account);
       sendJson(res, 200, { account: decorateAccount(checked) });
+    });
+    return true;
+  }
+
+  if (id && action === 'token' && (method === 'PUT' || method === 'DELETE')) {
+    await run(async () => {
+      if (method === 'PUT') accounts.setYearToken(id, (await readJson(req)).token);
+      else accounts.removeYearToken(id);
+      sendJson(res, 200, { account: decorateAccount(await accounts.checkAccount(id)) });
     });
     return true;
   }
@@ -735,7 +746,7 @@ async function handleAccounts(req, res, method, pathname) {
         });
       });
       if (failure) return sendJson(res, 502, { error: `Sign-out failed: ${failure}` });
-      accounts.markSignedOut(id, 'Logged out');
+      accounts.markSignedOut(id, 'Logged out', { onPurpose: true });
       sendJson(res, 200, { account: decorateAccount(accounts.getAccount(id)) });
     });
     return true;

@@ -3,7 +3,7 @@ const fs = require('fs');
 const os = require('os');
 const { resolvePreferences } = require('./presets');
 const { MODEL_PATTERN, PROVIDERS, resolveBin, buildCommand, createParser, authFailurePattern, signInPromptPattern } = require('./providers');
-const { resolveAccount, accountEnv, markSignedOut } = require('./accounts');
+const { resolveAccount, accountEnv, markSignedOut, signInAdvice } = require('./accounts');
 const { claudeTools } = require('./api-services');
 const { snapshotWorkspace, describeChanges } = require('./workspace-changes');
 const {
@@ -780,7 +780,7 @@ function runAgyTask({ role, prompt, workspace, mode = 'accept-edits', effort = '
           taskRecord.error = `The API key of account ${resolvedAcc.id} was rejected (${detail}). Replace it in the panel (Accounts, Change key) or with "a2a-panel accounts key ${resolvedAcc.id}".`;
         } else {
           markSignedOut(resolvedAcc.id, 'Authentication failed during task');
-          taskRecord.error = `Account ${resolvedAcc.id} is not signed in (${detail}). Sign in again from the panel (Accounts) or with "a2a-panel accounts login ${resolvedAcc.id}".`;
+          taskRecord.error = `Account ${resolvedAcc.id} is not signed in (${detail}). ${signInAdvice(resolvedAcc)}`;
         }
       }
       logStream.write(`\n[A2A] Marked failed: ${taskRecord.error}\n`);

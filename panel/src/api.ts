@@ -103,6 +103,14 @@ export type ProviderId = "agy" | "claude" | "codex";
 
 export type AccountState = "signed-in" | "signed-out" | "unknown" | "error";
 
+export type AccountAttention = "ending" | "ended";
+
+export interface AccountYearToken {
+  savedAt: string;
+  endsAt: string;
+  last4: string;
+}
+
 export interface AccountStatus {
   state: AccountState;
   detail: string;
@@ -110,6 +118,7 @@ export interface AccountStatus {
   plan: string | null;
   checkedAt: string | null;
   warning: string | null;
+  endsAt?: string | null;
 }
 
 export interface AccountUsage {
@@ -219,6 +228,8 @@ export interface Account {
   identity?: AccountIdentity | null;
   apiKey?: AccountApiKey | null;
   sharesSignInWith?: string | null;
+  attention?: AccountAttention | null;
+  yearToken?: AccountYearToken | null;
 }
 
 export interface AccountApiKey {
@@ -904,6 +915,10 @@ export const api = {
     request<GatewayProbeResult>("/api/api-services/probe", { method: "POST", body: JSON.stringify(input) }),
   setApiKey: (id: string, input: Omit<ApiKeyInput, "service"> & { model?: string | null }) =>
     request<{ account: Account }>(`/api/accounts/${id}/api-key`, { method: "PUT", body: JSON.stringify(input) }).then((r) => r.account),
+  setYearToken: (id: string, token: string) =>
+    request<{ account: Account }>(`/api/accounts/${encodeURIComponent(id)}/token`, { method: "PUT", body: JSON.stringify({ token }) }).then((r) => r.account),
+  removeYearToken: (id: string) =>
+    request<{ account: Account }>(`/api/accounts/${encodeURIComponent(id)}/token`, { method: "DELETE" }).then((r) => r.account),
   createAccount: (input: { id: string; provider?: ProviderId; label?: string; model?: string | null; apiKey?: ApiKeyInput }) =>
     request<{ account: Account }>("/api/accounts", { method: "POST", body: JSON.stringify(input) }).then((r) => r.account),
   updateAccount: (id: string, input: { label?: string; model?: string | null }) =>

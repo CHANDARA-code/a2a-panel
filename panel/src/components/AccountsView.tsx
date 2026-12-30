@@ -5,7 +5,7 @@ import { ApiOutlined, CopyOutlined, DeleteOutlined, EditOutlined, KeyOutlined, L
 import { accountDisplayName, accountEmail, api } from "../api";
 import type { Account, LoginSession, Provider, ProviderId } from "../api";
 import { useServerEvent } from "../events";
-import { formatAgo, formatDateTime } from "../format";
+import { formatAgo, formatDateTime, formatEndingIn, formatShortDate } from "../format";
 import { SignInModal } from "./SignInModal";
 import { AccountAvatar, loadAccounts } from "./AccountAvatar";
 import { AvatarModal } from "./AvatarModal";
@@ -14,6 +14,7 @@ import { ProviderIcon } from "./ProviderIcon";
 import { ApiKeyModal } from "./ApiKeyModal";
 import type { ApiKeyModalMode } from "./ApiKeyModal";
 import { DuplicateAccountModal } from "./DuplicateAccountModal";
+import { YearTokenModal } from "./YearTokenModal";
 import { ServiceLogo } from "./ServiceLogo";
 
 interface AccountsViewProps {
@@ -79,8 +80,10 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
   const [checkingIds, setCheckingIds] = useState<Set<string>>(new Set());
   const [loggingOutIds, setLoggingOutIds] = useState<Set<string>>(new Set());
   const [deletingIds, setDeletingIds] = useState<Set<string>>(new Set());
+  const [removingTokenIds, setRemovingTokenIds] = useState<Set<string>>(new Set());
   const [avatarAccount, setAvatarAccount] = useState<Account | null>(null);
   const [duplicateAccount, setDuplicateAccount] = useState<Account | null>(null);
+  const [yearTokenAccount, setYearTokenAccount] = useState<Account | null>(null);
   const [apiKeyTarget, setApiKeyTarget] = useState<{ account: Account | null; mode?: ApiKeyModalMode } | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [pageByProvider, setPageByProvider] = useState<Record<ProviderId, number>>({ agy: 1, claude: 1, codex: 1 });
@@ -146,6 +149,16 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
       ),
     );
   }, [accounts, searchQuery]);
+
+  const endedAttention = useMemo(
+    () => accounts.filter((a) => !a.sharesSignInWith && a.attention === "ended"),
+    [accounts],
+  );
+
+  const endingAttention = useMemo(
+    () => accounts.filter((a) => !a.sharesSignInWith && a.attention === "ending"),
+    [accounts],
+  );
 
   const installedProviders = providers.filter((p) => p.installed);
 
@@ -389,6 +402,23 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
     }
   };
 
+  const handleRemoveYearToken = async (acc: Account) => {
+    setRemovingTokenIds((prev) => new Set(prev).add(acc.id));
+    try {
+      await api.removeYearToken(acc.id);
+      message.success(`Removed one-year token for ${accountDisplayName(acc)}`);
+      await refresh();
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : "Failed to remove one-year token");
+    } finally {
+      setRemovingTokenIds((prev) => {
+        const next = new Set(prev);
+        next.delete(acc.id);
+        return next;
+      });
+    }
+  };
+
   const openSignInFor = (acc: Account) => {
     setPendingNewAccount(null);
     setSignInAutoStart(false);
@@ -437,6 +467,41 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
     );
   };
 
+  const renderStatusExtras = (acc: Account) => {
+    const signedIn = acc.status?.state === "signed-in";
+    const endsAt = acc.status?.endsAt ?? null;
+    const endingTarget = endsAt ?? acc.yearToken?.endsAt ?? null;
+    const shortEndDate = signedIn && endsAt ? formatShortDate(endsAt) : "";
+    return (
+      <>
+        {acc.attention === "ending" ? (
+          endingTarget ? (
+            <Tooltip title={formatDateTime(endingTarget)}>
+              <Tag color="warning" style={{ marginInlineEnd: 0 }}>
+                {formatEndingIn(endingTarget)}
+              </Tag>
+            </Tooltip>
+          ) : (
+            <Tag color="warning" style={{ marginInlineEnd: 0 }}>
+              {formatEndingIn(null)}
+            </Tag>
+          )
+        ) : (
+          shortEndDate && (
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              Sign-in ends by {shortEndDate}
+            </Typography.Text>
+          )
+        )}
+        {acc.yearToken && (
+          <Tag style={{ marginInlineEnd: 0, maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis" }}>
+            One-year token · …{acc.yearToken.last4}
+          </Tag>
+        )}
+      </>
+    );
+  };
+
   const signInFromCard = (acc: Account, prov: Provider) => {
     const target = acc.sharesSignInWith ? accounts.find((a) => a.id === acc.sharesSignInWith) ?? acc : acc;
     if (!target.system) {
@@ -448,6 +513,36 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
       content: `This changes the sign-in ${prov.name} uses on this computer, also outside a2a-panel. To add another ${prov.name} account next to it, use Add account instead.`,
       okText: "Sign in",
       onOk: () => openSignInFor(target),
+    });
+  };
+
+  const triggerAttentionAction = (acc: Account) => {
+    if (acc.apiKey) {
+      setApiKeyTarget({ account: acc });
+      return;
+    }
+    if (acc.yearToken) {
+      setYearTokenAccount(acc);
+      return;
+    }
+    const prov = providers.find((p) => p.id === acc.provider) ?? {
+      id: acc.provider,
+      name: PROVIDER_DEFAULTS[acc.provider].name,
+      installed: true,
+      bin: PROVIDER_DEFAULTS[acc.provider].bin,
+      loginMethods: ["terminal"],
+      canLogout: false,
+    };
+    signInFromCard(acc, prov);
+  };
+
+  const confirmRemoveYearToken = (acc: Account) => {
+    modal.confirm({
+      title: `Remove one-year token for ${accountDisplayName(acc)}?`,
+      content: "This account will then need a normal sign-in.",
+      okText: "Remove",
+      okButtonProps: { danger: true },
+      onOk: () => handleRemoveYearToken(acc),
     });
   };
 
@@ -478,6 +573,10 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
   const cardActions = (acc: Account, prov: Provider) => {
     const signedIn = acc.status?.state === "signed-in";
     const isCopy = Boolean(acc.sharesSignInWith);
+    const hasYearToken = Boolean(acc.yearToken);
+    const isEnding = acc.attention === "ending";
+    const canManageYearToken = acc.provider === "claude" && !acc.system && !isCopy && !acc.apiKey;
+    const showSignInAgainVisible = !acc.apiKey && !hasYearToken && !isCopy && signedIn && isEnding;
     const actions = [];
     if (acc.apiKey) {
       actions.push(
@@ -485,10 +584,24 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
           Change key
         </Button>,
       );
+    } else if (hasYearToken) {
+      if (!isCopy && (!signedIn || isEnding)) {
+        actions.push(
+          <Button type="link" size="small" icon={<KeyOutlined />} key="year-token" onClick={() => setYearTokenAccount(acc)}>
+            New token
+          </Button>,
+        );
+      }
     } else if (!signedIn) {
       actions.push(
         <Button type="link" size="small" icon={<LoginOutlined />} key="login" onClick={() => signInFromCard(acc, prov)}>
           Sign in
+        </Button>,
+      );
+    } else if (showSignInAgainVisible) {
+      actions.push(
+        <Button type="link" size="small" icon={<LoginOutlined />} key="login" style={{ paddingInline: 0 }} onClick={() => signInFromCard(acc, prov)}>
+          Sign in again
         </Button>,
       );
     } else if (!acc.system && !isCopy && prov.canLogout) {
@@ -504,15 +617,25 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
       </Button>,
     );
     const items: MenuProps["items"] = [
-      ...(signedIn && !acc.apiKey ? [{ key: "signin", icon: <LoginOutlined />, label: "Sign in again" }] : []),
+      ...(signedIn && !acc.apiKey && !hasYearToken && !showSignInAgainVisible ? [{ key: "signin", icon: <LoginOutlined />, label: "Sign in again" }] : []),
+      ...(canManageYearToken
+        ? [{ key: "year-token", icon: <KeyOutlined />, label: hasYearToken ? "Replace one-year token…" : "Use a one-year token…" }]
+        : []),
+      ...(canManageYearToken && hasYearToken
+        ? [{ key: "remove-year-token", icon: <DeleteOutlined />, label: "Remove one-year token", danger: true }]
+        : []),
       { key: "picture", icon: <PictureOutlined />, label: "Change picture" },
       ...(!acc.system ? [{ key: "edit", icon: <EditOutlined />, label: "Edit name or model" }] : []),
-      ...(acc.system && signedIn && prov.canLogout ? [{ key: "logout", icon: <LogoutOutlined />, label: "Sign out…", danger: true }] : []),
+      ...((acc.system || showSignInAgainVisible) && signedIn && prov.canLogout && !acc.apiKey && !hasYearToken && !isCopy
+        ? [{ key: "logout", icon: <LogoutOutlined />, label: acc.system ? "Sign out…" : "Sign out", danger: true }]
+        : []),
       { key: "duplicate", icon: <CopyOutlined />, label: "Duplicate", disabled: acc.status?.state === "signed-out" },
       ...(!acc.system ? [{ type: "divider" as const }, { key: "delete", icon: <DeleteOutlined />, label: "Delete account", danger: true }] : []),
     ];
     const onMenuClick: MenuProps["onClick"] = ({ key }) => {
       if (key === "signin") signInFromCard(acc, prov);
+      if (key === "year-token") setYearTokenAccount(acc);
+      if (key === "remove-year-token") confirmRemoveYearToken(acc);
       if (key === "picture") setAvatarAccount(acc);
       if (key === "edit") handleOpenEdit(acc);
       if (key === "logout") confirmLogout(acc, prov);
@@ -521,10 +644,40 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
     };
     actions.push(
       <Dropdown key="more" trigger={["click"]} menu={{ items, onClick: onMenuClick }}>
-        <Button type="link" size="small" icon={<MoreOutlined />} aria-label={`More actions for ${accountDisplayName(acc)}`} loading={deletingIds.has(acc.id)} />
+        <Button
+          type="link"
+          size="small"
+          icon={<MoreOutlined />}
+          aria-label={`More actions for ${accountDisplayName(acc)}`}
+          loading={deletingIds.has(acc.id) || removingTokenIds.has(acc.id)}
+        />
       </Dropdown>,
     );
     return actions;
+  };
+
+  const renderAttentionLine = (prefix: string, list: Account[]) => {
+    const visible = list.slice(0, 5);
+    const remaining = list.length - visible.length;
+    return (
+      <div style={{ lineHeight: 1.6, overflowWrap: "anywhere" }}>
+        <span>{prefix}: </span>
+        {visible.map((acc, idx) => (
+          <span key={acc.id}>
+            {idx > 0 && ", "}
+            <Button
+              type="link"
+              size="small"
+              style={{ padding: 0, height: "auto", fontSize: "inherit", verticalAlign: "baseline" }}
+              onClick={() => triggerAttentionAction(acc)}
+            >
+              {accountDisplayName(acc)} ({acc.id})
+            </Button>
+          </span>
+        ))}
+        {remaining > 0 && <span> and {remaining} more</span>}
+      </div>
+    );
   };
 
   return (
@@ -562,6 +715,19 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
 
       {error && <Alert type="error" showIcon message={error} />}
       {loading && !error && <Skeleton active paragraph={{ rows: 6 }} />}
+
+      {!loading && (endedAttention.length > 0 || endingAttention.length > 0) && (
+        <Alert
+          type={endedAttention.length > 0 ? "error" : "warning"}
+          showIcon
+          title={
+            <Flex vertical gap={4}>
+              {endedAttention.length > 0 && renderAttentionLine("Sign in again", endedAttention)}
+              {endingAttention.length > 0 && renderAttentionLine("Ending soon", endingAttention)}
+            </Flex>
+          }
+        />
+      )}
 
       {!loading && PROVIDER_IDS.map((pId) => {
         const prov = providers.find((p) => p.id === pId) ?? {
@@ -615,7 +781,7 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
               <div
                 style={{
                   display: "grid",
-                  gridTemplateColumns: isMobile ? "1fr" : "repeat(auto-fill, minmax(340px, 1fr))",
+                  gridTemplateColumns: isMobile ? "minmax(0, 1fr)" : "repeat(auto-fill, minmax(340px, 1fr))",
                   gap: 16,
                 }}
               >
@@ -690,6 +856,7 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
 
                       <Flex align="center" gap={6} wrap>
                         {renderStatusTag(acc)}
+                        {renderStatusExtras(acc)}
                       </Flex>
 
                       {acc.status?.detail && acc.status.checkedAt && (
@@ -971,6 +1138,15 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
           const count = created.length;
           message.success(`Created ${count} ${count === 1 ? "copy" : "copies"}`);
           setDuplicateAccount(null);
+          await refresh();
+        }}
+      />
+
+      <YearTokenModal
+        account={yearTokenAccount}
+        onClose={() => setYearTokenAccount(null)}
+        onSaved={async () => {
+          setYearTokenAccount(null);
           await refresh();
         }}
       />

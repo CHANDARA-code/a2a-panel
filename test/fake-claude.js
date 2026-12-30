@@ -12,6 +12,7 @@ if (process.env.FAKE_ARGS_FILE) {
     `ARGV: ${args.join(' ')}`,
     `HOME: ${home}`,
     `CLAUDE_CONFIG_DIR: ${process.env.CLAUDE_CONFIG_DIR || ''}`,
+    `CLAUDE_CODE_OAUTH_TOKEN: ${process.env.CLAUDE_CODE_OAUTH_TOKEN || ''}`,
     `ANTHROPIC_API_KEY_SET: ${process.env.ANTHROPIC_API_KEY ? 'yes' : 'no'}`,
     `ANTHROPIC_AUTH_TOKEN_SET: ${process.env.ANTHROPIC_AUTH_TOKEN ? 'yes' : 'no'}`,
     `ANTHROPIC_BASE_URL: ${process.env.ANTHROPIC_BASE_URL || ''}`,
@@ -38,8 +39,12 @@ if (args[0] === '--help') {
   if (args[0] === 'auth' && args[1] === 'status') {
     const delay = Number(process.env.FAKE_CLAUDE_STATUS_DELAY || 0);
     if (delay > 0) await new Promise((r) => setTimeout(r, delay * 1000));
-    if (fs.existsSync(marker)) {
-      console.log('{"loggedIn":true,"authMethod":"claude.ai","email":"user@example.com","subscriptionType":"max"}');
+    if (process.env.CLAUDE_CODE_OAUTH_TOKEN) {
+      console.log('{"loggedIn":true,"authMethod":"oauth_token","loginExpiresAt":null}');
+    } else if (fs.existsSync(marker)) {
+      const endsFile = path.join(configDir, '.ends-at');
+      const loginExpiresAt = fs.existsSync(endsFile) ? fs.readFileSync(endsFile, 'utf-8') : undefined;
+      console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', email: 'user@example.com', subscriptionType: 'max', loginExpiresAt }));
     } else {
       console.log('{"loggedIn":false,"authMethod":"none"}');
     }
@@ -80,7 +85,7 @@ if (args[0] === '--help') {
 
   let stdinInput = '';
   if (!process.stdin.isTTY) {
-    stdinInput = fs.readFileSync(0, 'utf-8');
+    for await (const chunk of process.stdin) stdinInput += chunk;
   }
   if (process.env.FAKE_ARGS_FILE && stdinInput) {
     fs.appendFileSync(process.env.FAKE_ARGS_FILE, `STDIN: ${stdinInput}\n`);
@@ -139,6 +144,10 @@ if (args[0] === '--help') {
       break;
     case 'auth-expired':
       console.log('{"type":"result","subtype":"error","is_error":true,"result":"OAuth token has expired. Please run /login to sign in again.","error":"oauth token has expired"}');
+      process.exit(1);
+      break;
+    case 'login-ended':
+      console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result: 'Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again, or use `claude setup-token` and set CLAUDE_CODE_OAUTH_TOKEN.', session_id: 'claude-session-ended', usage: { input_tokens: 0, output_tokens: 0 } }));
       process.exit(1);
       break;
     case 'stubborn':

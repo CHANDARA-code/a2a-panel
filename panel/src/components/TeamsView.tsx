@@ -170,7 +170,7 @@ export function TeamsView({ isMobile, onOpenTask }: TeamsViewProps) {
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: isMobile ? "1fr" : "repeat(auto-fill, minmax(340px, 1fr))",
+            gridTemplateColumns: isMobile ? "minmax(0, 1fr)" : "repeat(auto-fill, minmax(340px, 1fr))",
             gap: 16,
           }}
         >

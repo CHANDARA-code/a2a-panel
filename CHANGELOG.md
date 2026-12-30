@@ -4,6 +4,18 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- **Keeping sign-ins alive**: while the panel runs, it checks each sign-in once a day. That renews Codex and Antigravity before they get too old. See [docs/accounts.md](https://github.com/CHANDARA-code/a2a-panel/blob/main/docs/accounts.md#keeping-sign-ins-alive).
+- The Accounts page shows when a Claude sign-in ends and warns 10 days before. A line at the top lists the sign-ins that end soon or stopped working, and Telegram sends one message for each.
+- **One-year token for Claude**: added Claude accounts can use the token from `claude setup-token`, so you sign in once a year (three dots on an account, or `a2a-panel accounts token`).
+- Settings: `A2A_KEEP_SIGN_INS`, `A2A_TELEGRAM_NOTIFY_ACCOUNTS`.
+
+### Fixed
+
+- An account no longer stays "Signed in" for weeks after its sign-in ended. A Claude task that fails because the sign-in reached its time limit now marks the account as signed out.
+- A Codex sign-in that OpenAI does not accept anymore is found by **Check**. Before, only a failed task showed it.
+
 ## [0.7.0-rc.1] - 2026-12-30
 
 ### Added

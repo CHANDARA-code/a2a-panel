@@ -75,6 +75,6 @@ What protects you:
 - Known kinds of keys and passwords are hidden before text is sent. This cannot catch everything, so do not print secrets in a session you watch from Telegram.
 - Lost your phone? Press **Lock now** or **Remove code** in the panel, and end the Telegram sessions you do not know.
 
-The bot token is kept in `settings.json` in the data folder (mode 0600) and is never sent back by the API. You can also set every option as an environment variable (`A2A_TELEGRAM_ENABLED`, `A2A_TELEGRAM_BOT_TOKEN`, `A2A_TELEGRAM_CHAT_ID`, `A2A_TELEGRAM_ALLOWED_USER_IDS`, `A2A_TELEGRAM_ALLOW_RUN`, `A2A_TELEGRAM_WORKSPACE`, `A2A_TELEGRAM_NOTIFY_TASKS`, `A2A_TELEGRAM_NOTIFY_RUNS`, `A2A_TELEGRAM_NOTIFY_SESSIONS`, `A2A_TELEGRAM_TERMINALS`, `A2A_TELEGRAM_UNLOCK_MINUTES`). The unlock key is in `remote-lock.json` (mode 0600).
+The bot token is kept in `settings.json` in the data folder (mode 0600) and is never sent back by the API. You can also set every option as an environment variable (`A2A_TELEGRAM_ENABLED`, `A2A_TELEGRAM_BOT_TOKEN`, `A2A_TELEGRAM_CHAT_ID`, `A2A_TELEGRAM_ALLOWED_USER_IDS`, `A2A_TELEGRAM_ALLOW_RUN`, `A2A_TELEGRAM_WORKSPACE`, `A2A_TELEGRAM_NOTIFY_TASKS`, `A2A_TELEGRAM_NOTIFY_RUNS`, `A2A_TELEGRAM_NOTIFY_SESSIONS`, `A2A_TELEGRAM_NOTIFY_ACCOUNTS`, `A2A_TELEGRAM_TERMINALS`, `A2A_TELEGRAM_UNLOCK_MINUTES`). The unlock key is in `remote-lock.json` (mode 0600).
 
 [Back to the README](../README.md)

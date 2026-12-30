@@ -53,6 +53,36 @@ Use the web panel's Accounts view or the CLI to sign into accounts:
 - **Codex (`codex`)**: Browser login opens the OAuth flow and listens on `http://localhost:1455` (one active browser login session allowed at a time due to the fixed port). Codex also supports device code authentication (`--device-auth`) where a URL (`https://auth.openai.com/codex/device`) and a one-time code (e.g. `ABCD-EFGH2`) are displayed.
 - **Antigravity (`agy`)**: the panel shows the Google sign-in link; after you sign in, the page shows a code that you paste into the panel. agy only offers this in a terminal, so a2a-panel runs it in a pseudo-terminal (`script`). A Terminal-window sign-in is available as a fallback, and `a2a-panel accounts login <id>` signs in from your own terminal.
 
+## Keeping sign-ins alive
+
+Every sign-in ends at some point. The rules come from Anthropic, OpenAI and Google, and a2a-panel cannot change them. While the panel runs, it checks each sign-in once a day (Settings, **Keep sign-ins alive**, or `A2A_KEEP_SIGN_INS=0` to turn it off).
+
+| Sign-in | How long it lasts | What a2a-panel does |
+|---|---|---|
+| **Claude Code** | Until a fixed date. Using it does not extend it. | Shows the date, warns 10 days before |
+| **Claude, one-year token** | One year | Shows the date, warns 10 days before |
+| **Codex** | Renews itself while you use it | Renews it when the last renewal is more than 5 days old, without running a task |
+| **Antigravity** | Google does not name a date for it. Google sign-ins in general can stop after 6 months without use. | Uses it once a day, which renews it |
+| **API keys** | Until the provider or you end them | Checks the key where the provider has a free check |
+
+- **When a sign-in ends soon or stopped working**, the Accounts page says so at the top, with a link to sign in again. With [Telegram](telegram.md) you also get one message per sign-in.
+- **The panel must be running** for this, for example with `a2a-panel autostart enable`. A computer that is off for months cannot renew anything.
+- **Without a connection** the last known state stays, and a2a-panel tries again an hour later.
+- From the command line, `a2a-panel accounts list` and `a2a-panel accounts check <id>` show the end date.
+
+### One-year token for Claude
+
+Use it to sign in to Claude only once a year. It uses the same plan and the same limits.
+
+1. In a terminal, run `claude setup-token` and approve it in the browser with the Claude account you want to use. The command prints the token.
+2. On the Accounts page, open the three dots on an added Claude account and choose **Use a one-year token**. Or run `a2a-panel accounts token <id>` and pipe the token in: `pbpaste | a2a-panel accounts token claude-2`.
+
+- The token is stored in `accounts/<id>/year-token`, readable only by you. It is never shown again, only its last 4 characters.
+- The end date counts one year from the moment you save it, so save the token right after you made it.
+- It works for accounts you added, not for the default sign-in. Copies of the account use it too.
+- Claude's Remote Control and claude.ai connectors do not work with it.
+- **Remove one-year token** deletes it from a2a-panel only. The token itself stays valid until its end, so do not share it.
+
 ## API key accounts
 
 Besides signing in, an account can use an API key from a model provider. It runs Claude Code or Codex against that provider, so tasks, teams, token usage and budgets work like any other account. Add one under Accounts, Add account, **Use an API key**: pick the service, paste the key, and a2a-panel fills in the base URL and suggested models from the provider's own setup guide and checks the key where the provider has a free check.
@@ -85,7 +115,7 @@ Account cards show the account's real name and email where the provider makes th
 |---|---|---|---|
 | Antigravity | Google profile | yes | Google profile photo |
 | Codex | from the sign-in token | yes (and plan) | none |
-| Claude | display name from the account's `.claude.json` | from `claude auth status` | none |
+| Claude | display name from the account's `.claude.json` | from `claude auth status` (not with a one-year token) | none |
 
 For Codex the name, email and plan are read locally from the id_token in that account's `auth.json`. For Claude the display name is read from `oauthAccount` in the account's own `.claude.json`, only when its email matches. For Antigravity the email is read from the stored sign-in (agy's keychain entry `gemini`, or its older token file; the newest one wins), and the name and photo come from one request to Google's user-info endpoint with that account's own access token, made after a status check; if the token has expired, the name saved earlier is kept. Tokens are never logged, stored elsewhere or returned by the API; only name, email, plan and the photo are saved. A picture you upload always takes precedence, and removing it shows the provider photo again.
 
