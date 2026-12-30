@@ -27,6 +27,23 @@ if (process.env.FAKE_SESSION_LOG) {
   fs.appendFileSync(process.env.FAKE_SESSION_LOG, `${JSON.stringify({ mode, argv, sessionId, env: { A2A_SESSION_ID: process.env.A2A_SESSION_ID || null, A2A_SESSION_NAME: process.env.A2A_SESSION_NAME || null, HOME: process.env.HOME || null, CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR || null, CODEX_HOME: process.env.CODEX_HOME || null } })}\n`);
 }
 
+const FOOTERS = {
+  claude: { manual: '⏸ manual mode on', acceptEdits: '⏵⏵ accept edits on', plan: '⏸ plan mode on', auto: '⏵⏵ auto mode on', bypassPermissions: '⏵⏵ bypass permissions on' },
+  agy: { auto: 'auto · Fake · high', plan: 'plan · Fake · high', manual: 'Fake · high', 'accept-edits': 'accept-edits · Fake · high' }
+};
+const startedFree = argv.includes('--dangerously-skip-permissions');
+const cycle = Object.keys(FOOTERS[mode] || {}).filter((name) => (name !== 'bypassPermissions' || startedFree));
+const offersAuto = () => !fs.existsSync(`${process.env.FAKE_SESSION_LOG}.no-auto`);
+let permissionMode = mode === 'claude' ? (startedFree ? 'bypassPermissions' : optionValue('--permission-mode')) : startedFree ? 'auto' : optionValue('--mode');
+if (permissionMode === 'default') permissionMode = 'manual';
+const showMode = () => cycle.length && process.stdout.write(`${mode === 'agy' ? '? for shortcuts        ' : '  '}${FOOTERS[mode][permissionMode]}${mode === 'claude' ? ' (shift+tab to cycle) · ← for agents   ◐ medium · /effort' : ''}\r\n`);
+
+function nextMode() {
+  const offered = cycle.filter((name) => name !== 'auto' || offersAuto());
+  permissionMode = offered[(offered.indexOf(permissionMode) + 1) % offered.length];
+  setTimeout(showMode, 30);
+}
+
 let hookChain = Promise.resolve();
 
 function runClaudeHook(event, payload) {
@@ -34,7 +51,7 @@ function runClaudeHook(event, payload) {
   if (!Array.isArray(groups) || !groups.length) return Promise.resolve();
   const cmd = groups[0] && groups[0].hooks && groups[0].hooks[0] && groups[0].hooks[0].command;
   if (!cmd) return Promise.resolve();
-  const body = JSON.stringify({ session_id: sessionId, ...payload });
+  const body = JSON.stringify({ session_id: sessionId, permission_mode: permissionMode === 'manual' ? 'default' : permissionMode, ...(optionValue('--effort') ? { effort: { level: optionValue('--effort') } } : {}), ...payload });
   hookChain = hookChain.then(() => new Promise((resolve) => {
     const child = spawn('/bin/sh', ['-c', cmd], { stdio: ['pipe', 'ignore', 'ignore'], env: process.env });
     child.on('error', () => resolve());
@@ -259,7 +276,17 @@ let inputStream = '';
 let inPaste = false;
 let buffer = '';
 
+let escapeTimer = null;
+
+function loneEscape() {
+  if (inputStream !== '\x1b') return;
+  inputStream = '';
+  processPlain('\x1b');
+}
+
 process.stdin.on('data', (chunk) => {
+  clearTimeout(escapeTimer);
+  escapeTimer = setTimeout(loneEscape, 60);
   inputStream += chunk;
   while (inputStream.length) {
     if (inPaste) {
@@ -297,7 +324,26 @@ process.stdin.on('data', (chunk) => {
   }
 });
 
+let menuChoice = process.env.FAKE_SESSION_LOG && fs.existsSync(`${process.env.FAKE_SESSION_LOG}.menu`) ? 1 : 0;
+if (menuChoice) process.stdout.write('Update available!\r\n❯ 1. Update now\r\n  2. Skip\r\nPress enter to continue\r\n');
+
+function answerMenu(text) {
+  if (text === '\x1b[B') menuChoice = 2;
+  const chosen = /^[12]$/.test(text) ? Number(text) : text === '\r' ? menuChoice : 0;
+  if (!chosen) return;
+  menuChoice = 0;
+  process.stdout.write(`\x1b[2J\x1b[Hchose ${chosen}\r\n❯ \r\n`);
+}
+
 function processPlain(text) {
+  if (text === '\x1b[Z' && cycle.length && !menuChoice && !pendingPermission) {
+    nextMode();
+    return;
+  }
+  if (menuChoice) {
+    answerMenu(text);
+    return;
+  }
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (ch === '\x03') {
@@ -314,6 +360,13 @@ function processPlain(text) {
     if (pendingPermission && (ch === 'n' || ch === 'N' || ch === '\x1b')) {
       clearPending();
       process.stdout.write('Denied\r\n');
+      if (mode === 'claude') runClaudeHook('Interrupt', {});
+      continue;
+    }
+    if (ch === '\x1b') {
+      if (!pendingTimer) continue;
+      clearPending();
+      process.stdout.write('Interrupted\r\n');
       if (mode === 'claude') runClaudeHook('Interrupt', {});
       continue;
     }
@@ -340,6 +393,7 @@ if (mode === 'claude') {
     process.stdout.write('Do you trust this folder?\r\n❯ 1. Yes\r\n  2. No\r\nEnter to confirm\r\n');
   } else {
     process.stdout.write('fake-claude ready\r\n');
+    showMode();
     runClaudeHook('SessionStart', {});
   }
 } else if (mode === 'codex') {
@@ -349,5 +403,6 @@ if (mode === 'claude') {
   process.stdout.write('\x1b[?2004h');
   if (process.env.FAKE_SESSION_SILENT_START !== '1') {
     process.stdout.write('fake-agy ready\r\n');
+    showMode();
   }
 }

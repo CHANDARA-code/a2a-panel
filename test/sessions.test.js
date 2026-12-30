@@ -17,6 +17,7 @@ const TOKEN = 's'.repeat(64);
 
 const { SessionTerminal, support, terminalTool, parseProgramStatus, cleanTyped, shellQuote } = require('../src/session-terminal');
 const { buildCommand, sessionEnv, HOST_TARGET, CONVERSATION_ID } = require('../src/session-agents');
+const { modeOnScreen } = require('../src/session-modes');
 const { resolveExecutable } = require('../src/platform');
 
 const cleanups = [];
@@ -380,7 +381,7 @@ test('parseProgramStatus, cleanTyped and shellQuote cover limits, control chars 
   assert.strictEqual(shellQuote(''), "''");
 });
 
-test('buildCommand and sessionEnv build local and SSH commands and clean environment', () => {
+test('buildCommand and sessionEnv build local and SSH commands and clean environment', async () => {
   const sandbox = createSandbox();
   const baseEnv = {
     PATH: process.env.PATH,
@@ -432,8 +433,27 @@ test('buildCommand and sessionEnv build local and SSH commands and clean environ
   assert.ok(agyPlan.includes('--mode'));
   assert.ok(agyPlan.includes('plan'));
   assert.ok(buildCommand({ id: 's_123456', name: 'ag', kind: 'agy', autonomy: 'auto' }).includes('--dangerously-skip-permissions'));
-  const agyAsk = buildCommand({ id: 's_123456', name: 'ag', kind: 'agy', autonomy: 'ask' });
-  assert.strictEqual(agyAsk[agyAsk.indexOf('--mode') + 1], 'accept-edits');
+  const modeOf = (kind, autonomy, flag) => {
+    const command = buildCommand({ id: 's_123456', name: 'ag', kind, autonomy, conversationId: 'conv-12345678' });
+    return command[command.indexOf(flag) + 1];
+  };
+  assert.deepStrictEqual(['ask', 'edits', 'plan', 'guarded'].map((autonomy) => modeOf('agy', autonomy, '--mode')), ['plan', 'accept-edits', 'plan', 'auto'], 'Antigravity cannot start in its manual mode, so the stricter plan mode is used');
+  assert.deepStrictEqual(['ask', 'edits', 'plan', 'guarded'].map((autonomy) => modeOf('claude', autonomy, '--permission-mode')), ['default', 'acceptEdits', 'plan', 'auto']);
+  assert.ok(buildCommand({ id: 's_123456', name: 'ag', kind: 'agy', autonomy: 'plan', effort: 'high' }).join(' ').includes('--effort high'));
+
+  const line = '─'.repeat(100);
+  const claude = (footer) => modeOnScreen('claude', `answer\n${line}\n❯ Try "fix typecheck errors"\n${line}\n  ${footer} · ← for agents            ◐ medium · /effort\n\n`, true);
+  assert.deepStrictEqual(['⏸ manual mode on · ? for shortcuts', '⏵⏵ accept edits on (shift+tab to cycle)', '⏸ plan mode on (shift+tab to cycle)', '⏵⏵ auto mode on (shift+tab to cycle)', '⏵⏵ bypass permissions on (shift+tab to cycle)', '? for shortcuts', 'esc to interrupt'].map(claude), ['ask', 'edits', 'plan', 'guarded', 'auto', 'ask', null]);
+  assert.strictEqual(modeOnScreen('claude', '⏵⏵ auto mode on\n⏸ plan mode on', false), 'plan', 'the footer is the lowest line');
+  const agy = (footer, startedFree = false) => modeOnScreen('agy', `> \n${line}\n? for shortcuts                    ${footer}\n`, startedFree);
+  assert.deepStrictEqual(['auto · Gemini Helium · high', 'plan · Gemini Helium · high', 'Gemini Helium · high', 'accept-edits · Gemini Helium · high', 'Working'].map((footer) => agy(footer)), ['guarded', 'plan', 'ask', 'edits', null]);
+  assert.strictEqual(agy('auto · Gemini Helium · high', true), 'auto');
+  assert.deepStrictEqual([modeOnScreen('agy', '', false), modeOnScreen('codex', 'plan · x · high', false)], [null, null]);
+
+  const again = new SessionTerminal({ cols: 80, rows: 10, restore: '❯ 1. Yes\r\n  2. No\r\nEnter to confirm\r\n  ⏸ plan mode on\r\n' });
+  assert.match(await again.text(10), /plan mode on/);
+  assert.strictEqual(await again.text(10, { own: true }), '', 'what an earlier start left on the screen is not its state now');
+  assert.strictEqual(await again.showsChoice(), false);
 
   const sshShell = buildCommand({ kind: 'shell', host: 'box', target: 'dev@box.local', workspace: '~' });
   assert.strictEqual(sshShell[0], 'ssh');
@@ -985,6 +1005,20 @@ test('Teamwork: idle queueing, sender label, answer, 3-step limit, circle check,
   const { session: s3 } = await conn.request('create', { kind: 'claude', name: 'agent-3', workspace: sandbox.workspace, autonomy: 'ask', source: 'panel' });
   const { session: s4 } = await conn.request('create', { kind: 'claude', name: 'agent-4', workspace: sandbox.workspace, autonomy: 'ask', source: 'panel' });
   const { session: s5 } = await conn.request('create', { kind: 'claude', name: 'agent-5', workspace: sandbox.workspace, autonomy: 'ask', source: 'panel' });
+  assert.strictEqual(s5.state, 'starting');
+  for (const autonomy of ['plan', 'ask']) {
+    assert.strictEqual((await conn.request('mode', { id: s5.id, autonomy, source: 'panel' })).session.autonomy, autonomy, 'a change right after the start waits until the session is ready');
+  }
+
+  const reported = async (payload) => {
+    await conn.request('report', { id: s5.id, event: 'PostToolUse', payload });
+    const { autonomy, effort } = (await conn.request('list')).sessions.find(({ id }) => id === s5.id);
+    return [autonomy, effort];
+  };
+  assert.deepStrictEqual(await reported({ permission_mode: 'bypassPermissions' }), ['ask', null], 'a session that was not started without questions cannot claim it');
+  assert.deepStrictEqual(await reported({ permission_mode: 'acceptEdits', effort: { level: 'max' } }), ['edits', 'max']);
+  assert.deepStrictEqual(await reported({ permission_mode: 'constructor', effort: 'huge' }), ['edits', 'max']);
+  assert.deepStrictEqual(await reported({ permission_mode: 'default', effort: 'low' }), ['ask', 'low']);
   const { session: sh } = await conn.request('create', { kind: 'shell', name: 'team-shell', workspace: sandbox.workspace, source: 'panel' });
 
   await Promise.all([s1, s2, s3, s4, s5].map((s) => waitIdle(s.id)));
@@ -1309,6 +1343,8 @@ test('HTTP API contract, SSE stream, /api/events live updates, and panel restart
   }, stoppedCtrl);
   assert.deepStrictEqual(stoppedStreamEvents.map((e) => e.ev), ['snapshot', 'end']);
 
+  const modeRes = await fetch(`${s2.base}/api/sessions/${session.id}/mode`, { method: 'POST', headers: authedHeaders(), body: JSON.stringify({ autonomy: 'plan' }) });
+  assert.match((await modeRes.json()).error, /A terminal has no modes/);
   const resumeRes = await fetch(`${s2.base}/api/sessions/${session.id}/resume`, { method: 'POST', headers: authedHeaders(), body: '{}' });
   assert.strictEqual(resumeRes.status, 200);
   assert.strictEqual((await resumeRes.json()).session.state, 'idle');
@@ -1399,10 +1435,23 @@ test('CLI: every subcommand of a2a-panel session, including inside a session and
   const insideAutoBlocked = await runCli(['session', 'new', 'claude', 'no-auto', '--autonomy', 'auto'], insideEnv, sandbox.workspace);
   assert.strictEqual(insideAutoBlocked.code, 1);
 
+  for (const freer of ['edits', 'guarded']) {
+    const blocked = await runCli(['session', 'new', 'claude', 'no-freer', '--autonomy', freer], insideEnv, sandbox.workspace);
+    assert.deepStrictEqual([blocked.code, blocked.stderr.includes(`cannot start one with "${freer}"`)], [1, true], blocked.stderr);
+  }
+
   await waitFor(async () => {
     const r = await runCli(['session', 'read', 'cli-c2'], sandbox.env, sandbox.workspace);
     return r.stdout.includes('idle');
   }, 8000);
+
+  const mode = (args, env = sandbox.env) => runCli(['session', 'mode', 'cli-c2', ...args], env, sandbox.workspace);
+  assert.match((await mode([])).stdout, /mode: Manual\n/);
+  assert.match((await mode(['edits'])).stdout, /mode: Accept edits\n/);
+  assert.match((await mode(['--effort', 'low'])).stdout, /mode: Accept edits, effort low\n/);
+  assert.match((await mode(['everything'])).stderr, /Choose one of these modes: ask \(Manual\)/);
+  assert.match((await mode(['auto'], insideEnv)).stderr, /Only the user can change this/);
+  await waitFor(async () => (await runCli(['session', 'read', 'cli-c2'], sandbox.env, sandbox.workspace)).stdout.includes('idle'), 8000);
 
   const insideSend = await runCli(['session', 'send', 'cli-c2', 'from cli inside'], insideEnv, sandbox.workspace);
   assert.strictEqual(insideSend.code, 0);

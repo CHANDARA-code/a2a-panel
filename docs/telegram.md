@@ -25,15 +25,21 @@ The bot only listens to that one chat, ignores other people and other bots, and 
 | `/cancel <task or run id>` | Stop a task or a team run |
 | `/usage` | Tokens per account today, with budget use |
 | `/do <text>` or any text | A message for your team leader |
+| `/app` | Opens the [control page](mini-app.md), once it is set up |
 
 You also get a message when a task finishes (with a Log button), when a team plan is ready (with Build and Cancel), and when a team run ends. Tasks that belong to a team run are reported once, with the run, so six parallel agents don't send six messages.
 
-**Your team leader listens too.** Claude Code (after `a2a-panel init`) and any other MCP client that runs `a2a-panel mcp`, Antigravity included, get two tools:
+**Your team leader listens too.** Claude Code (after `a2a-panel init`) and any other MCP client that runs `a2a-panel mcp`, Antigravity included, get three tools:
 
 - `a2a_notify_user(text, choices)` sends you a message; `choices` adds up to six answer buttons.
 - `a2a_wait_for_user(timeout_seconds)` waits for your next message, `/do` text or button tap and returns it.
+- `a2a_request_approval(title, details, risk)` asks you to approve or reject one risky step, with buttons, and waits for the decision.
 
-Tell your leader, for example: "When you finish a step or need a decision, message me with a2a_notify_user and wait for my answer with a2a_wait_for_user." Messages sent while no leader is waiting are kept (up to 50) until one asks. Both tools talk to the running server, so the server must be running (`a2a-panel server start` or start at login).
+Tell your leader, for example: "When you finish a step or need a decision, message me with a2a_notify_user and wait for my answer with a2a_wait_for_user." Messages sent while no leader is waiting are kept (up to 50) until one asks. All three talk to the running server, so the server must be running (`a2a-panel server start` or start at login).
+
+## Control page
+
+The [mini app](mini-app.md) opens inside Telegram and shows your agents, logs, requests that wait for you and your terminal sessions. It needs a Cloudflare tunnel and is off until you turn it on.
 
 ## Terminal sessions
 
@@ -54,7 +60,7 @@ Then send `/unlock 123456` with the current code to your bot. The bot deletes th
 | `/sessions` | Lists the sessions and shows which ones wait for you. Works while locked |
 | `/new claude api ~/code/api` | Starts a session. The types are `shell`, `claude`, `codex` and `agy` |
 | `/new shell logs @build-box` | Starts it on the SSH computer `build-box` |
-| `/new claude api plan account=claude-2` | `plan`, `ask` or `auto`, and a certain account |
+| `/new claude api plan account=claude-2` | A mode (`plan`, `ask`, `edits`, `guarded` or `auto`, see [sessions.md](sessions.md#start-one)), and a certain account |
 | Text in the topic of a session | Goes to that session |
 | `/use api` | Without topics: your messages go to that session. `/use off` stops that |
 | `/screen` | The live screen with buttons for Enter, Esc, arrows, Tab, Ctrl-C, 1, 2, 3, y and n. It follows the session for 2 minutes after your last tap |
@@ -75,6 +81,6 @@ What protects you:
 - Known kinds of keys and passwords are hidden before text is sent. This cannot catch everything, so do not print secrets in a session you watch from Telegram.
 - Lost your phone? Press **Lock now** or **Remove code** in the panel, and end the Telegram sessions you do not know.
 
-The bot token is kept in `settings.json` in the data folder (mode 0600) and is never sent back by the API. You can also set every option as an environment variable (`A2A_TELEGRAM_ENABLED`, `A2A_TELEGRAM_BOT_TOKEN`, `A2A_TELEGRAM_CHAT_ID`, `A2A_TELEGRAM_ALLOWED_USER_IDS`, `A2A_TELEGRAM_ALLOW_RUN`, `A2A_TELEGRAM_WORKSPACE`, `A2A_TELEGRAM_NOTIFY_TASKS`, `A2A_TELEGRAM_NOTIFY_RUNS`, `A2A_TELEGRAM_NOTIFY_SESSIONS`, `A2A_TELEGRAM_TERMINALS`, `A2A_TELEGRAM_UNLOCK_MINUTES`). The unlock key is in `remote-lock.json` (mode 0600).
+The bot token is kept in `settings.json` in the data folder (mode 0600) and is never sent back by the API. You can also set every option as an environment variable (`A2A_TELEGRAM_ENABLED`, `A2A_TELEGRAM_BOT_TOKEN`, `A2A_TELEGRAM_CHAT_ID`, `A2A_TELEGRAM_ALLOWED_USER_IDS`, `A2A_TELEGRAM_ALLOW_RUN`, `A2A_TELEGRAM_WORKSPACE`, `A2A_TELEGRAM_NOTIFY_TASKS`, `A2A_TELEGRAM_NOTIFY_RUNS`, `A2A_TELEGRAM_NOTIFY_SESSIONS`, `A2A_TELEGRAM_NOTIFY_ACCOUNTS`, `A2A_TELEGRAM_TERMINALS`, `A2A_TELEGRAM_UNLOCK_MINUTES`). The unlock key is in `remote-lock.json` (mode 0600).
 
 [Back to the README](../README.md)

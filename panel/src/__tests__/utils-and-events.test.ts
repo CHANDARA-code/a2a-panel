@@ -6,6 +6,8 @@ import {
   formatDateTime,
   formatDuration,
   formatDurationUntil,
+  formatEndingIn,
+  formatShortDate,
   formatUptime,
 } from "../format";
 import { readRoles, setRoles, stripFrontmatter } from "../frontmatter";
@@ -44,6 +46,27 @@ describe("format helpers", () => {
     expect(formatDurationUntil(new Date(Date.now() + 5 * 60_000 + 500).toISOString())).toBe("5m");
     expect(formatDurationUntil(new Date(Date.now() + 3 * 3600_000 + 15 * 60_000 + 500).toISOString())).toBe("3h 15m");
     expect(formatDurationUntil(new Date(Date.now() + 49 * 3600_000 + 500).toISOString())).toBe("2d 1h");
+  });
+
+  it("formats short dates and ending countdown labels with fake system time", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-06-15T12:00:00.000Z"));
+      expect(formatShortDate(null)).toBe("");
+      expect(formatShortDate("invalid")).toBe("");
+      expect(formatShortDate("2027-01-23T12:00:00.000Z")).toBe("23 Jan 2027");
+
+      expect(formatEndingIn(null)).toBe("Ending soon");
+      expect(formatEndingIn("invalid")).toBe("Ending soon");
+      expect(formatEndingIn("2026-06-16T11:59:59.000Z")).toBe("Ends today");
+      expect(formatEndingIn("2026-06-15T10:00:00.000Z")).toBe("Ends today");
+      expect(formatEndingIn("2026-06-16T12:00:00.000Z")).toBe("Ends in 1 day");
+      expect(formatEndingIn("2026-06-17T11:59:59.000Z")).toBe("Ends in 1 day");
+      expect(formatEndingIn("2026-06-17T12:00:00.000Z")).toBe("Ends in 2 days");
+      expect(formatEndingIn("2026-06-22T12:00:00.000Z")).toBe("Ends in 7 days");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -230,6 +253,38 @@ describe("api.probeApiService", () => {
       expect.objectContaining({
         method: "POST",
         body: JSON.stringify({ service: "ollama", baseUrl: "http://127.0.0.1:11434" }),
+      }),
+    );
+  });
+
+  it("sends PUT and DELETE requests for setYearToken and removeYearToken", async () => {
+    const mockAccount = { id: "claude-2", provider: "claude" };
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ account: mockAccount }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { api } = await import("../api");
+    const saved = await api.setYearToken("claude-2", "sk-ant-oat01-test1234");
+    expect(saved).toEqual(mockAccount);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/accounts/claude-2/token",
+      expect.objectContaining({
+        method: "PUT",
+        body: JSON.stringify({ token: "sk-ant-oat01-test1234" }),
+      }),
+    );
+
+    const removed = await api.removeYearToken("claude-2");
+    expect(removed).toEqual(mockAccount);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/accounts/claude-2/token",
+      expect.objectContaining({
+        method: "DELETE",
       }),
     );
   });

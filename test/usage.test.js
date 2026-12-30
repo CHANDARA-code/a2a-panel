@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const ROOT = path.join(__dirname, '..');
+const usage = require('../src/usage');
 const TOKEN = 'c'.repeat(64);
 const FAKE_EXT = process.platform === 'win32' ? '.cmd' : '.sh';
 const FAKE_AGY = path.join(__dirname, `fake-agy${FAKE_EXT}`);
@@ -181,13 +182,13 @@ test('Claude quota windows stored with labels, percent and ISO reset', async () 
   assert(fiveHour);
   assert.strictEqual(fiveHour.label, '5-hour');
   assert.strictEqual(fiveHour.usedPercent, 22);
-  assert.strictEqual(fiveHour.resetsAt, new Date(1793278800 * 1000).toISOString());
+  assert.strictEqual(fiveHour.resetsAt, new Date(4102444800 * 1000).toISOString());
 
   const sevenDay = acc.limits.windows.find((w) => w.name === 'seven_day');
   assert(sevenDay);
   assert.strictEqual(sevenDay.label, '7-day');
   assert.strictEqual(sevenDay.usedPercent, 26);
-  assert.strictEqual(sevenDay.resetsAt, new Date(1793520000 * 1000).toISOString());
+  assert.strictEqual(sevenDay.resetsAt, new Date(4102531200 * 1000).toISOString());
 
   const usageFile = path.join(main.logsDir, 'usage.jsonl');
   const usageLines = fs.readFileSync(usageFile, 'utf-8').trim().split('\n');
@@ -335,6 +336,92 @@ test('Antigravity exhaustion marks account limited', async () => {
   assert.strictEqual(acc.limits.status, 'limited');
   assert(Array.isArray(acc.limits.windows));
   assert.strictEqual(acc.limits.windows.length, 0);
+  const resetsInMs = Date.parse(acc.limits.resetsAt) - Date.now();
+  assert(resetsInMs > 55 * 60000 && resetsInMs <= 60 * 60000, `read the reset time from the message: ${acc.limits.resetsAt}`);
+  assert.strictEqual(acc.limits.validUntil, acc.limits.resetsAt);
+});
+
+async function runTask(account, extra = {}) {
+  const res = await fetch(`${main.base}/api/tasks`, { method: 'POST', headers: authed(), body: JSON.stringify({ role: 'web-engineer', prompt: 'work', workspace: main.workspace, account, ...extra }) });
+  assert.strictEqual(res.status, 202);
+  const { taskId } = await res.json();
+  return waitFor(async () => {
+    const { task } = await (await fetch(`${main.base}/api/tasks/${taskId}`, { headers: authed() })).json();
+    return task && task.status !== 'running' ? task : null;
+  });
+}
+
+const limitsOf = async (id) => (await (await fetch(`${main.base}/api/accounts`, { headers: authed() })).json()).accounts.find((a) => a.id === id).limits;
+
+test('the next successful task clears "limited", a failed one does not', async () => {
+  const modeFile = path.join(main.accountsDir, 'claude-limit-acc', 'claude', '.claude-mode');
+  assert.strictEqual((await limitsOf('claude-limit-acc')).status, 'limited');
+
+  fs.writeFileSync(modeFile, 'error');
+  assert.strictEqual((await runTask('claude-limit-acc')).status, 'failed');
+  assert.strictEqual((await limitsOf('claude-limit-acc')).status, 'limited');
+
+  fs.writeFileSync(modeFile, 'stream');
+  assert.strictEqual((await runTask('claude-limit-acc')).status, 'completed');
+  await waitFor(async () => (await limitsOf('claude-limit-acc')) === null);
+});
+
+test('a success only clears a limit that was there before the task started', () => {
+  const limited = { checkedAt: '2026-12-30T10:00:00.000Z', status: 'limited', detail: 'quota', windows: [] };
+  const done = (startedAt, status = 'completed') => ({ startedAt, status });
+  assert.strictEqual(usage.limitsAfterSuccess(limited, done('2026-12-30T10:00:01.000Z')).status, 'ok');
+  assert.strictEqual(usage.limitsAfterSuccess(limited, done('2026-12-30T09:59:59.000Z')), null);
+  assert.strictEqual(usage.limitsAfterSuccess(limited, done('2026-12-30T10:00:01.000Z', 'cancelled')), null);
+  assert.strictEqual(usage.limitsAfterSuccess({ ...limited, status: 'ok' }, done('2026-12-30T10:00:01.000Z')), null);
+  assert.strictEqual(usage.limitsAfterSuccess(null, done('2026-12-30T10:00:01.000Z')), null);
+});
+
+test('a Claude warning is not a limit, and a completed task was not refused', () => {
+  const status = (info, task) => usage.parseClaudeQuota({ status: info }, { status: task }).status;
+  assert.strictEqual(status('allowed_warning', 'completed'), 'ok');
+  assert.strictEqual(status('allowed_warning', 'failed'), 'ok');
+  assert.strictEqual(status('rejected', 'completed'), 'ok');
+  assert.strictEqual(status('rejected', 'failed'), 'limited');
+});
+
+test('limits stay valid until their reset time, or 7 days when none is known', () => {
+  const checkedAt = '2026-12-01T10:00:00.000Z';
+  const week = '2026-12-08T10:00:00.000Z';
+  const fiveHour = { name: 'five_hour', label: '5-hour', usedPercent: 100, resetsAt: '2026-12-01T13:00:00.000Z' };
+  const sevenDay = { name: 'seven_day', label: '7-day', usedPercent: 40, resetsAt: '2026-12-05T10:00:00.000Z' };
+  const view = (limits) => usage.limitsView({ checkedAt, status: 'limited', detail: null, windows: [], ...limits });
+
+  assert.strictEqual(usage.limitsView(null), null);
+  assert.strictEqual(usage.limitsView({ checkedAt, status: 'ok', detail: null, windows: [] }), null, 'nothing to show');
+  assert.strictEqual(view({}).validUntil, week);
+  assert.strictEqual(view({ resetsAt: '2026-12-01T11:00:00.000Z' }).validUntil, '2026-12-01T11:00:00.000Z');
+  assert.strictEqual(view({ windows: [fiveHour, sevenDay] }).validUntil, fiveHour.resetsAt, 'only the full window blocks');
+  assert.strictEqual(view({ windows: [fiveHour, { ...sevenDay, usedPercent: 100 }] }).validUntil, sevenDay.resetsAt, 'both full: the later one counts');
+  assert.strictEqual(view({ windows: [{ ...fiveHour, usedPercent: 97 }, sevenDay] }).validUntil, fiveHour.resetsAt, 'none full: the highest one counts');
+  assert.strictEqual(view({ windows: [{ ...fiveHour, resetsAt: null }] }).windows[0].validUntil, week);
+});
+
+test('reset times are read from "resets in" messages', () => {
+  const now = Date.parse('2026-12-30T10:00:00.000Z');
+  assert.strictEqual(usage.resetTimeIn('quota reached, resets in 1h', now), '2026-12-30T11:00:00.000Z');
+  assert.strictEqual(usage.resetTimeIn('Resets in 2d3h4m5s.', now), '2027-01-01T13:04:05.000Z');
+  assert.strictEqual(usage.resetTimeIn('reset in 4 hours, 30 minutes', now), '2026-12-30T14:30:00.000Z');
+  assert.strictEqual(usage.resetTimeIn('resets in 99999 days', now), null);
+  assert.strictEqual(usage.resetTimeIn('resets in a while', now), null);
+  assert.strictEqual(usage.resetTimeIn('no quota left', now), null);
+});
+
+test('limits are described with their age, and old ones are named as out of date', () => {
+  const at = (day, hour) => new Date(2026, 11, day, hour, 5);
+  const limits = {
+    checkedAt: at(10, 9).toISOString(), status: 'limited', detail: 'quota',
+    windows: [{ label: '5-hour', usedPercent: 100, resetsAt: at(10, 13).toISOString() }, { label: '7-day', usedPercent: 40, resetsAt: at(15, 8).toISOString() }]
+  };
+  assert.deepStrictEqual(usage.describeLimits(limits, at(10, 10)), ['LIMITED: quota', '5-hour 100% (resets 13:05)', '7-day 40% (resets Dec 15 08:05)', 'checked 09:05']);
+  assert.deepStrictEqual(usage.describeLimits(limits, at(11, 10)), ['an earlier limit is out of date, try this account again', '5-hour out of date (was 100%)', '7-day 40% (resets Dec 15 08:05)', 'checked Dec 10 09:05']);
+  assert.deepStrictEqual(usage.describeLimits({ ...limits, windows: [], detail: null, resetsAt: at(10, 12).toISOString() }, at(10, 10)), ['LIMITED (resets 12:05)', 'checked 09:05']);
+  assert.deepStrictEqual(usage.describeLimits({ ...limits, status: 'ok', windows: [] }), []);
+  assert.deepStrictEqual(usage.describeLimits(null), []);
 });
 
 test('/api/usage/accounts returns zero-filled byDay, today/last7d, byRole, byModel with cost and validates days', async () => {
@@ -702,7 +789,7 @@ test('CLI usage per account and accounts budget', () => {
   });
   assert(usageOut.includes('By account (14 days:'));
   assert(usageOut.includes('claude-quota-acc'));
-  assert(usageOut.includes('quota:   5-hour: 22%'));
+  assert.match(usageOut, /quota: {3}5-hour 22% \(resets \w{3} \d+ \d\d:\d\d\) · 7-day 26% \(resets \w{3} \d+ \d\d:\d\d\) · checked \d\d:\d\d/);
   assert(usageOut.includes('budget:'));
 
   const clearOut = execFileSync(process.execPath, [cliBin, 'accounts', 'budget', 'claude-quota-acc', '--clear'], {

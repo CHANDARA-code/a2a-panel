@@ -390,7 +390,9 @@ describe("SessionsView", () => {
 
     const dialog = await screen.findByRole("dialog", { name: "New session" });
     expect(within(dialog).getByLabelText("Account")).toBeInTheDocument();
-    expect(within(dialog).getByText("Ask me first")).toBeInTheDocument();
+    const modes = () => within(within(dialog).getByRole("radiogroup", { name: "Mode" })).getAllByRole("radio");
+    expect(within(dialog).getByRole("radio", { name: /^Manual/ })).toBeChecked();
+    expect(modes()).toHaveLength(5);
 
     await user.click(within(dialog).getByRole("button", { name: "Start session" }));
     expect(await within(dialog).findByText("Enter the folder path.")).toBeInTheDocument();
@@ -400,10 +402,13 @@ describe("SessionsView", () => {
 
     expect(within(dialog).queryByText(/Antigravity edits files without asking/)).not.toBeInTheDocument();
     await user.click(within(dialog).getByText("Antigravity"));
-    expect(await within(dialog).findByText(/Antigravity edits files without asking/)).toBeInTheDocument();
+    expect(await within(dialog).findByRole("radio", { name: /^Accept edits/ })).toBeChecked();
+    expect(modes()).toHaveLength(4);
     await user.click(within(dialog).getByText("Claude Code"));
 
-    await user.click(within(dialog).getByText("Do it without asking"));
+    await user.click(await within(dialog).findByRole("radio", { name: /^Everything without asking/ }));
+    fireEvent.mouseDown(within(dialog).getByLabelText("Effort"));
+    await user.click(await screen.findByTitle("Extra high"));
     expect(
       await within(dialog).findByText("This agent can edit files and run commands without asking for your approval first."),
     ).toBeInTheDocument();
@@ -428,6 +433,7 @@ describe("SessionsView", () => {
         host: "build-box",
         goal: "Repair payment webhook",
         autonomy: "auto",
+        effort: "xhigh",
         prompt: "Please inspect webhook.ts",
       }),
     );

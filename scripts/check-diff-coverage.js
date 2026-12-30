@@ -114,6 +114,14 @@ function isProductionSource(relPath) {
   ) {
     return true;
   }
+  if (
+    relPath.startsWith('panel/miniapp/src/') &&
+    /\.(ts|tsx)$/.test(relPath) &&
+    !relPath.startsWith('panel/miniapp/src/__tests__/') &&
+    relPath !== 'panel/miniapp/src/main.tsx'
+  ) {
+    return true;
+  }
   if (relPath.startsWith('desktop/src/') && relPath.endsWith('.rs') && relPath !== 'desktop/src/main.rs') {
     return true;
   }

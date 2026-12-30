@@ -79,13 +79,26 @@ Leader plans are untrusted text: a leader model reads repository content that co
 
 `src/vendor/xterm` contains unmodified builds of `@xterm/headless` 6.0.0 and `@xterm/addon-serialize` 0.14.0 (MIT), so installing a2a-panel still downloads no dependencies.
 
+## Telegram mini app and Cloudflare tunnel
+
+- Off by default. The tunnel never leads to the panel itself, because the panel hands its token to every page it serves. It leads to a second listener on `127.0.0.1` (port 5189) that knows only the few routes of the mini app. Accounts, settings, keys, files and the panel token cannot be reached through it.
+- Opening the page needs launch data signed by Telegram for your bot (HMAC-SHA256, at most 15 minutes old) from an allowed user id. The page then gets a random session token that is kept only in memory: 2 hours without use, 12 hours at most, ended by a restart. An id you remove from the list is out at once.
+- Requests with another `Host` or `Origin` are refused. The page runs under a strict Content-Security-Policy and can only be framed by Telegram.
+- Limits: 64 requests at once, 6 per session, 120 per minute per session, 10 sign-ins per minute per address, 64 KB per request.
+- Everything that starts, stops or types something needs an approval. Only a message to your team leader is delivered at once, as in the chat. What will be done is stored when the request is made and shown on the card; approving takes no new input and counts only for the card that was shown. Permissions are checked again when you approve. After a restart nothing runs twice.
+- `session-audit.jsonl` records each request and decision with person, time and place, without prompt text.
+- The tunnel token is passed to `cloudflared` in an environment variable, not on the command line, and is never returned by the API. `cloudflared` does not get the rest of your environment.
+- Cloudflare ends the encryption on its servers and could read what passes through the tunnel. Known kinds of secrets are hidden first, but this cannot catch all of them.
+- Whoever holds your unlocked phone can use the page. Terminal sessions also need the unlock code.
+- `a2a_request_approval` relies on the agent asking. It does not stop an agent that never asks, so it does not replace `plan` mode.
+
 ## The local HTTP server
 
 - It listens on `127.0.0.1` only and rejects requests whose `Host` header is not local.
 - It sends no CORS headers.
 - Every non-GET request needs the token in the `token` file in the data folder (mode 0600, created on first start).
 - The server refuses to start on any address except loopback (`127.0.0.1`, `localhost`, `::1`).
-- Do not forward the port to a network or the internet.
+- Do not forward the port to a network or the internet. The mini app uses its own listener, see above.
 
 ### In Docker
 

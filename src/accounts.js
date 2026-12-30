@@ -11,6 +11,12 @@ const RESERVED_IDS = new Set(['agy', 'claude', 'codex', 'none', 'default', 'syst
 const ACCOUNT_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,47}$/;
 const AUTO_LABEL = /^(Antigravity|Claude|Claude Code|Codex) account \d+$/;
 const MAX_COPIES = 10;
+const YEAR_TOKEN_PATTERN = /^sk-ant-oat\d{2}-[\w-]{20,}$/;
+const YEAR_MS = 365 * 24 * 60 * 60 * 1000;
+const ENDING_SOON_MS = 10 * 24 * 60 * 60 * 1000;
+const LOCK_WAIT_MS = 3000;
+const LOCK_STALE_MS = 15000;
+const UNCHECKED = { state: 'unknown', detail: 'Not checked yet', email: null, plan: null, checkedAt: null, warning: null };
 
 class AccountError extends Error {
   constructor(message, code = 400) {
@@ -44,14 +50,7 @@ const SYSTEM_ACCOUNTS_TEMPLATE = {
     model: null,
     createdAt: null,
     signedInHere: true,
-    status: {
-      state: 'unknown',
-      detail: 'Not checked yet',
-      email: null,
-      plan: null,
-      checkedAt: null,
-      warning: null
-    },
+    status: { ...UNCHECKED },
     limits: null,
     budget: null
   },
@@ -63,14 +62,7 @@ const SYSTEM_ACCOUNTS_TEMPLATE = {
     model: null,
     createdAt: null,
     signedInHere: true,
-    status: {
-      state: 'unknown',
-      detail: 'Not checked yet',
-      email: null,
-      plan: null,
-      checkedAt: null,
-      warning: null
-    },
+    status: { ...UNCHECKED },
     limits: null,
     budget: null
   },
@@ -82,14 +74,7 @@ const SYSTEM_ACCOUNTS_TEMPLATE = {
     model: null,
     createdAt: null,
     signedInHere: true,
-    status: {
-      state: 'unknown',
-      detail: 'Not checked yet',
-      email: null,
-      plan: null,
-      checkedAt: null,
-      warning: null
-    },
+    status: { ...UNCHECKED },
     limits: null,
     budget: null
   }
@@ -134,6 +119,43 @@ function writeStore(store) {
   replaceFile(temp, file);
 }
 
+let lockDepth = 0;
+
+function takeStoreLock() {
+  const file = `${accountsFile()}.lock`;
+  const end = Date.now() + LOCK_WAIT_MS;
+  while (Date.now() < end) {
+    try {
+      fs.closeSync(fs.openSync(file, 'wx', 0o600));
+      return file;
+    } catch (err) {
+      try {
+        if (err.code === 'ENOENT') {
+          fs.mkdirSync(getAccountsDir(), { recursive: true, mode: 0o700 });
+          continue;
+        }
+        if (err.code !== 'EEXIST' && !isWindows) return null;
+        if (Date.now() - fs.statSync(file).mtimeMs > LOCK_STALE_MS) fs.rmSync(file, { force: true });
+      } catch (retry) {}
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+  }
+  return null;
+}
+
+function locked(change) {
+  return (...args) => {
+    const file = lockDepth === 0 ? takeStoreLock() : null;
+    lockDepth += 1;
+    try {
+      return change(...args);
+    } finally {
+      lockDepth -= 1;
+      if (file) fs.rmSync(file, { force: true });
+    }
+  };
+}
+
 function getSystemAccount(id, store = readStoreForSystem()) {
   if (!SYSTEM_ACCOUNTS_TEMPLATE[id]) return null;
   const base = { ...SYSTEM_ACCOUNTS_TEMPLATE[id] };
@@ -175,8 +197,8 @@ function accountView(record, store, copies) {
     return { ...record, status: { ...record.status, state: 'signed-out', detail: `The original account "${record.sharesSignInWith}" does not exist anymore` }, avatarUrl: getAvatarUrl(record.id, false) };
   }
   const original = originalView(stored, store, copies);
-  const { status, limits, budget, identity, signedInHere, signInGroup } = original;
-  return { ...record, status, limits, budget, identity, signedInHere, signInGroup, avatarUrl: getAvatarUrl(record.id, false) || original.avatarUrl };
+  const { status, limits, budget, identity, signedInHere, signInGroup, yearToken } = original;
+  return { ...record, status, limits, budget, identity, signedInHere, signInGroup, yearToken, avatarUrl: getAvatarUrl(record.id, false) || original.avatarUrl };
 }
 
 function listAccounts() {
@@ -196,8 +218,20 @@ function signInAccount(account) {
 }
 
 function requireOwnSignIn(account) {
-  if (!account.sharesSignInWith) return;
-  throw new AccountError(`"${account.id}" is a copy and uses the sign-in of "${account.sharesSignInWith}". Sign in or out there.`, 409);
+  if (account.sharesSignInWith) throw new AccountError(`"${account.id}" is a copy and uses the sign-in of "${account.sharesSignInWith}". Sign in or out there.`, 409);
+  if (account.yearToken) throw new AccountError(`"${account.id}" uses a one-year token. Replace or remove the token instead.`, 409);
+}
+
+function attentionOf({ status }) {
+  if (status.state === 'signed-out') return status.lostAt ? 'ended' : null;
+  return status.state === 'signed-in' && status.endsAt && Date.parse(status.endsAt) - Date.now() < ENDING_SOON_MS ? 'ending' : null;
+}
+
+function signInAdvice(account) {
+  const { id, yearToken } = signInAccount(account);
+  return yearToken
+    ? `Save a new one-year token in the panel (Accounts) or with "a2a-panel accounts token ${id}".`
+    : `Sign in again from the panel (Accounts) or with "a2a-panel accounts login ${id}".`;
 }
 
 function accountFolder(account) {
@@ -377,6 +411,7 @@ function accountEnv(target, baseEnv = process.env) {
     if (!key) throw new AccountError(`Account "${account.id}" has no API key saved`, 400);
     apiServices.taskEnv(account, key, env);
   }
+  if (account.yearToken) env.CLAUDE_CODE_OAUTH_TOKEN = readYearToken(account);
   if (!account.system) {
     const changed = Object.keys(env).filter((name) => env[name] !== baseEnv[name] && name !== 'A2A_ACCOUNT_VARS');
     env.A2A_ACCOUNT_VARS = [...new Set([...String(baseEnv.A2A_ACCOUNT_VARS || '').split(',').filter(Boolean), ...changed])].join(',');
@@ -411,6 +446,54 @@ function readApiKey(account) {
   } catch (err) {
     return '';
   }
+}
+
+const yearTokenFile = (account) => path.join(getAccountsDir(), account.id, 'year-token');
+
+function readYearToken(account) {
+  try {
+    return fs.readFileSync(yearTokenFile(account), 'utf-8').trim();
+  } catch (err) {
+    throw new AccountError(`The one-year token of account "${account.id}" is missing. Save it again.`, 400);
+  }
+}
+
+function savePrivateFile(file, content) {
+  const temp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(temp, `${content}\n`, { mode: 0o600 });
+  replaceFile(temp, file);
+  fs.chmodSync(file, 0o600);
+}
+
+const changeYearToken = locked((id, change) => {
+  if (SYSTEM_ACCOUNTS_TEMPLATE[id]) throw new AccountError('A default sign-in cannot use a one-year token. Add a Claude account and save the token there.', 400);
+  const store = readStore();
+  const account = store.accounts.find((a) => a.id === id);
+  if (!account) throw new AccountError(`Account "${id}" not found`, 404);
+  if (account.sharesSignInWith) requireOwnSignIn(account);
+  if (account.provider !== 'claude' || account.apiKey) throw new AccountError('Only Claude accounts without an API key can use a one-year token', 400);
+  change(account);
+  account.status = { ...UNCHECKED };
+  writeStore(store);
+  return getAccount(id);
+});
+
+function setYearToken(id, token) {
+  const value = typeof token === 'string' ? token.replace(/\s+/g, '') : '';
+  if (!YEAR_TOKEN_PATTERN.test(value)) throw new AccountError('This is not a one-year Claude token. It starts with "sk-ant-oat01-" and comes from "claude setup-token".', 400);
+  return changeYearToken(id, (account) => {
+    fs.mkdirSync(path.dirname(yearTokenFile(account)), { recursive: true, mode: 0o700 });
+    savePrivateFile(yearTokenFile(account), value);
+    account.yearToken = { savedAt: new Date().toISOString(), endsAt: new Date(Date.now() + YEAR_MS).toISOString(), last4: value.slice(-4) };
+    account.signedInHere = true;
+  });
+}
+
+function removeYearToken(id) {
+  return changeYearToken(id, (account) => {
+    fs.rmSync(yearTokenFile(account), { force: true });
+    delete account.yearToken;
+  });
 }
 
 const API_KEY_PATTERN = /^[\x21-\x7e]{8,1024}$/;
@@ -484,12 +567,7 @@ function applyApiKey(record, { service: serviceId, key, baseUrl, fastModel }, { 
 function writeApiFiles(record, key) {
   const dir = path.join(getAccountsDir(), record.id);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (key) {
-    const temp = `${apiKeyFile(record)}.${process.pid}.tmp`;
-    fs.writeFileSync(temp, key + '\n', { mode: 0o600 });
-    replaceFile(temp, apiKeyFile(record));
-    fs.chmodSync(apiKeyFile(record), 0o600);
-  }
+  if (key) savePrivateFile(apiKeyFile(record), key);
   const config = apiServices.codexConfig(record);
   if (record.provider === 'codex') {
     const home = accountFolder(record);
@@ -500,7 +578,7 @@ function writeApiFiles(record, key) {
   }
 }
 
-function setApiKey(id, { key, baseUrl, fastModel, model } = {}) {
+const setApiKey = locked((id, { key, baseUrl, fastModel, model } = {}) => {
   if (SYSTEM_ACCOUNTS_TEMPLATE[id]) throw new AccountError('A default sign-in cannot use an API key', 400);
   const store = readStore();
   const account = store.accounts.find((a) => a.id === id);
@@ -509,11 +587,11 @@ function setApiKey(id, { key, baseUrl, fastModel, model } = {}) {
   if (model !== undefined) account.model = validModel(model);
   const { key: saved } = applyApiKey(account, { service: account.apiKey.service, key, baseUrl, fastModel }, { requireKey: false });
   writeApiFiles(account, saved);
-  if (saved) account.status = { state: 'unknown', detail: 'Not checked yet', email: null, plan: null, checkedAt: null, warning: null };
+  if (saved) account.status = { ...UNCHECKED };
   writeStore(store);
   forgetModels(id);
   return account;
-}
+});
 
 function resolveAccount(id) {
   if (id === undefined || id === null || id === '') {
@@ -549,20 +627,13 @@ function newRecord({ id, provider, label, model }) {
     model,
     createdAt: new Date().toISOString(),
     signedInHere: false,
-    status: {
-      state: 'unknown',
-      detail: 'Not checked yet',
-      email: null,
-      plan: null,
-      checkedAt: null,
-      warning: null
-    },
+    status: { ...UNCHECKED },
     limits: null,
     budget: null
   };
 }
 
-function createAccount({ id, provider, label, model, apiKey }) {
+const createAccount = locked(({ id, provider, label, model, apiKey }) => {
   if (!ACCOUNT_ID_PATTERN.test(id)) {
     throw new AccountError('Invalid account id', 400);
   }
@@ -597,9 +668,9 @@ function createAccount({ id, provider, label, model, apiKey }) {
   store.accounts.push(record);
   writeStore(store);
   return record;
-}
+});
 
-function duplicateAccount(id, { count = 1, model } = {}) {
+const duplicateAccount = locked((id, { count = 1, model } = {}) => {
   if (!Number.isInteger(count) || count < 1 || count > MAX_COPIES) throw new AccountError(`count must be a whole number from 1 to ${MAX_COPIES}`, 400);
   const source = getAccount(id);
   if (!source) throw new AccountError(`Account "${id}" not found`, 404);
@@ -630,9 +701,9 @@ function duplicateAccount(id, { count = 1, model } = {}) {
   store.accounts.splice(last === -1 ? store.accounts.length : last + 1, 0, ...records);
   writeStore(store);
   return records.map((record) => getAccount(record.id));
-}
+});
 
-function updateAccount(id, { label, model }) {
+const updateAccount = locked((id, { label, model }) => {
   if (SYSTEM_ACCOUNTS_TEMPLATE[id]) {
     throw new AccountError('Cannot modify system account', 400);
   }
@@ -654,7 +725,7 @@ function updateAccount(id, { label, model }) {
   }
   writeStore(store);
   return getAccount(id);
-}
+});
 
 function unlinkLinksAndRemoveDir(dir) {
   if (!fs.existsSync(dir)) return;
@@ -669,6 +740,12 @@ function unlinkLinksAndRemoveDir(dir) {
     }
   }
 }
+
+const removeRecord = locked((id) => {
+  const store = readStore();
+  store.accounts = store.accounts.filter((a) => a.id !== id);
+  writeStore(store);
+});
 
 function deleteAccount(id) {
   if (SYSTEM_ACCOUNTS_TEMPLATE[id]) {
@@ -705,13 +782,12 @@ function deleteAccount(id) {
       if (fs.existsSync(f)) fs.unlinkSync(f);
     } catch (err) {}
   }
-  store.accounts.splice(index, 1);
-  writeStore(store);
+  removeRecord(id);
   forgetModels(id);
   invalidateAvatarCache(id);
 }
 
-function saveAccount({ signInGroup, ...account }) {
+const saveAccount = locked(({ signInGroup, ...account }) => {
   const store = readStore();
   if (account.system) {
     store.systemStatus[account.id] = account.status;
@@ -729,7 +805,7 @@ function saveAccount({ signInGroup, ...account }) {
     store.accounts[index] = account;
   }
   writeStore(store);
-}
+});
 
 const AVATAR_EXTENSIONS = ['png', 'jpg', 'webp'];
 const AVATAR_MIME_TYPES = {
@@ -863,7 +939,7 @@ function saveProfilePicture(id, buf, ext) {
   invalidateAvatarCache(id);
 }
 
-function saveIdentity(id, identity) {
+const saveIdentity = locked((id, identity) => {
   const store = readStore();
   if (SYSTEM_ACCOUNTS_TEMPLATE[id]) {
     store.systemIdentities[id] = identity;
@@ -873,7 +949,7 @@ function saveIdentity(id, identity) {
     account.identity = identity;
   }
   writeStore(store);
-}
+});
 
 function deleteAvatar(id) {
   const account = getAccount(id);
@@ -892,7 +968,7 @@ function deleteAvatar(id) {
   return getAccount(id);
 }
 
-function setAccountBudget(id, budget) {
+const setAccountBudget = locked((id, budget) => {
   const account = signInAccount(getAccount(id));
   if (!account) {
     throw new AccountError(`Account "${id}" not found`, 404);
@@ -917,27 +993,35 @@ function setAccountBudget(id, budget) {
   }
   saveAccount(account);
   return getAccount(id);
-}
+});
 
-function updateAccountLimits(id, limits) {
+const updateAccountLimits = locked((id, limits) => {
   const account = signInAccount(getAccount(id));
   if (!account) return null;
   account.limits = limits;
   saveAccount(account);
   return getAccount(id);
+});
+
+function codexHome(account) {
+  return account.system ? (process.env.CODEX_HOME || path.join(getRealHome(), '.codex')) : accountFolder(account);
 }
 
 function credentialStamp(account) {
-  if (account.provider !== 'codex') return null;
-  const home = account.system ? (process.env.CODEX_HOME || path.join(getRealHome(), '.codex')) : accountFolder(account);
+  if (account.provider !== 'codex' && !account.yearToken) return null;
   try {
-    return fs.statSync(path.join(home, 'auth.json')).mtimeMs;
+    return fs.statSync(account.yearToken ? yearTokenFile(account) : path.join(codexHome(account), 'auth.json')).mtimeMs;
   } catch (err) {
     return null;
   }
 }
 
-function markSignedOut(id, detail = 'Not signed in') {
+function lostSince(before, { state, rejected }) {
+  if (state !== 'signed-out') return null;
+  return before.lostAt || (rejected || before.state === 'signed-in' ? new Date().toISOString() : null);
+}
+
+const markSignedOut = locked((id, detail = 'Not signed in', { onPurpose = false } = {}) => {
   try {
     const account = signInAccount(getAccount(id));
     if (!account) return;
@@ -946,13 +1030,14 @@ function markSignedOut(id, detail = 'Not signed in') {
       state: 'signed-out',
       detail,
       checkedAt: new Date().toISOString(),
-      rejectedStamp: credentialStamp(account)
+      rejectedStamp: credentialStamp(account),
+      lostAt: onPurpose ? null : lostSince(account.status, { state: 'signed-out', rejected: true })
     };
     saveAccount(account);
   } catch (err) {}
-}
+});
 
-function saveStatus(id, status) {
+const saveStatus = locked((id, status) => {
   const store = readStore();
   if (SYSTEM_ACCOUNTS_TEMPLATE[id]) {
     store.systemStatus[id] = status;
@@ -963,7 +1048,7 @@ function saveStatus(id, status) {
   }
   writeStore(store);
   return getAccount(id);
-}
+});
 
 const MODELS_TTL_MS = 10 * 60 * 1000;
 const MODELS_CACHE_MAX = 128;
@@ -1062,44 +1147,73 @@ function runWithCheckLimit(fn) {
 async function checkApiAccount(account) {
   const result = await apiServices.checkKey(account, readApiKey(account));
   const status = { state: result.state, detail: result.detail, email: null, plan: null, checkedAt: new Date().toISOString(), warning: null };
+  status.lostAt = lostSince(account.status, status);
   return saveStatus(account.id, status) || { ...account, status };
 }
 
-function checkAccountNow(id) {
-  const apiAccount = getAccount(id);
-  if (apiAccount && apiAccount.apiKey) return checkApiAccount(apiAccount);
-  return new Promise((resolve, reject) => {
-    const account = getAccount(id);
-    if (!account) {
-      return reject(new AccountError(`Account "${id}" not found`, 404));
+function yearTokenStatus({ yearToken }, parsed) {
+  if (parsed.state !== 'signed-in') return parsed;
+  const ended = Date.parse(yearToken.endsAt) <= Date.now();
+  return {
+    ...parsed,
+    state: ended ? 'signed-out' : 'signed-in',
+    detail: ended ? 'The one-year token reached its end date. Save a new one.' : 'One-year token saved. The first task proves it.',
+    endsAt: yearToken.endsAt,
+    rejected: ended
+  };
+}
+
+async function checkAccountNow(id) {
+  const account = getAccount(id);
+  if (!account) throw new AccountError(`Account "${id}" not found`, 404);
+  if (account.apiKey) return checkApiAccount(account);
+  if (account.provider === 'codex') {
+    const { renewCodexSignIn } = require('./codex-renew');
+    const renewal = await renewCodexSignIn({ codexHome: codexHome(account), env: accountEnv(account), lockFile: path.join(getAccountsDir(), `.renew-${id}`) });
+    if (renewal === 'rejected') {
+      markSignedOut(id, 'OpenAI does not accept this sign-in anymore. Sign in again.');
+      return getAccount(id) || account;
     }
+  }
+  return checkSignIn(id);
+}
+
+function checkSignIn(id) {
+  return new Promise((resolve) => {
+    const account = getAccount(id);
+    if (!account) throw new AccountError(`Account "${id}" not found`, 404);
     const { bin, args } = statusCommand(account.provider);
     const env = accountEnv(account);
-    const rejectedStamp = account.status && account.status.rejectedStamp;
+    const before = account.status;
+    const { rejectedStamp } = before;
 
     execFileCommand(bin, args, { env, timeout: 30000, maxBuffer: 1024 * 1024 }, (err, stdout, stderr) => {
       const exitCode = err ? (typeof err.code === 'number' ? err.code : 1) : 0;
-      const parsed = parseStatus(account.provider, {
+      const answer = parseStatus(account.provider, {
         exitCode,
         stdout: stdout || '',
         stderr: stderr || ''
       });
+      const parsed = account.yearToken ? yearTokenStatus(account, answer) : answer;
       account.status = {
         state: parsed.state,
         detail: parsed.detail,
         email: parsed.email || null,
         plan: parsed.plan || null,
         checkedAt: new Date().toISOString(),
-        warning: null
+        warning: null,
+        endsAt: parsed.endsAt || null
       };
       if (account.status.state === 'signed-in' && rejectedStamp != null && credentialStamp(account) === rejectedStamp) {
         account.status = {
           ...account.status,
           state: 'signed-out',
-          detail: 'Codex rejected the stored sign-in when a task ran. Sign in again.',
+          detail: account.yearToken ? 'Claude rejected the one-year token when a task ran. Save a new one.' : 'Codex rejected the stored sign-in when a task ran. Sign in again.',
           rejectedStamp
         };
       }
+      account.status.lostAt = lostSince(before, { ...parsed, state: account.status.state });
+      account.status.noticed = before.noticed;
       if (!account.system && account.status.state === 'signed-in' && !account.signedInHere) {
         account.status.warning = 'Reports signed in although it was never signed in from a2a-panel, so it may be using your default sign-in.';
       }
@@ -1148,6 +1262,11 @@ module.exports = {
   accountOverrides,
   withoutAccount,
   checkAccount,
+  attentionOf,
+  signInAdvice,
+  setYearToken,
+  removeYearToken,
+  saveStatus,
   markSignedOut,
   ensureAgyHome,
   accountFolder,

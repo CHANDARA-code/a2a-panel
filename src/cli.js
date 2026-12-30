@@ -62,6 +62,7 @@ const HELP_SECTIONS = [
       ['a2a-panel accounts budget <id>', 'Set or clear a token budget (--period, --tokens)'],
       ['a2a-panel accounts login <id>', 'Sign in to an account in this terminal'],
       ['a2a-panel accounts check <id>', 'Check account sign-in status'],
+      ['a2a-panel accounts token <id>', 'Save a one-year Claude token (--remove)'],
       ['a2a-panel accounts logout <id>', 'Sign out of an account (Claude Code, Codex)'],
       ['a2a-panel accounts delete <id>', 'Delete an account and its isolated profile']
     ]
@@ -1218,6 +1219,14 @@ async function handleTasks() {
   console.log(lines.join('\n'));
 }
 
+async function readStdin() {
+  let text = '';
+  for await (const chunk of process.stdin) text += chunk;
+  return text.trim();
+}
+
+const endText = ({ status }) => (status.state === 'signed-in' && status.endsAt ? ` (ends by ${status.endsAt.slice(0, 10)})` : '');
+
 async function handleAccounts(args) {
   const [sub = 'list', id] = args;
   const confirmDefault = (account, action) => {
@@ -1238,7 +1247,7 @@ async function handleAccounts(args) {
         if (a.status.state === 'signed-in') coloredState = `\x1b[32m${a.status.state}\x1b[0m`;
         else if (a.status.state === 'signed-out') coloredState = `\x1b[31m${a.status.state}\x1b[0m`;
         else if (a.status.state === 'error') coloredState = `\x1b[31m${a.status.state}\x1b[0m`;
-        console.log(`${a.id.padEnd(16)} ${pName.padEnd(14)} ${coloredState.padEnd(23)} ${a.label.slice(0, 24).padEnd(25)} ${a.status.detail || ''}`);
+        console.log(`${a.id.padEnd(16)} ${pName.padEnd(14)} ${coloredState.padEnd(23)} ${a.label.slice(0, 24).padEnd(25)} ${a.status.detail || ''}${endText(a)}`);
       }
       console.log('-------------------------------------------------------------------------------------------------\n');
       return;
@@ -1277,7 +1286,7 @@ async function handleAccounts(args) {
       if (sub === 'key' || options.service) {
         const apiServices = require('./api-services');
         const svc = options.service ? apiServices.getService(options.service) : null;
-        const key = process.stdin.isTTY ? (process.env.A2A_API_KEY || '') : fs.readFileSync(0, 'utf-8').trim();
+        const key = process.stdin.isTTY ? (process.env.A2A_API_KEY || '') : await readStdin();
         if (!key && sub === 'add' && !(svc && svc.keyOptional)) {
           throw new Error('Pipe the API key in (printf %s "$KEY" | a2a-panel accounts add ...) or set A2A_API_KEY');
         }
@@ -1356,8 +1365,9 @@ async function handleAccounts(args) {
     if (sub === 'check') {
       if (!id) throw new Error('Usage: a2a-panel accounts check <id>');
       const checked = await accounts.checkAccount(id);
-      console.log(`\nAccount "${id}": ${checked.status.state} - ${checked.status.detail}`);
+      console.log(`\nAccount "${id}": ${checked.status.state} - ${checked.status.detail}${endText(checked)}`);
       if (checked.status.warning) console.log(`Warning: ${checked.status.warning}`);
+      if (accounts.attentionOf(checked)) console.log(accounts.signInAdvice(checked));
       console.log();
       return;
     }
@@ -1375,8 +1385,16 @@ async function handleAccounts(args) {
       const bin = providers.resolveBin(account.provider);
       const env = accounts.accountEnv(account);
       execFileSyncCommand(bin, cmdArgs, { env, stdio: 'inherit' });
-      accounts.markSignedOut(id, 'Logged out');
+      accounts.markSignedOut(id, 'Logged out', { onPurpose: true });
       console.log(`Signed out account "${id}".`);
+      return;
+    }
+    if (sub === 'token') {
+      if (!id) throw new Error('Usage: a2a-panel accounts token <id> [--remove] (token from "claude setup-token", on stdin or in CLAUDE_CODE_OAUTH_TOKEN)');
+      if (args.includes('--remove')) accounts.removeYearToken(id);
+      else accounts.setYearToken(id, process.stdin.isTTY ? process.env.CLAUDE_CODE_OAUTH_TOKEN : await readStdin());
+      const checked = await accounts.checkAccount(id);
+      console.log(`${args.includes('--remove') ? 'Removed the one-year token of' : 'Saved the one-year token of'} "${id}": ${checked.status.detail}${endText(checked)}`);
       return;
     }
     if (sub === 'duplicate') {
@@ -1392,7 +1410,7 @@ async function handleAccounts(args) {
       console.log(`Deleted account "${id}".`);
       return;
     }
-    throw new Error(`Unknown accounts command "${sub}". Use list, add, duplicate, login, check, logout or delete.`);
+    throw new Error(`Unknown accounts command "${sub}". Use list, add, duplicate, login, token, check, logout or delete.`);
   } catch (err) {
     console.error(`Error: ${err.message}`);
     process.exit(1);
@@ -1617,7 +1635,7 @@ function handleUsage(args = []) {
       console.log(`  ${role.padEnd(26)} ${String(info.tasks).padStart(4)} task(s)  ${fmt(info.total_tokens)} tokens`);
     }
   }
-  const { getAccountsUsageReport } = require('./usage');
+  const { getAccountsUsageReport, describeLimits } = require('./usage');
   const report = getAccountsUsageReport(days);
   if (report.accounts && report.accounts.length) {
     console.log(`\nBy account (${days} days: ${report.from} to ${report.to})`);
@@ -1625,21 +1643,8 @@ function handleUsage(args = []) {
       const pName = (providers.PROVIDERS[a.provider] && providers.PROVIDERS[a.provider].name) || a.provider;
       console.log(`  ${a.id.padEnd(16)} (${pName}, ${a.label})`);
       console.log(`    today: ${fmt(a.today.total_tokens)} tokens · 7 days: ${fmt(a.last7d.total_tokens)} tokens · ${days} days: ${fmt(a.totals.total_tokens)} tokens`);
-      if (a.limits && a.limits.windows && a.limits.windows.length) {
-        const winStrs = a.limits.windows.map((w) => {
-          let s = `${w.label}: ${w.usedPercent}%`;
-          if (w.resetsAt) {
-            const d = new Date(w.resetsAt);
-            const hh = String(d.getHours()).padStart(2, '0');
-            const mm = String(d.getMinutes()).padStart(2, '0');
-            s += ` (resets ${hh}:${mm})`;
-          }
-          return s;
-        });
-        console.log(`    quota:   ${winStrs.join(', ')}`);
-      } else if (a.limits && a.limits.status === 'limited') {
-        console.log(`    quota:   LIMITED (${a.limits.detail || 'limit reached'})`);
-      }
+      const limits = describeLimits(a.limits);
+      if (limits.length) console.log(`    quota:   ${limits.join(' · ')}`);
       if (a.budget) {
         const bUsed = a.budgetUsed ? `${a.budgetUsed.percent}% (${fmt(a.budgetUsed.tokens)} / ${fmt(a.budget.tokens)})` : `0% (0 / ${fmt(a.budget.tokens)})`;
         console.log(`    budget:  ${bUsed} per ${a.budget.period}${a.budget.stop ? ' [enforced: stop on limit]' : ''}`);

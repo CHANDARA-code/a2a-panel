@@ -26,6 +26,7 @@ The Node backend has zero runtime dependencies. Only `panel/` (React UI + Vitest
 | Command | What it runs |
 |---|---|
 | `npm run check` | Syntax checks, role/persona consistency, version alignment (`package.json`, `Cargo.toml`, `tauri.conf.json`, Homebrew Cask) |
+| `npm run test:journeys` | The mini app in a real browser: slow and broken connections, lost answers, busy teams. Needs Node 22, Chrome or Edge, and `npm run build:panel` first |
 | `npm test` | Backend unit & integration tests (including `test/gateways.test.js` for Free Claude Code, 9Router, Ollama, LiteLLM) |
 | `npm run test:ui` | React component & UI interaction tests via Vitest + React Testing Library |
 | `npm run test:desktop` | Rust desktop unit tests (`cargo test` in `desktop/`) |

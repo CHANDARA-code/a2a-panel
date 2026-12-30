@@ -13,8 +13,8 @@ export default defineConfig({
       provider: "v8",
       reporter: ["text", "lcov", "json-summary"],
       reportsDirectory: "../coverage/panel",
-      include: ["src/**/*.{ts,tsx}"],
-      exclude: ["src/__tests__/**", "src/test/**", "src/main.tsx"],
+      include: ["src/**/*.{ts,tsx}", "miniapp/src/**/*.{ts,tsx}"],
+      exclude: ["src/__tests__/**", "src/test/**", "src/main.tsx", "miniapp/src/__tests__/**", "miniapp/src/main.tsx"],
       thresholds: {
         lines: 35,
       },

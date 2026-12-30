@@ -1,4 +1,7 @@
 #!/bin/sh
+if [ "$1" = "app-server" ]; then
+  exec node "$(dirname "$0")/fake-codex.js" "$@"
+fi
 if [ -n "$FAKE_ARGS_FILE" ]; then
   {
     echo "ARGV: $*"

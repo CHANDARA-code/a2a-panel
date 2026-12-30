@@ -180,11 +180,15 @@ function parseStatus(providerId, { exitCode, stdout = '', stderr = '' }) {
       const parsed = JSON.parse(stdout);
       if (parsed && typeof parsed === 'object') {
         if (parsed.loggedIn) {
+          const endsAt = Date.parse(parsed.loginExpiresAt) ? new Date(parsed.loginExpiresAt).toISOString() : null;
+          const ended = endsAt && Date.parse(endsAt) <= Date.now();
           return {
-            state: 'signed-in',
-            detail: parsed.email ? `Signed in as ${parsed.email}` : 'Signed in',
+            state: ended ? 'signed-out' : 'signed-in',
+            detail: ended ? 'This sign-in reached its end date. Sign in again.' : parsed.email ? `Signed in as ${parsed.email}` : 'Signed in',
             email: parsed.email || null,
-            plan: parsed.subscriptionType || null
+            plan: parsed.subscriptionType || null,
+            endsAt,
+            rejected: Boolean(ended)
           };
         }
         return { state: 'signed-out', detail: 'Not signed in', email: null, plan: null };
@@ -230,7 +234,7 @@ function logoutArgs(providerId) {
 
 function authFailurePattern(providerId) {
   if (providerId === 'agy') return /please sign in|not signed in|authentication required|authentication failed or timed out/i;
-  if (providerId === 'claude') return /please run \/login|authentication_error|oauth token has expired/i;
+  if (providerId === 'claude') return /please run \/login|authentication_error|oauth token has expired|^failed to authenticate: (this login|your claude\.ai login|oauth token)|^claude login not accepted/im;
   if (providerId === 'codex') return /access token could not be refreshed|not logged in|please log out and sign in again|401 unauthorized/i;
   return /$^/;
 }

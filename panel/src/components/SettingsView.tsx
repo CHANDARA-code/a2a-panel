@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { Alert, App as AntApp, Badge, Button, Card, Flex, Input, InputNumber, Popconfirm, Skeleton, Switch, Tag, Tooltip, Typography } from "antd";
-import { DeleteOutlined, KeyOutlined, LockOutlined, SearchOutlined, SendOutlined, UndoOutlined } from "@ant-design/icons";
+import { Alert, App as AntApp, Badge, Button, Card, Collapse, Flex, Input, InputNumber, Popconfirm, Radio, Skeleton, Switch, Tag, Tooltip, Typography } from "antd";
+import { CopyOutlined, DeleteOutlined, KeyOutlined, LockOutlined, ReloadOutlined, SearchOutlined, SendOutlined, UndoOutlined } from "@ant-design/icons";
 import { api } from "../api";
-import type { RemoteLockStatus, SettingEntry, SettingValue, TelegramChat, TelegramStatus } from "../api";
+import type { MiniAppStatus, RemoteLockStatus, SettingEntry, SettingValue, TelegramChat, TelegramStatus } from "../api";
 import { useServerEvent } from "../events";
 import { formatDateTime } from "../format";
 import { RemoteLockModal } from "./RemoteLockModal";
@@ -31,6 +31,9 @@ const PLACEHOLDERS: Record<string, string> = {
   A2A_TELEGRAM_CHAT_ID: "123456789",
   A2A_TELEGRAM_ALLOWED_USER_IDS: "111111111, 222222222",
   A2A_TELEGRAM_WORKSPACE: "/Users/you/projects/my-app",
+  A2A_TUNNEL_HOSTNAME: "panel.example.com",
+  A2A_TUNNEL_TOKEN: "eyJhIjoi...",
+  A2A_CLOUDFLARED_BIN: "Empty looks for cloudflared on this computer",
 };
 
 const STATUS_BADGES: Record<TelegramStatus["state"], "success" | "processing" | "warning" | "error" | "default"> = {
@@ -42,6 +45,25 @@ const STATUS_BADGES: Record<TelegramStatus["state"], "success" | "processing" | 
   off: "default",
 };
 
+const TUNNEL_STATUS_BADGES: Record<MiniAppStatus["tunnel"]["state"], "success" | "processing" | "warning" | "error" | "default"> = {
+  online: "success",
+  starting: "processing",
+  reconnecting: "warning",
+  error: "error",
+  missing: "error",
+  off: "default",
+};
+
+const CLOUDFLARED_LINUX_URL = "https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/";
+
+type TunnelAddressMode = "temporary" | "own";
+
+function savedTunnelMode(entries: SettingEntry[]): TunnelAddressMode {
+  const host = entries.find((entry) => entry.key === "A2A_TUNNEL_HOSTNAME");
+  const token = entries.find((entry) => entry.key === "A2A_TUNNEL_TOKEN");
+  return Boolean(String(host?.value ?? "").trim()) || Boolean(token?.isSet) ? "own" : "temporary";
+}
+
 const unitOf = (entry: SettingEntry) => DISPLAY_UNITS[entry.key] ?? { unit: entry.unit ?? "", factor: 1 };
 
 function describeDefault(entry: SettingEntry) {
@@ -49,7 +71,8 @@ function describeDefault(entry: SettingEntry) {
   if (entry.type === "int") {
     const { unit, factor } = unitOf(entry);
     const value = Number(entry.default) / factor;
-    return `Default: ${value === 0 ? "0 (off)" : `${value.toLocaleString()} ${unit}`}.`;
+    const formatted = unit ? `${value.toLocaleString()} ${unit}` : value.toLocaleString();
+    return `Default: ${value === 0 ? "0 (off)" : formatted}.`;
   }
   if (typeof entry.default === "string" && entry.default) return `Default: ${entry.default}.`;
   return "";
@@ -178,6 +201,14 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
   const [remoteLockError, setRemoteLockError] = useState<string | null>(null);
   const [lockModalOpen, setLockModalOpen] = useState(false);
   const [lockActionBusy, setLockActionBusy] = useState<"lock" | "delete" | null>(null);
+  const [miniApp, setMiniApp] = useState<MiniAppStatus | null>(null);
+  const [reconnectingMiniApp, setReconnectingMiniApp] = useState(false);
+  const [tunnelMode, setTunnelMode] = useState<TunnelAddressMode>("temporary");
+  const [setupText, setSetupText] = useState<string | null>(null);
+  const [showSetupText, setShowSetupText] = useState(false);
+  const [setupCopying, setSetupCopying] = useState(false);
+  const [setupLoading, setSetupLoading] = useState(false);
+  const tunnelModeDirtyRef = useRef(false);
   const entriesRef = useRef<SettingEntry[]>([]);
   const draftRef = useRef<Draft>({});
   draftRef.current = draft;
@@ -189,6 +220,7 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
       entriesRef.current = next;
       setEntries(next);
       setDraft(merged);
+      if (!tunnelModeDirtyRef.current) setTunnelMode(savedTunnelMode(next));
       setLoadError(null);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : "Could not load settings");
@@ -208,6 +240,7 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
   useEffect(() => {
     load();
     api.telegramStatus().then(setStatus).catch(() => {});
+    api.miniAppStatus().then(setMiniApp).catch(() => {});
     loadRemoteLock();
   }, [load, loadRemoteLock]);
 
@@ -216,6 +249,7 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
     loadRemoteLock();
   });
   useServerEvent("telegram", (next: TelegramStatus) => setStatus(next));
+  useServerEvent("miniapp", (next: MiniAppStatus) => setMiniApp(next));
 
   const byKey = useMemo(() => new Map((entries ?? []).map((entry) => [entry.key, entry])), [entries]);
 
@@ -234,6 +268,10 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
       entriesRef.current = next;
       setEntries(next);
       setDraft(merged);
+      if (group === "miniapp") {
+        tunnelModeDirtyRef.current = false;
+        setTunnelMode(savedTunnelMode(next));
+      }
       message.success("Saved");
     } catch (err) {
       message.error(err instanceof Error ? err.message : "Save failed");
@@ -242,19 +280,128 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
     }
   };
 
-  const discard = (group: Group) =>
+  const discard = (group: Group) => {
     setDraft((current) => {
       const next = { ...current };
       for (const entry of entriesRef.current) if (entry.group === group) next[entry.key] = entry.value;
       return next;
     });
+    if (group === "miniapp") {
+      tunnelModeDirtyRef.current = false;
+      setTunnelMode(savedTunnelMode(entriesRef.current));
+    }
+  };
+
+  const tunnelHostEntry = byKey.get("A2A_TUNNEL_HOSTNAME");
+  const tunnelTokenEntry = byKey.get("A2A_TUNNEL_TOKEN");
+  const tunnelModeLocked = tunnelHostEntry?.source === "env" || tunnelTokenEntry?.source === "env";
+  const ownHostFilled = Boolean(String(draft.A2A_TUNNEL_HOSTNAME ?? tunnelHostEntry?.value ?? "").trim());
+  const ownTokenFilled = Boolean(String(draft.A2A_TUNNEL_TOKEN ?? "").trim()) || Boolean(tunnelTokenEntry?.isSet);
+  const ownAddressIncomplete = tunnelMode === "own" && (!ownHostFilled || !ownTokenFilled);
 
   const changedIn = (group: Group) => {
-    const values: Record<string, SettingValue> = {};
+    const values: Record<string, SettingValue | null> = {};
     for (const entry of entries ?? []) {
-      if (entry.group === group && entry.source !== "env" && isDirty(entry, draft[entry.key])) values[entry.key] = draft[entry.key];
+      if (entry.group !== group || entry.source === "env") continue;
+      if (
+        group === "miniapp" &&
+        tunnelMode === "temporary" &&
+        (entry.key === "A2A_TUNNEL_HOSTNAME" || entry.key === "A2A_TUNNEL_TOKEN")
+      ) {
+        continue;
+      }
+      if (isDirty(entry, draft[entry.key])) values[entry.key] = draft[entry.key];
+    }
+    if (group === "miniapp" && tunnelMode === "temporary") {
+      if (
+        tunnelHostEntry &&
+        tunnelHostEntry.source !== "env" &&
+        (Boolean(String(tunnelHostEntry.value ?? "").trim()) || tunnelHostEntry.source === "file")
+      ) {
+        values.A2A_TUNNEL_HOSTNAME = null;
+      }
+      if (
+        tunnelTokenEntry &&
+        tunnelTokenEntry.source !== "env" &&
+        (Boolean(tunnelTokenEntry.isSet) || tunnelTokenEntry.source === "file")
+      ) {
+        values.A2A_TUNNEL_TOKEN = null;
+      }
     }
     return values;
+  };
+
+  const handleTunnelModeChange = (nextMode: TunnelAddressMode) => {
+    if (tunnelModeLocked) return;
+    tunnelModeDirtyRef.current = nextMode !== savedTunnelMode(entriesRef.current);
+    setTunnelMode(nextMode);
+    if (nextMode === "temporary") {
+      setDraft((current) => {
+        const next = { ...current };
+        if (tunnelHostEntry?.source !== "env") next.A2A_TUNNEL_HOSTNAME = "";
+        if (tunnelTokenEntry?.source !== "env") next.A2A_TUNNEL_TOKEN = "";
+        return next;
+      });
+    }
+  };
+
+  const handleReconnectMiniApp = async () => {
+    setReconnectingMiniApp(true);
+    try {
+      const next = await api.reconnectMiniApp();
+      setMiniApp(next);
+      message.success("Reconnecting tunnel");
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : "Could not reconnect the tunnel");
+    } finally {
+      setReconnectingMiniApp(false);
+    }
+  };
+
+  const handleCopyMiniAppUrl = async (url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      message.success("Address copied");
+    } catch {
+      message.error("Could not copy address");
+    }
+  };
+
+  const handleCopySetupGuide = async () => {
+    setSetupCopying(true);
+    try {
+      const { text } = await api.setupGuide();
+      setSetupText(text);
+      try {
+        if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
+        await navigator.clipboard.writeText(text);
+        message.success("Setup text copied. Paste it into your AI.");
+      } catch {
+        setShowSetupText(true);
+        message.error("Could not copy. Select the text below and copy it yourself.");
+      }
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : "Could not load setup text.");
+    } finally {
+      setSetupCopying(false);
+    }
+  };
+
+  const handleToggleSetupText = async () => {
+    if (showSetupText) {
+      setShowSetupText(false);
+      return;
+    }
+    setSetupLoading(true);
+    try {
+      const { text } = await api.setupGuide();
+      setSetupText(text);
+      setShowSetupText(true);
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : "Could not load setup text.");
+    } finally {
+      setSetupLoading(false);
+    }
   };
 
   const field = (key: string, extra?: ReactNode, disabled?: boolean) => {
@@ -273,15 +420,24 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
     );
   };
 
-  const groupFooter = (group: Group) => {
+  const groupFooter = (group: Group, blockSave = false) => {
     const changed = changedIn(group);
     const count = Object.keys(changed).length;
+    const canDiscard = count > 0 || (group === "miniapp" && tunnelModeDirtyRef.current);
     return (
       <Flex justify="flex-end" gap={8}>
-        <Button disabled={!count} onClick={() => discard(group)}>
+        <Button disabled={!canDiscard} onClick={() => discard(group)}>
           Discard
         </Button>
-        <Button type="primary" disabled={!count} loading={saving === group} onClick={() => save(group, changed)}>
+        <Button
+          type="primary"
+          disabled={!count || blockSave}
+          loading={saving === group}
+          onClick={() => {
+            if (blockSave) return;
+            void save(group, changed);
+          }}
+        >
           {count ? `Save ${count} change${count === 1 ? "" : "s"}` : "Saved"}
         </Button>
       </Flex>
@@ -358,6 +514,9 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
   const limitKeys = entries.filter((entry) => entry.group === "limits").map((entry) => entry.key);
   const tokenEntry = byKey.get("A2A_TELEGRAM_BOT_TOKEN");
   const hasToken = Boolean(typedToken || tokenEntry?.isSet);
+  const telegramEnabled = Boolean(byKey.get("A2A_TELEGRAM_ENABLED")?.value);
+  const telegramNeedsSetup = !telegramEnabled || (status !== null && status.state !== "listening");
+  const miniAppPort = Number(draft.A2A_MINIAPP_PORT ?? byKey.get("A2A_MINIAPP_PORT")?.value ?? 5189) || 5189;
   const statusText = (() => {
     if (!status) return "Checking…";
     if (status.state === "listening") return `Connected as @${status.bot}`;
@@ -366,6 +525,44 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
     if (status.state === "error") return status.lastError ?? "Problem";
     if (status.state === "incomplete") return "Needs the bot token and chat id";
     return "Off";
+  })();
+
+  const miniAppStatusLine = (() => {
+    if (!miniApp) return "Checking…";
+    if (miniApp.tunnel.state === "off") return "Off. Turn the switch on and save to open the mini app.";
+    if (miniApp.tunnel.state === "missing") return "cloudflared is not installed.";
+    if (miniApp.tunnel.state === "starting") return "Starting tunnel…";
+    if (miniApp.tunnel.state === "online") return "Online.";
+    if (miniApp.tunnel.state === "reconnecting") {
+      const parts = ["Reconnecting…"];
+      if (miniApp.tunnel.nextTryAt) parts.push(`Next try: ${formatDateTime(miniApp.tunnel.nextTryAt)}.`);
+      if (miniApp.tunnel.lastError) parts.push(`Last problem: ${miniApp.tunnel.lastError}`);
+      return parts.join(" ");
+    }
+    return miniApp.tunnel.lastError ? `Tunnel error: ${miniApp.tunnel.lastError}` : "Tunnel error: could not start the tunnel.";
+  })();
+
+  const miniAppAccessText = (() => {
+    if (!miniApp) return null;
+    if (miniApp.access.who === "allowed-users") {
+      return `Who can open it: ${miniApp.access.count} allowed ${miniApp.access.count === 1 ? "person" : "people"}.`;
+    }
+    if (miniApp.access.who === "private-chat") {
+      return `Who can open it: your private chat with the bot (${miniApp.access.count} ${miniApp.access.count === 1 ? "person" : "people"}).`;
+    }
+    return null;
+  })();
+
+  const miniAppButtonText = (() => {
+    if (!miniApp) return null;
+    if (miniApp.button.state === "off") return "Bot menu button: off.";
+    if (miniApp.button.state === "set") return "Bot menu button: ready in Telegram.";
+    if (miniApp.button.state === "partly") {
+      return miniApp.button.error
+        ? `Bot menu button: set for some users only (${miniApp.button.error}).`
+        : "Bot menu button: set for some users only.";
+    }
+    return null;
   })();
 
   const grid = { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "repeat(2, minmax(0, 1fr))", gap: 20 } as const;
@@ -396,6 +593,49 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
             {field("A2A_NPM_BIN")}
           </div>
           {groupFooter("updates")}
+        </Flex>
+      </Card>
+
+      <Card title="Set up Telegram and the mini app with an AI">
+        <Flex vertical gap={12}>
+          <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
+            Copy a setup text and paste it into Claude Code, Codex or Antigravity. It explains every step and says what is already done here. It contains no tokens, ids or addresses.
+          </Typography.Paragraph>
+          <Flex gap={8} wrap>
+            <Button
+              type="primary"
+              icon={<CopyOutlined />}
+              loading={setupCopying}
+              onClick={() => void handleCopySetupGuide()}
+            >
+              Copy setup text
+            </Button>
+            <Button
+              loading={setupLoading}
+              aria-expanded={showSetupText}
+              onClick={() => void handleToggleSetupText()}
+            >
+              {showSetupText ? "Hide text" : "Show text"}
+            </Button>
+          </Flex>
+          {showSetupText && setupText !== null && (
+            <Input.TextArea
+              readOnly
+              value={setupText}
+              aria-label="Setup text for an AI"
+              autoSize={{ minRows: 6, maxRows: 18 }}
+              style={{
+                maxHeight: 360,
+                overflowY: "auto",
+                whiteSpace: "pre-wrap",
+                overflowWrap: "anywhere",
+                fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+                fontSize: 12,
+                lineHeight: 1.5,
+                width: "100%",
+              }}
+            />
+          )}
         </Flex>
       </Card>
 
@@ -580,9 +820,10 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
             description={
               <Flex vertical gap={6}>
                 <span>
-                  Claude Code (after <Typography.Text code>a2a-panel init</Typography.Text>) and any other MCP client that runs <Typography.Text code>a2a-panel mcp</Typography.Text>, Antigravity included, get two tools:
-                  <Typography.Text code>a2a_notify_user</Typography.Text> sends you a message, with answer buttons if it asks a question, and{" "}
-                  <Typography.Text code>a2a_wait_for_user</Typography.Text> waits for your reply, a <Typography.Text code>/do</Typography.Text> message or a button tap.
+                  Claude Code (after <Typography.Text code>a2a-panel init</Typography.Text>) and any other MCP client that runs <Typography.Text code>a2a-panel mcp</Typography.Text>, Antigravity included, get three tools:
+                  <Typography.Text code>a2a_notify_user</Typography.Text> sends you a message, with answer buttons if it asks a question,{" "}
+                  <Typography.Text code>a2a_wait_for_user</Typography.Text> waits for your reply, a <Typography.Text code>/do</Typography.Text> message or a button tap, and{" "}
+                  <Typography.Text code>a2a_request_approval</Typography.Text> asks you to approve one risky step.
                 </span>
                 <span>
                   Tell your leader, for example: "When you finish a step or need a decision, message me with a2a_notify_user and wait for my answer with a2a_wait_for_user."
@@ -595,6 +836,206 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
               </Flex>
             }
           />
+        </Flex>
+      </Card>
+
+      <Card title="Telegram mini app">
+        <Flex vertical gap={20}>
+          <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
+            A control page inside Telegram, reached through a Cloudflare tunnel with no open port on your computer. Only the people allowed to use your bot can open it, and everything sensitive waits for approval.
+          </Typography.Paragraph>
+
+          {telegramNeedsSetup && (
+            <Alert
+              type="warning"
+              showIcon
+              title="Connect Telegram remote control first"
+              description="Turn on Telegram remote control above and connect your bot. The mini app needs the Telegram bot before it can open."
+            />
+          )}
+
+          <Flex vertical gap={12}>
+            {field("A2A_MINIAPP_ENABLED")}
+
+            <Card size="small">
+              <Flex vertical gap={10}>
+                <Flex justify="space-between" align={isMobile ? "flex-start" : "center"} vertical={isMobile} gap={8}>
+                  <Flex align="center" gap={8} wrap style={{ minWidth: 0 }}>
+                    <Badge status={miniApp ? TUNNEL_STATUS_BADGES[miniApp.tunnel.state] : "default"} />
+                    <Typography.Text style={{ wordBreak: "break-word", overflowWrap: "anywhere" }}>
+                      {miniAppStatusLine}
+                    </Typography.Text>
+                  </Flex>
+                  <Button
+                    size="small"
+                    icon={<ReloadOutlined />}
+                    loading={reconnectingMiniApp}
+                    disabled={!miniApp || (!miniApp.enabled && miniApp.tunnel.state === "off")}
+                    onClick={() => void handleReconnectMiniApp()}
+                  >
+                    Reconnect
+                  </Button>
+                </Flex>
+
+                {miniApp?.tunnel.state === "online" && miniApp.tunnel.url && (
+                  <Flex align="center" gap={8} wrap>
+                    <Typography.Text code style={{ wordBreak: "break-all", overflowWrap: "anywhere" }}>
+                      {miniApp.tunnel.url}
+                    </Typography.Text>
+                    <Button
+                      size="small"
+                      icon={<CopyOutlined />}
+                      onClick={() => void handleCopyMiniAppUrl(miniApp.tunnel.url!)}
+                    >
+                      Copy address
+                    </Button>
+                  </Flex>
+                )}
+
+                {miniApp?.tunnel.state === "missing" && (
+                  <Flex vertical gap={6}>
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      Install cloudflared on this computer, then click Reconnect:
+                    </Typography.Text>
+                    <Flex vertical gap={4}>
+                      <Typography.Text style={{ fontSize: 13 }}>
+                        macOS: <Typography.Text code copyable>brew install cloudflared</Typography.Text>
+                      </Typography.Text>
+                      <Typography.Text style={{ fontSize: 13 }}>
+                        Windows: <Typography.Text code copyable>winget install Cloudflare.cloudflared</Typography.Text>
+                      </Typography.Text>
+                      <Typography.Text style={{ fontSize: 13 }}>
+                        Linux:{" "}
+                        <Typography.Link href={CLOUDFLARED_LINUX_URL} target="_blank" rel="noreferrer">
+                          {CLOUDFLARED_LINUX_URL}
+                        </Typography.Link>
+                      </Typography.Text>
+                    </Flex>
+                  </Flex>
+                )}
+
+                {miniApp?.gateway.error && (
+                  <Alert type="error" showIcon title="Mini app gateway error" description={miniApp.gateway.error} />
+                )}
+
+                {miniApp?.access.who === "nobody" && (
+                  <Alert
+                    type="warning"
+                    showIcon
+                    title="Nobody can open the mini app"
+                    description={miniApp.access.reason || "Allow at least one user in Telegram settings."}
+                  />
+                )}
+
+                {miniAppAccessText && (
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    {miniAppAccessText}
+                  </Typography.Text>
+                )}
+
+                {miniApp?.button.state === "failed" ? (
+                  <Alert
+                    type="warning"
+                    showIcon
+                    title="Bot menu button could not be set"
+                    description={miniApp.button.error || undefined}
+                  />
+                ) : (
+                  miniAppButtonText && (
+                    <Typography.Text type="secondary" style={{ fontSize: 12, wordBreak: "break-word" }}>
+                      {miniAppButtonText}
+                    </Typography.Text>
+                  )
+                )}
+              </Flex>
+            </Card>
+          </Flex>
+
+          <Flex vertical gap={12}>
+            <Typography.Text strong>Tunnel address</Typography.Text>
+            <Radio.Group
+              value={tunnelMode}
+              disabled={tunnelModeLocked}
+              onChange={(event) => handleTunnelModeChange(event.target.value as TunnelAddressMode)}
+            >
+              <Flex vertical gap={10}>
+                <Radio value="temporary">
+                  <Flex vertical gap={2}>
+                    <Typography.Text strong>Temporary address</Typography.Text>
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      Free, changes at each start, fine for trying.
+                    </Typography.Text>
+                  </Flex>
+                </Radio>
+                <Radio value="own">
+                  <Flex vertical gap={2}>
+                    <Typography.Text strong>Your own address</Typography.Text>
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      Keep the same hostname every time using your own Cloudflare tunnel.
+                    </Typography.Text>
+                  </Flex>
+                </Radio>
+              </Flex>
+            </Radio.Group>
+
+            {tunnelMode === "own" && (
+              <Card size="small">
+                <Flex vertical gap={14}>
+                  <ol style={{ margin: 0, paddingInlineStart: 20 }}>
+                    <li>
+                      <Typography.Text>
+                        Create a tunnel in the Cloudflare dashboard under <Typography.Text strong>Networks &gt; Tunnels</Typography.Text>.
+                      </Typography.Text>
+                    </li>
+                    <li>
+                      <Typography.Text>
+                        Add a public hostname whose service is{" "}
+                        <Typography.Text code>{`http://localhost:${miniAppPort}`}</Typography.Text>.
+                      </Typography.Text>
+                    </li>
+                    <li>
+                      <Typography.Text>
+                        Copy the token (the long text after <Typography.Text code>--token</Typography.Text>).
+                      </Typography.Text>
+                    </li>
+                  </ol>
+                  <div style={grid}>
+                    {field("A2A_TUNNEL_HOSTNAME")}
+                    {field("A2A_TUNNEL_TOKEN")}
+                  </div>
+                  {ownAddressIncomplete && (
+                    <Alert
+                      type="warning"
+                      showIcon
+                      title="Enter both your hostname and tunnel token to use your own address."
+                    />
+                  )}
+                </Flex>
+              </Card>
+            )}
+          </Flex>
+
+          {field("A2A_APPROVAL_MINUTES")}
+
+          <Collapse
+            ghost
+            size="small"
+            defaultActiveKey={[]}
+            items={[
+              {
+                key: "advanced",
+                label: "Advanced",
+                children: (
+                  <div style={grid}>
+                    {field("A2A_MINIAPP_PORT")}
+                    {field("A2A_CLOUDFLARED_BIN")}
+                  </div>
+                ),
+              },
+            ]}
+          />
+
+          {groupFooter("miniapp", ownAddressIncomplete)}
         </Flex>
       </Card>
 

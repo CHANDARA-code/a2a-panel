@@ -4,6 +4,48 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.7.0-rc.2] - 2026-12-30
+
+### Added
+
+- **Telegram mini app**: a control page inside Telegram with live status, logs, new tasks, terminal sessions and approvals. It reaches your computer through a Cloudflare tunnel, so no port is opened, and cannot reach the rest of the panel. Off by default. See [docs/mini-app.md](https://github.com/CHANDARA-code/a2a-panel/blob/main/docs/mini-app.md).
+- **Your own conversations on the phone**: the mini app lists the Claude Code, Codex and Antigravity conversations you had in a terminal or VS Code. Read them, go on with the same conversation, rename or delete them. One that is still open in VS Code or a terminal moves to the phone, and back.
+- **Sessions from the phone**: start, write, interrupt, stop, start again, rename and delete them in the mini app, and answer menus with keys.
+- **Mode and effort**: choose Manual, Accept edits, Plan, Auto or Everything without asking, and the effort, when you start a session, in the panel and in the mini app. Change them later in the mini app or with `a2a-panel session mode`.
+- **Setup by asking an AI**: Claude Code, Codex, Antigravity and other MCP programs can read and change the settings, teams, presets, accounts and budgets with the new tools `a2a_config_read` and `a2a_config_change`. Changes that open access, delete something or carry a key wait for your approval in the panel. See [docs/claude-code-and-cli.md](https://github.com/CHANDARA-code/a2a-panel/blob/main/docs/claude-code-and-cli.md#let-an-ai-set-up-a2a-panel).
+- **Copy setup text for an AI**: Settings now has a button to copy a setup guide (without tokens, ids, hostnames or paths) for Claude Code, Codex or Antigravity to help configure the Telegram bot, mini app and Cloudflare tunnel (`GET /api/setup-guide`).
+- **Approvals**: every action from the mini app becomes a card that shows exactly what will be done, and runs only after Approve. Agents can ask too, with the new tool `a2a_request_approval`. Decide in the panel, the mini app or the Telegram chat. Every step is recorded.
+- **Teams repair themselves**: a failed team task is tried again in a different way, depending on why it failed. After its review, the leader can add up to 2 rounds of fixes. See [docs/teams.md](https://github.com/CHANDARA-code/a2a-panel/blob/main/docs/teams.md#when-a-task-fails).
+- **Batches**: `a2a_run_batch` runs up to 12 tasks with one call and without a planning agent.
+- Team template **Master coordinator**: small checkable tasks, every result verified, failures diagnosed and repaired.
+- **Limits per task**: agents that use more than 8 GB of memory are stopped, and agents give way to your other programs. A processor limit can be turned on.
+- `/app` in Telegram opens the mini app.
+- **Usage in the header**: every page of the panel shows the account closest to a plan limit or budget. Click it for all accounts.
+- **Usage in the mini app**: tokens, plan limits and budgets per account.
+- Settings: `A2A_MINIAPP_ENABLED`, `A2A_TUNNEL_HOSTNAME`, `A2A_TUNNEL_TOKEN`, `A2A_MINIAPP_PORT`, `A2A_CLOUDFLARED_BIN`, `A2A_APPROVAL_MINUTES`, `A2A_TASK_MAX_MEMORY_MB`, `A2A_TASK_MAX_CPU_PERCENT`, `A2A_TASK_LOW_PRIORITY`, `A2A_TEAM_ATTEMPTS`, `A2A_TEAM_FIX_ROUNDS`.
+- **Keeping sign-ins alive**: while the panel runs, it checks each sign-in once a day. That renews Codex and Antigravity before they get too old. See [docs/accounts.md](https://github.com/CHANDARA-code/a2a-panel/blob/main/docs/accounts.md#keeping-sign-ins-alive).
+- The Accounts page shows when a Claude sign-in ends and warns 10 days before. A line at the top lists the sign-ins that end soon or stopped working, and Telegram sends one message for each.
+- **One-year token for Claude**: added Claude accounts can use the token from `claude setup-token`, so you sign in once a year (three dots on an account, or `a2a-panel accounts token`).
+- Settings: `A2A_KEEP_SIGN_INS`, `A2A_TELEGRAM_NOTIFY_ACCOUNTS`.
+
+### Changed
+
+- When Telegram is busy, messages wait as long as Telegram asks and are sent again. Before, they failed.
+- When all agent slots are busy, the final review of a team waits for a free one. Before, the run ended without a review.
+
+### Fixed
+
+- Old plan limits no longer look current. The Usage page, `a2a-panel usage` and `a2a_account_usage` show when a limit was last checked, and mark it as out of date after its reset time.
+- Approvals: the history starts with the newest decision. Before, an old request disappeared from the list right after you decided it.
+- A Claude Code session that was stopped before its first message can be started again. Before, it ended at once with "No conversation found".
+- A session at a menu, for example an update question at the start, can be answered by sending the number. Before, the number waited until the agent was ready, which never happened.
+- Cancel stops an agent that is started by your own script under another name. Before, the panel answered that the task was not running, while the agent went on. Such tasks also count for the limit of parallel tasks now, and are not shown as stale.
+- Two programs that change accounts at the same moment, for example the panel and a command in the terminal, no longer lose each other's changes. Before, a new account could disappear.
+- An account no longer stays "limited" forever. The next successful task ends it.
+- A Claude account that only got a warning about its limit is no longer shown as limited.
+- An account no longer stays "Signed in" for weeks after its sign-in ended. A Claude task that fails because the sign-in reached its time limit now marks the account as signed out.
+- A Codex sign-in that OpenAI does not accept anymore is found by **Check**. Before, only a failed task showed it.
+
 ## [0.7.0-rc.1] - 2026-12-30
 
 ### Added
@@ -251,7 +293,8 @@ First release on npm.
 - Task logs show each tool call with its argument, failed tool steps, and actions `agy` denied.
 - `GET /tasks/:id` and JSON-RPC `tasks/get` return usage, verification, conversation id and changes for async tasks.
 
-[Unreleased]: https://github.com/CHANDARA-code/a2a-panel/compare/v0.7.0-rc.1...HEAD
+[Unreleased]: https://github.com/CHANDARA-code/a2a-panel/compare/v0.7.0-rc.2...HEAD
+[0.7.0-rc.2]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.7.0-rc.2
 [0.7.0-rc.1]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.7.0-rc.1
 [0.6.0]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.6.0
 [0.6.0-rc.2]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.6.0-rc.2

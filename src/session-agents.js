@@ -3,10 +3,10 @@ const path = require('path');
 const { PACKAGE_ROOT } = require('./config');
 const { resolveBin, MODEL_PATTERN, IN_DOCKER, CODEX_READ_ONLY_IN_DOCKER, CODEX_ASK_IN_DOCKER } = require('./providers');
 const { shellQuote } = require('./session-terminal');
+const { AUTONOMY, CLAUDE_FLAGS, AGY_FLAGS } = require('./session-modes');
 
 const CLI_PATH = path.join(PACKAGE_ROOT, 'cli.js');
 const KINDS = ['shell', 'claude', 'codex', 'agy'];
-const AUTONOMY = ['ask', 'plan', 'auto'];
 const HOST_TARGET = /^[A-Za-z0-9_][A-Za-z0-9_.@-]{0,199}$/;
 const CONVERSATION_ID = /^[A-Za-z0-9][\w-]{7,127}$/;
 const CLAUDE_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PermissionRequest', 'PostToolUse', 'PostToolUseFailure', 'Notification', 'Interrupt', 'Stop', 'StopFailure'];
@@ -46,6 +46,7 @@ function claudeArgs(session, resume) {
     hooks[event] = [{ hooks: [{ type: 'command', command, timeout: 10 }] }];
   }
   const args = resume ? ['--resume', session.conversationId] : ['--session-id', session.conversationId];
+  if (!resume && session.copyOf) args.unshift('--resume', session.copyOf, '--fork-session');
   args.push('--settings', JSON.stringify({ hooks }));
   args.push('--mcp-config', JSON.stringify({ mcpServers: { 'a2a-panel': { command: process.execPath, args: [CLI_PATH, 'mcp'], env: mcpEnv(session) } } }));
   args.push('--append-system-prompt', teamworkText(session));
@@ -54,7 +55,7 @@ function claudeArgs(session, resume) {
 }
 
 function codexArgs(session, resume) {
-  const args = resume ? ['resume', session.conversationId] : [];
+  const args = resume ? ['resume', session.conversationId] : session.copyOf ? ['fork', session.copyOf] : [];
   const env = Object.entries(mcpEnv(session)).map(([name, value]) => `${name}=${JSON.stringify(value)}`).join(', ');
   args.push('-c', `notify=${JSON.stringify([process.execPath, ...reportArgs(session.id, 'codex')])}`);
   args.push('-c', `mcp_servers.a2a-panel.command=${JSON.stringify(process.execPath)}`);
@@ -66,7 +67,7 @@ function codexArgs(session, resume) {
 function autonomyArgs(kind, autonomy, local) {
   if (kind === 'claude') {
     if (autonomy === 'auto') return ['--dangerously-skip-permissions'];
-    return ['--permission-mode', autonomy === 'plan' ? 'plan' : 'default'];
+    return ['--permission-mode', CLAUDE_FLAGS[autonomy]];
   }
   if (kind === 'codex') {
     if (autonomy === 'auto') return ['--dangerously-bypass-approvals-and-sandbox'];
@@ -74,12 +75,17 @@ function autonomyArgs(kind, autonomy, local) {
     return ['--ask-for-approval', 'on-request', '--sandbox', autonomy === 'plan' ? 'read-only' : 'workspace-write'];
   }
   if (autonomy === 'auto') return ['--dangerously-skip-permissions'];
-  return ['--mode', autonomy === 'plan' ? 'plan' : 'accept-edits'];
+  return ['--mode', AGY_FLAGS[autonomy]];
 }
 
 function modelArgs(kind, model) {
   if (!model || !MODEL_PATTERN.test(model)) return [];
   return ['--model', model];
+}
+
+function effortArgs(kind, effort) {
+  if (!effort) return [];
+  return kind === 'codex' ? ['-c', `model_reasoning_effort="${effort}"`] : ['--effort', effort];
 }
 
 function agentArgs(session, resume, { local }) {
@@ -88,7 +94,7 @@ function agentArgs(session, resume, { local }) {
   if (local && session.kind === 'claude') args = claudeArgs(session, canResume);
   else if (local && session.kind === 'codex') args = codexArgs(session, canResume);
   else if (session.kind === 'agy' && canResume) args = ['--conversation', session.conversationId];
-  return [...args, ...autonomyArgs(session.kind, session.autonomy, local), ...modelArgs(session.kind, session.model)];
+  return [...args, ...autonomyArgs(session.kind, session.autonomy, local), ...modelArgs(session.kind, session.model), ...effortArgs(session.kind, session.effort)];
 }
 
 function remoteFolder(folder) {

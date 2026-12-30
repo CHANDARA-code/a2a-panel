@@ -304,10 +304,11 @@ function startLogin(accountId, method) {
     session.state = 'waiting';
     notifyLoginChange(session);
 
+    const oldEnd = account.status.state === 'signed-in' && account.status.endsAt;
     const pollTimer = setInterval(async () => {
       try {
         const updated = await checkAccount(accountId);
-        if (updated.status.state === 'signed-in') {
+        if (updated.status.state === 'signed-in' && (!oldEnd || updated.status.endsAt !== oldEnd)) {
           stopSessionTimers(loginId);
           session.state = 'succeeded';
           session.finishedAt = new Date().toISOString();

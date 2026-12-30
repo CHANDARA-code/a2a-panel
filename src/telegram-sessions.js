@@ -6,6 +6,7 @@ const { replaceFile } = require('./platform');
 const lock = require('./remote-lock');
 const client = require('./session-client');
 const { hideSecrets } = require('./secret-filter');
+const { AUTONOMY } = require('./session-modes');
 
 const STATE_FILE = process.env.A2A_TELEGRAM_SESSIONS_FILE || path.join(DATA_DIR, 'telegram-sessions.json');
 const KINDS = ['shell', 'claude', 'codex', 'agy'];
@@ -229,7 +230,7 @@ function create({ call, upload, download, send, sendPlain, escapeHtml, oneLine, 
     for (const word of rest) {
       if (word.startsWith('@')) input.host = word.slice(1);
       else if (word.startsWith('account=')) input.account = word.slice(8);
-      else if (['plan', 'ask', 'auto'].includes(word)) input.autonomy = word;
+      else if (AUTONOMY.includes(word)) input.autonomy = word;
       else folder.push(word);
     }
     input.workspace = folder.join(' ') || (input.host ? '~' : config().workspace || os.homedir());

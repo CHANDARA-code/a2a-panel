@@ -1,3 +1,8 @@
+import type { SessionAutonomy, SessionEffort } from "./agentModes";
+import type { AccountBudget, AccountLimits, BudgetUsed } from "./limits";
+
+export type { AccountBudget, AccountLimits, BudgetUsed, WindowLimit } from "./limits";
+
 export type TaskStatus = "running" | "completed" | "failed" | "cancelled" | "stale";
 
 export interface Task {
@@ -103,6 +108,14 @@ export type ProviderId = "agy" | "claude" | "codex";
 
 export type AccountState = "signed-in" | "signed-out" | "unknown" | "error";
 
+export type AccountAttention = "ending" | "ended";
+
+export interface AccountYearToken {
+  savedAt: string;
+  endsAt: string;
+  last4: string;
+}
+
 export interface AccountStatus {
   state: AccountState;
   detail: string;
@@ -110,37 +123,12 @@ export interface AccountStatus {
   plan: string | null;
   checkedAt: string | null;
   warning: string | null;
+  endsAt?: string | null;
 }
 
 export interface AccountUsage {
   tasks: number;
   total_tokens: number;
-}
-
-export interface WindowLimit {
-  name: string;
-  label: string;
-  usedPercent: number | null;
-  resetsAt: string | null;
-}
-
-export interface AccountLimits {
-  checkedAt: string;
-  status: "ok" | "limited" | "unknown";
-  detail: string | null;
-  windows: WindowLimit[];
-}
-
-export interface AccountBudget {
-  period: "day" | "week" | "month";
-  tokens: number;
-  stop: boolean;
-}
-
-export interface BudgetUsed {
-  tokens: number;
-  percent: number;
-  periodStart: string;
 }
 
 export interface AccountUsageEntry {
@@ -214,11 +202,14 @@ export interface Account {
   status: AccountStatus;
   usage: AccountUsage;
   budget?: AccountBudget | null;
+  budgetUsed?: BudgetUsed | null;
   limits?: AccountLimits | null;
   avatarUrl?: string | null;
   identity?: AccountIdentity | null;
   apiKey?: AccountApiKey | null;
   sharesSignInWith?: string | null;
+  attention?: AccountAttention | null;
+  yearToken?: AccountYearToken | null;
 }
 
 export interface AccountApiKey {
@@ -369,6 +360,17 @@ export type TeamRunTaskStatus =
   | "skipped"
   | "cancelled";
 
+export type TeamRunTaskAttemptReason = "connection" | "limit" | "check";
+
+export interface TeamRunTaskAttempt {
+  taskId: string | null;
+  account: string;
+  error: string | null;
+  reason: TeamRunTaskAttemptReason | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
 export interface TeamRunTask {
   id: string;
   title: string;
@@ -383,12 +385,18 @@ export interface TeamRunTask {
   error: string | null;
   startedAt: string | null;
   finishedAt: string | null;
+  tries?: number;
+  attempts?: TeamRunTaskAttempt[];
+  notBefore?: string | null;
+  round?: number;
 }
 
 export interface TeamRunReview {
-  taskId: string;
+  taskId: string | null;
   status: string;
   output: string;
+  verdict?: string | null;
+  round?: number;
 }
 
 export interface TeamRun {
@@ -405,21 +413,100 @@ export interface TeamRun {
   leader: {
     account: string;
     taskId: string | null;
-  };
+  } | null;
   summary: string | null;
   tasks: TeamRunTask[];
   review: TeamRunReview | null;
+  reviews?: TeamRunReview[];
+  reviewVerdict?: string | null;
   usage: {
     total_tokens: number;
   };
 }
 
+export type ApprovalKind =
+  | "start-task"
+  | "start-team"
+  | "build-plan"
+  | "cancel-task"
+  | "cancel-run"
+  | "session-send"
+  | "agent-question"
+  | "config-change";
+
+export type ApprovalState =
+  | "pending"
+  | "executing"
+  | "done"
+  | "failed"
+  | "rejected"
+  | "expired"
+  | "withdrawn";
+
+export type ApprovalRisk = "normal" | "high";
+
+export type ApprovalSource = "mini-app" | "panel" | "telegram" | "agent" | "team";
+
+export type ApprovalDecision = "approve" | "reject";
+
+export interface ApprovalFact {
+  label: string;
+  value: string;
+}
+
+export interface Approval {
+  id: string;
+  kind: ApprovalKind;
+  state: ApprovalState;
+  risk: ApprovalRisk;
+  title: string;
+  facts: ApprovalFact[];
+  details: string | null;
+  source: ApprovalSource;
+  requestedBy: string;
+  createdAt: string;
+  expiresAt: string;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  result: { taskId?: string; runId?: string } | null;
+  error: string | null;
+  fingerprint: string;
+}
+
+export interface ApprovalsResponse {
+  pending: Approval[];
+  history: Approval[];
+}
+
+export type MiniAppTunnelState = "off" | "missing" | "starting" | "online" | "reconnecting" | "error";
+
+export interface MiniAppStatus {
+  enabled: boolean;
+  gateway: { listening: boolean; port: number; error: string | null };
+  tunnel: {
+    state: MiniAppTunnelState;
+    mode: "temporary" | "own";
+    url: string | null;
+    since: string | null;
+    restarts: number;
+    lastError: string | null;
+    nextTryAt: string | null;
+    version: string | null;
+  };
+  access: { who: "allowed-users" | "private-chat" | "nobody"; count: number; reason: string | null };
+  button: { state: "off" | "set" | "partly" | "failed"; error: string | null };
+}
+
 export class ApiError extends Error {
   status: number;
+  code?: string;
+  approval?: Approval;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, options?: { code?: string; approval?: Approval }) {
     super(message);
     this.status = status;
+    this.code = options?.code;
+    this.approval = options?.approval;
   }
 }
 
@@ -443,11 +530,15 @@ async function request<T>(path: string, init: RequestInit = {}, parse: "json" | 
   }
   if (!response.ok) {
     let message = `Request failed (${response.status})`;
+    let code: string | undefined;
+    let approval: Approval | undefined;
     try {
       const body = await response.json();
       if (body?.error) message = String(body.error);
+      if (typeof body?.code === "string") code = body.code;
+      if (body?.approval && typeof body.approval === "object") approval = body.approval as Approval;
     } catch {}
-    throw new ApiError(message, response.status);
+    throw new ApiError(message, response.status, { code, approval });
   }
   return (parse === "text" ? response.text() : response.json()) as Promise<T>;
 }
@@ -497,8 +588,8 @@ export type SettingValue = number | boolean | string;
 
 export interface SettingEntry {
   key: string;
-  group: "limits" | "updates" | "telegram";
-  type: "int" | "bool" | "url" | "path" | "secret" | "chat" | "idlist";
+  group: "limits" | "updates" | "telegram" | "miniapp";
+  type: "int" | "bool" | "url" | "path" | "secret" | "chat" | "idlist" | "host";
   label: string;
   help: string;
   unit: string | null;
@@ -558,8 +649,6 @@ export interface TeamDraft {
 
 export type SessionKind = "shell" | "claude" | "codex" | "agy";
 
-export type SessionAutonomy = "ask" | "plan" | "auto";
-
 export type SessionState = "starting" | "working" | "blocked" | "idle" | "done" | "error" | "stopped";
 
 export interface Session {
@@ -571,6 +660,7 @@ export interface Session {
   host: string | null;
   goal: string;
   autonomy: SessionAutonomy;
+  effort?: SessionEffort | null;
   model: string | null;
   state: SessionState;
   estimated: boolean;
@@ -626,6 +716,7 @@ export interface CreateSessionInput {
   host?: string | null;
   goal?: string;
   autonomy?: SessionAutonomy;
+  effort?: SessionEffort;
   model?: string | null;
   prompt?: string;
 }
@@ -904,6 +995,10 @@ export const api = {
     request<GatewayProbeResult>("/api/api-services/probe", { method: "POST", body: JSON.stringify(input) }),
   setApiKey: (id: string, input: Omit<ApiKeyInput, "service"> & { model?: string | null }) =>
     request<{ account: Account }>(`/api/accounts/${id}/api-key`, { method: "PUT", body: JSON.stringify(input) }).then((r) => r.account),
+  setYearToken: (id: string, token: string) =>
+    request<{ account: Account }>(`/api/accounts/${encodeURIComponent(id)}/token`, { method: "PUT", body: JSON.stringify({ token }) }).then((r) => r.account),
+  removeYearToken: (id: string) =>
+    request<{ account: Account }>(`/api/accounts/${encodeURIComponent(id)}/token`, { method: "DELETE" }).then((r) => r.account),
   createAccount: (input: { id: string; provider?: ProviderId; label?: string; model?: string | null; apiKey?: ApiKeyInput }) =>
     request<{ account: Account }>("/api/accounts", { method: "POST", body: JSON.stringify(input) }).then((r) => r.account),
   updateAccount: (id: string, input: { label?: string; model?: string | null }) =>
@@ -986,4 +1081,15 @@ export const api = {
     request<RemoteLockStatus>("/api/remote-lock/lock", { method: "POST" }, "json", true),
   deleteRemoteLock: () =>
     request<{ configured: false }>("/api/remote-lock", { method: "DELETE" }, "json", true),
+  approvals: () => request<ApprovalsResponse>("/api/approvals", {}, "json", true),
+  decideApproval: (id: string, decision: ApprovalDecision, fingerprint: string) =>
+    request<{ approval: Approval }>(
+      `/api/approvals/${encodeURIComponent(id)}/decision`,
+      { method: "POST", body: JSON.stringify({ decision, fingerprint }) },
+      "json",
+      true,
+    ).then((r) => r.approval),
+  miniAppStatus: () => request<MiniAppStatus>("/api/miniapp", {}, "json", true),
+  reconnectMiniApp: () => request<MiniAppStatus>("/api/miniapp/reconnect", { method: "POST" }, "json", true),
+  setupGuide: () => request<{ text: string }>("/api/setup-guide", {}, "json", true),
 };

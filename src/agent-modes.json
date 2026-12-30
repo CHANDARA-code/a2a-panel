@@ -1,0 +1,33 @@
+{
+  "efforts": { "low": "Low", "medium": "Medium", "high": "High", "xhigh": "Extra high", "max": "Max" },
+  "tools": {
+    "claude": {
+      "modes": [
+        { "id": "ask", "label": "Manual", "hint": "Asks before edits and most commands" },
+        { "id": "edits", "label": "Accept edits", "hint": "Edits and deletes project files without asking" },
+        { "id": "plan", "label": "Plan", "hint": "Explores and presents a plan before editing" },
+        { "id": "guarded", "label": "Auto", "hint": "Runs what it judges lower-risk, blocks the rest, rarely asks" },
+        { "id": "auto", "label": "Everything without asking", "hint": "Can delete files and run any command without a question" }
+      ],
+      "efforts": ["low", "medium", "high", "xhigh", "max"]
+    },
+    "codex": {
+      "modes": [
+        { "id": "ask", "label": "Work in this folder", "hint": "Changes files in this folder and asks before anything beyond it" },
+        { "id": "plan", "label": "Read only", "hint": "Reads and explains, changes nothing without asking" },
+        { "id": "auto", "label": "Everything without asking", "hint": "Can delete files and run any command without a question" }
+      ],
+      "efforts": ["low", "medium", "high", "xhigh"]
+    },
+    "agy": {
+      "modes": [
+        { "id": "ask", "label": "Manual", "hint": "Asks before edits and commands", "onlyRunning": true },
+        { "id": "edits", "label": "Accept edits", "hint": "Edits project files without asking. Its own settings decide about commands" },
+        { "id": "plan", "label": "Plan", "hint": "Explores and presents a plan before editing" },
+        { "id": "guarded", "label": "Auto", "hint": "Runs edits and safe commands without asking" },
+        { "id": "auto", "label": "Everything without asking", "hint": "Can delete files and run any command without a question" }
+      ],
+      "efforts": ["low", "medium", "high", "xhigh", "max"]
+    }
+  }
+}

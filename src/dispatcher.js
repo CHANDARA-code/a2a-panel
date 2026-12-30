@@ -3,7 +3,7 @@ const fs = require('fs');
 const os = require('os');
 const { resolvePreferences } = require('./presets');
 const { MODEL_PATTERN, PROVIDERS, resolveBin, buildCommand, createParser, authFailurePattern, signInPromptPattern } = require('./providers');
-const { resolveAccount, accountEnv, markSignedOut } = require('./accounts');
+const { resolveAccount, accountEnv, markSignedOut, signInAdvice } = require('./accounts');
 const { claudeTools } = require('./api-services');
 const { snapshotWorkspace, describeChanges } = require('./workspace-changes');
 const {
@@ -17,6 +17,7 @@ const {
   killProcessTree,
   replaceFile
 } = require('./platform');
+const resourceGuard = require('./resource-guard');
 
 const { DATA_DIR, PACKAGE_ROOT } = require('./config');
 
@@ -71,7 +72,10 @@ const limits = () => ({
   wallMs: settings.get('A2A_TASK_TIMEOUT_MS'),
   idleMs: settings.get('A2A_IDLE_TIMEOUT_MS'),
   maxConcurrent: settings.get('A2A_MAX_CONCURRENT'),
-  maxOutputChars: settings.get('A2A_MAX_OUTPUT_CHARS')
+  maxOutputChars: settings.get('A2A_MAX_OUTPUT_CHARS'),
+  maxMemoryMb: settings.get('A2A_TASK_MAX_MEMORY_MB'),
+  maxCpuPercent: settings.get('A2A_TASK_MAX_CPU_PERCENT'),
+  lowPriority: settings.get('A2A_TASK_LOW_PRIORITY')
 });
 
 function cancelMarkerPath(taskId) {
@@ -132,23 +136,39 @@ function verifyMarkerPath(taskId) {
 }
 
 function isTaskProcessLive(taskId, pid) {
-  if (fs.existsSync(verifyMarkerPath(taskId))) {
-    const recordedStart = readTaskStart(taskId);
-    if (recordedStart && !startMatches(pid, recordedStart)) return false;
-    return isGroupAlive(pid);
-  }
+  const recordedStart = readTaskStart(taskId);
+  if (recordedStart && !startMatches(pid, recordedStart)) return false;
+  if (fs.existsSync(verifyMarkerPath(taskId))) return isGroupAlive(pid);
   const command = processCommand(pid);
-  if (command) {
-    const recordedStart = readTaskStart(taskId);
-    if (recordedStart && !startMatches(pid, recordedStart)) return false;
-    return commandRunsAgent(command);
-  }
-  return isGroupAlive(pid);
+  if (!command) return isGroupAlive(pid);
+  return Boolean(recordedStart) || commandRunsAgent(command);
 }
 
 function signalTaskTree(pid, signal) {
+  if (signal !== 'SIGCONT') {
+    resourceGuard.resumeTask(pid);
+  }
   killProcessTree(pid, signal);
 }
+
+function resumeLiveTasksAtLoad() {
+  let files = [];
+  try {
+    files = fs.readdirSync(LOGS_DIR);
+  } catch (err) {
+    return;
+  }
+  const pids = [];
+  for (const file of files) {
+    if (!file.endsWith('.pid')) continue;
+    const taskId = file.slice(0, -4);
+    const pid = readTaskPid(taskId);
+    if (pid && isTaskProcessLive(taskId, pid)) pids.push(pid);
+  }
+  if (pids.length) resourceGuard.resumeLeftovers(pids);
+}
+
+resumeLiveTasksAtLoad();
 
 function cancelTask(taskId) {
   if (!TASK_ID_PATTERN.test(taskId)) return { ok: false, code: 400, error: 'Invalid task id' };
@@ -263,11 +283,15 @@ const VERIFY_OUTPUT_LIMIT = 4000;
 
 function runVerification(command, cwd, logStream, taskId) {
   const timeoutMs = settings.get('A2A_VERIFY_TIMEOUT_MS');
+  const maxMemoryMb = settings.get('A2A_TASK_MAX_MEMORY_MB');
+  const maxCpuPercent = settings.get('A2A_TASK_MAX_CPU_PERCENT');
+  const lowPriority = settings.get('A2A_TASK_LOW_PRIORITY');
   const startedAt = Date.now();
   logStream.write(`\n=== VERIFICATION (run by a2a-panel, not the agent): ${command} ===\n`);
   return new Promise((resolve) => {
     let tail = '';
     let timedOut = false;
+    let memoryReason = null;
     let settled = false;
     const vCmd = verificationShellCommand(command);
     const child = spawnCommand(vCmd.bin, vCmd.args, { cwd, env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'], detached: !isWindows, ...vCmd.options });
@@ -285,15 +309,35 @@ function runVerification(command, cwd, logStream, taskId) {
       tail = (tail + text).slice(-VERIFY_OUTPUT_LIMIT);
     };
     const killTimers = [];
+    const releaseGuard = child.pid ? resourceGuard.watch({
+      pid: child.pid,
+      maxMemoryMb,
+      maxCpuPercent,
+      lowPriority,
+      onMemory: () => {
+        if (settled || memoryReason) return;
+        memoryReason = `Used more memory than the limit of ${maxMemoryMb} MB (A2A_TASK_MAX_MEMORY_MB)`;
+        try {
+          signalTaskTree(child.pid, 'SIGTERM');
+        } catch (err) {}
+        killTimers.push(setTimeout(() => {
+          try {
+            signalTaskTree(child.pid, 'SIGKILL');
+          } catch (err) {}
+        }, killEscalationMs()));
+      }
+    }) : () => {};
     const settle = (exitCode, extra = '') => {
       if (settled) return;
       settled = true;
+      releaseGuard();
       killTimers.forEach(clearTimeout);
       for (const file of trackFiles) fs.rmSync(file, { force: true });
       if (extra) tail = (tail + extra).slice(-VERIFY_OUTPUT_LIMIT);
-      const passed = exitCode === 0 && !timedOut;
-      logStream.write(`\n=== VERIFICATION ${passed ? 'PASSED' : 'FAILED'} (exit ${exitCode}${timedOut ? ', timed out' : ''}) ===\n`);
-      resolve({ command, exitCode, passed, timedOut, durationMs: Date.now() - startedAt, outputTail: tail });
+      const passed = exitCode === 0 && !timedOut && !memoryReason;
+      const reasonSuffix = timedOut ? ', timed out' : memoryReason ? ', memory limit exceeded' : '';
+      logStream.write(`\n=== VERIFICATION ${passed ? 'PASSED' : 'FAILED'} (exit ${exitCode}${reasonSuffix}) ===\n`);
+      resolve({ command, exitCode, passed, timedOut, memoryExceeded: Boolean(memoryReason), memoryReason, durationMs: Date.now() - startedAt, outputTail: tail });
     };
     child.stdout.on('data', onData);
     child.stderr.on('data', onData);
@@ -508,7 +552,7 @@ function runAgyTask({ role, prompt, workspace, mode = 'accept-edits', effort = '
   if (!TASK_EFFORTS.includes(effort)) {
     throw new Error(`Unsupported effort ${JSON.stringify(effort)}. Use ${TASK_EFFORTS.join(', ')}.`);
   }
-  const { wallMs, idleMs, maxConcurrent, maxOutputChars } = limits();
+  const { wallMs, idleMs, maxConcurrent, maxOutputChars, maxMemoryMb, maxCpuPercent, lowPriority } = limits();
   pruneOldLogs();
   if (maxConcurrent > 0) {
     const running = countRunningTasks();
@@ -629,9 +673,11 @@ function runAgyTask({ role, prompt, workspace, mode = 'accept-edits', effort = '
   taskRecord.outputChars = 0;
   taskRecord.outputTruncated = false;
   const timers = [];
+  let releaseGuard = () => {};
 
   const stopTimers = () => {
     finished = true;
+    releaseGuard();
     for (const timer of timers) {
       clearTimeout(timer);
       clearInterval(timer);
@@ -653,6 +699,18 @@ function runAgyTask({ role, prompt, workspace, mode = 'accept-edits', effort = '
     escalation.unref();
     timers.push(escalation);
   };
+
+  if (proc.pid) {
+    releaseGuard = resourceGuard.watch({
+      pid: proc.pid,
+      maxMemoryMb,
+      maxCpuPercent,
+      lowPriority,
+      onMemory: () => {
+        expire(`Used more memory than the limit of ${maxMemoryMb} MB (A2A_TASK_MAX_MEMORY_MB)`);
+      }
+    });
+  }
 
   if (wallMs > 0) {
     const wallTimer = setTimeout(() => expire(`Timed out after ${Math.round(wallMs / 1000)}s of wall-clock time (A2A_TASK_TIMEOUT_MS)`), wallMs);
@@ -780,7 +838,7 @@ function runAgyTask({ role, prompt, workspace, mode = 'accept-edits', effort = '
           taskRecord.error = `The API key of account ${resolvedAcc.id} was rejected (${detail}). Replace it in the panel (Accounts, Change key) or with "a2a-panel accounts key ${resolvedAcc.id}".`;
         } else {
           markSignedOut(resolvedAcc.id, 'Authentication failed during task');
-          taskRecord.error = `Account ${resolvedAcc.id} is not signed in (${detail}). Sign in again from the panel (Accounts) or with "a2a-panel accounts login ${resolvedAcc.id}".`;
+          taskRecord.error = `Account ${resolvedAcc.id} is not signed in (${detail}). ${signInAdvice(resolvedAcc)}`;
         }
       }
       logStream.write(`\n[A2A] Marked failed: ${taskRecord.error}\n`);
@@ -792,8 +850,8 @@ function runAgyTask({ role, prompt, workspace, mode = 'accept-edits', effort = '
       taskRecord.changes = describeChanges(targetCwd, workspaceBefore);
       recordUsage(taskRecord);
       try {
-        const { parseClaudeQuota, parseCodexQuota, findCodexRolloutRateLimits, checkAgyQuotaExhaustion } = require('./usage');
-        const { updateAccountLimits } = require('./accounts');
+        const { parseClaudeQuota, parseCodexQuota, findCodexRolloutRateLimits, checkAgyQuotaExhaustion, limitsAfterSuccess } = require('./usage');
+        const { updateAccountLimits, getAccount } = require('./accounts');
         let newLimits = null;
         if (provider === 'claude') {
           newLimits = parseClaudeQuota(taskRecord.rateLimitInfo, taskRecord);
@@ -808,6 +866,7 @@ function runAgyTask({ role, prompt, workspace, mode = 'accept-edits', effort = '
         } else if (provider === 'agy') {
           newLimits = checkAgyQuotaExhaustion(taskRecord, stderrTail);
         }
+        newLimits = newLimits || limitsAfterSuccess((getAccount(resolvedAcc.id) || {}).limits, taskRecord);
         if (newLimits) {
           updateAccountLimits(resolvedAcc.id, newLimits);
         }
@@ -834,9 +893,11 @@ function runAgyTask({ role, prompt, workspace, mode = 'accept-edits', effort = '
         logStream.write(`\n[A2A] ${taskRecord.error}\n`);
       } else if (!verification.passed) {
         taskRecord.status = 'failed';
-        taskRecord.error = verification.timedOut
-          ? `Verification timed out: ${verification_command}`
-          : `Verification failed (exit ${verification.exitCode}): ${verification_command}`;
+        taskRecord.error = verification.memoryReason
+          ? verification.memoryReason
+          : verification.timedOut
+            ? `Verification timed out: ${verification_command}`
+            : `Verification failed (exit ${verification.exitCode}): ${verification_command}`;
         logStream.write(`\n[A2A] Marked failed: ${taskRecord.error}\n`);
       }
       finalize();
@@ -847,7 +908,9 @@ function runAgyTask({ role, prompt, workspace, mode = 'accept-edits', effort = '
     taskId,
     taskRecord,
     cancel: () => {
+      releaseGuard();
       if (proc && !proc.killed) {
+        if (proc.pid) resourceGuard.resumeTask(proc.pid);
         proc.kill('SIGTERM');
         taskRecord.status = 'cancelled';
         taskRecord.finishedAt = new Date().toISOString();

@@ -3,6 +3,7 @@ import { Alert, App as AntApp, Button, Card, Empty, Flex, Skeleton, Tag, Typogra
 import { ArrowLeftOutlined, FileMarkdownOutlined, PlusOutlined } from "@ant-design/icons";
 import { api } from "../api";
 import type { PresetsResponse, Role } from "../api";
+import { useServerEvent } from "../events";
 import { NewPresetModal } from "./NewPresetModal";
 import { PresetEditor } from "./PresetEditor";
 
@@ -38,6 +39,10 @@ export function PresetsView({ isMobile }: PresetsViewProps) {
     });
     api.roles().then((r) => setRoles(r.roles)).catch(() => {});
   }, [refresh]); // isMobile only matters for the first pick
+
+  useServerEvent("presets", () => {
+    refresh();
+  });
 
   const guard = (action: () => void) => {
     if (!dirty) return action();

@@ -1,11 +1,12 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App as AntApp, ConfigProvider } from "antd";
 import { UsageView } from "../components/UsageView";
 import { api } from "../api";
 import type { AccountUsageEntry, AccountUsageReport } from "../api";
 import { useServerEvent } from "../events";
+import { formatDateTime } from "../format";
 
 vi.mock("../events", () => ({
   useServerEvent: vi.fn(),
@@ -89,7 +90,15 @@ describe("UsageView pagination and zero-usage truncation", () => {
   });
 
   it("counts a sign-in near its plan limit once, however many copies use it", async () => {
-    const limits = { checkedAt: null, status: "limited", detail: null, windows: [] } as unknown as AccountUsageEntry["limits"];
+    const later = new Date(Date.now() + 3_600_000).toISOString();
+    const checkedAt = new Date(Date.now() - 60_000).toISOString();
+    const limits: AccountUsageEntry["limits"] = {
+      checkedAt,
+      status: "limited",
+      detail: null,
+      validUntil: later,
+      windows: [],
+    };
     const original = { ...makeEntry(1, true), limits };
     const copies = [2, 3].map((i) => ({ ...makeEntry(i, true), limits, sharesSignInWith: original.id }));
     vi.spyOn(api, "usage").mockResolvedValue({
@@ -101,13 +110,139 @@ describe("UsageView pagination and zero-usage truncation", () => {
       accounts: [original, ...copies],
     });
     vi.spyOn(api, "accounts").mockResolvedValue({ accounts: [], providers: [] });
-    render(
+    const view = () => (
       <AntApp>
         <UsageView isMobile={false} />
-      </AntApp>,
+      </AntApp>
     );
+    const { rerender } = render(view());
     expect(await screen.findAllByText("Same limits as active-1")).toHaveLength(2);
     expect(screen.getByText("Near plan limit").closest(".ant-statistic")).toHaveTextContent(/Near plan limit1$/);
+    expect(screen.getAllByText("Provider rate limit active. Checked 1m ago.")).toHaveLength(3);
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse(later) + 1000);
+    rerender(view());
+    expect(screen.getByText("Near plan limit").closest(".ant-statistic")).toHaveTextContent(/Near plan limit0$/);
+    expect(screen.queryByText("Account limited")).not.toBeInTheDocument();
+  });
+
+  it("renders outdated windows without a bar and distinguishes current vs outdated limited alerts", async () => {
+    const now = Date.now();
+    const later = new Date(now + 2 * 3_600_000).toISOString();
+    const earlier = new Date(now - 2 * 3_600_000).toISOString();
+    const oldCheck = new Date(now - 14 * 86_400_000).toISOString();
+    const recentCheck = new Date(now - 5 * 60_000).toISOString();
+
+    const outdatedWindowAcc: AccountUsageEntry = {
+      ...makeEntry(1, true),
+      label: "Outdated Window Account",
+      limits: {
+        checkedAt: oldCheck,
+        status: "ok",
+        detail: null,
+        validUntil: earlier,
+        windows: [
+          {
+            name: "five_hour",
+            label: "5-hour",
+            usedPercent: 14,
+            resetsAt: earlier,
+            validUntil: earlier,
+          },
+        ],
+      },
+    };
+
+    const outdatedLimitedAcc: AccountUsageEntry = {
+      ...makeEntry(2, true),
+      label: "Outdated Limited Account",
+      limits: {
+        checkedAt: oldCheck,
+        status: "limited",
+        detail: "Old rate limit",
+        resetsAt: earlier,
+        validUntil: earlier,
+        windows: [],
+      },
+    };
+
+    const currentLimitedAcc: AccountUsageEntry = {
+      ...makeEntry(3, true),
+      label: "Current Limited Account",
+      limits: {
+        checkedAt: recentCheck,
+        status: "limited",
+        detail: "Hit plan cap",
+        resetsAt: later,
+        validUntil: later,
+        windows: [
+          {
+            name: "five_hour",
+            label: "5-hour",
+            usedPercent: 92,
+            resetsAt: later,
+            validUntil: later,
+          },
+        ],
+      },
+    };
+
+    const currentLimitedPeriodAcc: AccountUsageEntry = {
+      ...makeEntry(4, true),
+      label: "Period Detail Account",
+      limits: {
+        checkedAt: recentCheck,
+        status: "limited",
+        detail: "Quota exhausted.",
+        resetsAt: later,
+        validUntil: later,
+        windows: [],
+      },
+    };
+
+    vi.spyOn(api, "usage").mockResolvedValue({
+      days: 30,
+      from: "2026-11-30",
+      to: "2026-12-30",
+      generatedAt: new Date(now).toISOString(),
+      totals: { tasks: 20, total_tokens: 6000, cost_usd: 0.2 },
+      accounts: [outdatedWindowAcc, outdatedLimitedAcc, currentLimitedAcc, currentLimitedPeriodAcc],
+    });
+    vi.spyOn(api, "accounts").mockResolvedValue({ accounts: [], providers: [] });
+
+    render(
+      <ConfigProvider>
+        <AntApp>
+          <UsageView isMobile={false} />
+        </AntApp>
+      </ConfigProvider>,
+    );
+
+    const outdatedCard = (await screen.findByText("Outdated Window Account")).closest(".ant-card") as HTMLElement;
+    expect(within(outdatedCard).getByText("Out of date (was 14%)")).toBeInTheDocument();
+    expect(outdatedCard.querySelector(".ant-progress")).toBeNull();
+    const oldCheckedEl = within(outdatedCard).getByText(/Updates with the next task on this account\./);
+    expect(oldCheckedEl).toHaveAttribute("title", formatDateTime(oldCheck));
+
+    const outdatedLimitedCard = screen.getByText("Outdated Limited Account").closest(".ant-card") as HTMLElement;
+    expect(within(outdatedLimitedCard).queryByText("Account limited")).not.toBeInTheDocument();
+    expect(
+      within(outdatedLimitedCard).getByText(
+        /^Limit reached \d+[dhms]+ ago\. It is probably available again; the next task will show it\.$/,
+      ),
+    ).toBeInTheDocument();
+
+    const currentLimitedCard = screen.getByText("Current Limited Account").closest(".ant-card") as HTMLElement;
+    expect(within(currentLimitedCard).getByText("Account limited")).toBeInTheDocument();
+    expect(within(currentLimitedCard).getByText(/Hit plan cap\. Resets in/)).toBeInTheDocument();
+    expect(currentLimitedCard.querySelector(".ant-progress")).not.toBeNull();
+    expect(within(currentLimitedCard).getByText(/resets in /)).toBeInTheDocument();
+
+    const periodDetailCard = screen.getByText("Period Detail Account").closest(".ant-card") as HTMLElement;
+    expect(within(periodDetailCard).getByText(/Quota exhausted\. Resets in/)).toBeInTheDocument();
+
+    expect(screen.getByText("Near plan limit").closest(".ant-statistic")).toHaveTextContent(
+      /Near plan limit2$/,
+    );
   });
 
   it("debounces usage SSE bursts and clears pending refetch timer on unmount", async () => {

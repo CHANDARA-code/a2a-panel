@@ -1,0 +1,212 @@
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const STANDS_STILL_MS = 80;
+
+const CANDIDATES = {
+  darwin: ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'],
+  linux: ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser'],
+  win32: ['ProgramFiles', 'ProgramFiles(x86)', 'LOCALAPPDATA'].flatMap((name) => (process.env[name] ? [path.join(process.env[name], 'Google/Chrome/Application/chrome.exe'), path.join(process.env[name], 'Microsoft/Edge/Application/msedge.exe')] : []))
+};
+
+const findBrowser = () => [process.env.A2A_TEST_BROWSER, ...(CANDIDATES[process.platform] || [])].find((file) => file && fs.existsSync(file)) || null;
+
+const TELEGRAM_SCRIPT = `
+  const launch = new URLSearchParams(location.hash.slice(1));
+  const listeners = {};
+  window.__telegram = { back: new Set(), backVisible: false, haptics: [], questions: [], answer: true, closingQuestion: false };
+  const own = window.__telegram;
+  const version = launch.get('tgWebAppVersion') || '8.0';
+  window.Telegram = { WebApp: {
+    initData: launch.get('tgWebAppData') || '', version, colorScheme: 'light', themeParams: {},
+    isVersionAtLeast: (wanted) => Number(version) >= Number(wanted),
+    ready() {}, expand() {}, setHeaderColor() {}, setBackgroundColor() {},
+    enableClosingConfirmation() { own.closingQuestion = true; }, disableClosingConfirmation() { own.closingQuestion = false; },
+    showConfirm(text, done) { own.questions.push(text); setTimeout(() => done(own.answer), 30); },
+    onEvent(name, run) { (listeners[name] ||= new Set()).add(run); }, offEvent(name, run) { listeners[name]?.delete(run); },
+    HapticFeedback: { impactOccurred() {}, selectionChanged() {}, notificationOccurred: (kind) => own.haptics.push(kind) },
+    BackButton: { show() { own.backVisible = true; }, hide() { own.backVisible = false; }, onClick: (run) => own.back.add(run), offClick: (run) => own.back.delete(run) }
+  } };`;
+
+async function openBrowser() {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-browser-'));
+  const proc = spawn(findBrowser(), [
+    '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check',
+    '--disable-extensions', '--disable-background-networking', '--use-mock-keychain', ...(process.env.CI ? ['--no-sandbox'] : []), 'about:blank'
+  ], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const address = await new Promise((resolve, reject) => {
+    let output = '';
+    const timer = setTimeout(() => reject(new Error(`the browser did not start: ${output.slice(0, 400)}`)), 30000);
+    proc.stderr.on('data', (chunk) => {
+      output += chunk;
+      const found = output.match(/ws:\/\/\S+/);
+      if (!found) return;
+      clearTimeout(timer);
+      resolve(found[0]);
+    });
+  });
+  const socket = new WebSocket(address);
+  await new Promise((resolve, reject) => {
+    socket.onopen = resolve;
+    socket.onerror = () => reject(new Error('no connection to the browser'));
+  });
+  const answers = new Map();
+  const pages = new Map();
+  let next = 0;
+  socket.onmessage = ({ data }) => {
+    const message = JSON.parse(data);
+    if (message.id) {
+      const { resolve, reject } = answers.get(message.id);
+      answers.delete(message.id);
+      if (message.error) reject(new Error(message.error.message));
+      else resolve(message.result);
+      return;
+    }
+    pages.get(message.sessionId)?.(message);
+  };
+  const call = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
+    answers.set(++next, { resolve, reject });
+    socket.send(JSON.stringify({ id: next, method, params, sessionId }));
+  });
+
+  async function openPage(url, { width = 390, height = 844 } = {}) {
+    const { browserContextId } = await call('Target.createBrowserContext');
+    const { targetId } = await call('Target.createTarget', { url: 'about:blank', browserContextId });
+    const { sessionId } = await call('Target.attachToTarget', { targetId, flatten: true });
+    const send = (method, params) => call(method, params, sessionId);
+    const errors = [];
+    pages.set(sessionId, ({ method, params }) => {
+      if (method === 'Fetch.requestPaused') {
+        send('Fetch.fulfillRequest', { requestId: params.requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'text/javascript' }], body: Buffer.from(TELEGRAM_SCRIPT).toString('base64') }).catch(() => {});
+      }
+      if (method === 'Runtime.exceptionThrown') errors.push(params.exceptionDetails.exception?.description || params.exceptionDetails.text);
+    });
+    await send('Fetch.enable', { patterns: [{ urlPattern: 'https://telegram.org/*' }] });
+    await send('Runtime.enable');
+    await send('Network.enable');
+    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true });
+
+    const page = { errors, send };
+    page.run = async (expression) => {
+      const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+      if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text);
+      return result.value;
+    };
+    page.text = () => page.run('document.body.innerText');
+    page.until = async (what, expression, timeoutMs = 10000) => {
+      const startedAt = Date.now();
+      while (Date.now() - startedAt < timeoutMs) {
+        const value = await page.run(expression);
+        if (value) return value;
+        await sleep(20);
+      }
+      throw new Error(`waited ${timeoutMs} ms for ${what}. The page shows:\n${(await page.text()).slice(0, 700)}`);
+    };
+    page.shows = (text, timeoutMs) => page.until(`"${text}"`, `document.body.innerText.toLowerCase().includes(${JSON.stringify(text.toLowerCase())})`, timeoutMs);
+    page.timed = async (step) => {
+      const startedAt = Date.now();
+      await step();
+      return Date.now() - startedAt;
+    };
+    page.place = (text, inside = 'body') => page.until(`the button "${text}"`, `(() => {
+      const button = [...document.querySelectorAll(${JSON.stringify(`${inside} button, ${inside} .mode-option`)})].find((item) => item.textContent.trim().startsWith(${JSON.stringify(text)}) && !item.disabled);
+      if (!button) return null;
+      const box = () => button.getBoundingClientRect();
+      const bar = document.querySelector('.tab-bar');
+      const bottom = bar && !bar.contains(button) ? bar.getBoundingClientRect().top : innerHeight;
+      if (box().top < 0 || box().bottom > bottom) button.scrollIntoView({ block: 'center' });
+      const { left, top, width, height } = box();
+      return { x: left + width / 2, y: top + height / 2, width, height };
+    })()`);
+    page.tapAt = async ({ x, y }) => {
+      await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+    };
+    page.tap = async (text, inside) => {
+      let place = await page.place(text, inside);
+      for (let before = null; !before || before.x !== place.x || before.y !== place.y;) {
+        before = place;
+        await sleep(STANDS_STILL_MS);
+        place = await page.place(text, inside);
+      }
+      await page.tapAt(place);
+      return place;
+    };
+    page.pick = async (selector, value) => {
+      await page.until(selector, `!!document.querySelector(${JSON.stringify(selector)})`);
+      await page.run(`(() => { const field = document.querySelector(${JSON.stringify(selector)}); field.value = ${JSON.stringify(value)}; field.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    };
+    page.type = async (selector, text) => {
+      await page.until(selector, `!!document.querySelector(${JSON.stringify(selector)})`);
+      await page.run(`document.querySelector(${JSON.stringify(selector)}).focus()`);
+      await send('Input.insertText', { text });
+    };
+    page.network = ({ offline = false, latency = 0 } = {}) => send('Network.emulateNetworkConditions', { offline, latency, downloadThroughput: -1, uploadThroughput: -1 });
+    page.close = () => call('Target.closeTarget', { targetId });
+    await send('Page.navigate', { url });
+    return page;
+  }
+
+  return {
+    openPage,
+    close: async () => {
+      const gone = new Promise((resolve) => proc.once('exit', resolve));
+      proc.kill();
+      await gone;
+      fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    }
+  };
+}
+
+let lines = 0;
+
+function openLine(targetPort) {
+  const address = `10.9.0.${++lines}`;
+  const requests = [];
+  const losing = [];
+  let broken = false;
+  const server = http.createServer((req, res) => {
+    if (broken) return void req.socket.destroy();
+    const request = { method: req.method, url: req.url, at: Date.now(), status: 0 };
+    requests.push(request);
+    const headers = { ...req.headers, host: `127.0.0.1:${targetPort}`, 'cf-connecting-ip': address };
+    if (headers.origin) headers.origin = `http://127.0.0.1:${targetPort}`;
+    const upstream = http.request({ host: '127.0.0.1', port: targetPort, method: req.method, path: req.url, headers }, (answer) => {
+      const lost = losing.findIndex((rule) => rule.method === req.method && req.url.includes(rule.url));
+      if (lost !== -1) {
+        losing.splice(lost, 1);
+        answer.resume();
+        answer.on('end', () => req.socket.destroy());
+        return;
+      }
+      request.status = answer.statusCode;
+      res.writeHead(answer.statusCode, answer.headers);
+      answer.pipe(res);
+    });
+    upstream.on('error', () => req.socket.destroy());
+    res.on('close', () => upstream.destroy());
+    req.pipe(upstream);
+  });
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({
+    port: server.address().port,
+    requests,
+    loseAnswer: (method, url) => losing.push({ method, url }),
+    cut: () => {
+      broken = true;
+      server.closeAllConnections();
+    },
+    repair: () => {
+      broken = false;
+    },
+    close: () => {
+      server.closeAllConnections();
+      server.close();
+    }
+  })));
+}
+
+module.exports = { findBrowser, openBrowser, openLine, sleep };

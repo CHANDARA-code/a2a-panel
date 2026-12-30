@@ -7,6 +7,8 @@ const { LOGS_DIR, getAgentCard, runTask, cancelTask } = require('./dispatcher');
 const presets = require('./presets');
 const accounts = require('./accounts');
 const providers = require('./providers');
+const settings = require('./settings');
+const { backoffDelay, isTransient } = require('./resilience');
 
 class TeamError extends Error {
   constructor(message, code = 400) {
@@ -16,12 +18,33 @@ class TeamError extends Error {
 }
 
 const TEAM_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,47}$/;
-const RESERVED_IDS = new Set(['none', 'default']);
+const RESERVED_IDS = new Set(['none', 'default', 'batch']);
 const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 const { MODEL_PATTERN } = providers;
 const RUN_ID_PATTERN = /^run_\d+_[a-z0-9]+$/;
 const UNFINISHED_RUN_STATUSES = new Set(['planning', 'planned', 'running', 'reviewing']);
 const activeRuns = new Map();
+const runTimers = new Map();
+
+function clearRunTimer(runId) {
+  const entry = runTimers.get(runId);
+  if (!entry) return;
+  clearTimeout(entry.timer);
+  runTimers.delete(runId);
+}
+
+function ensureRunTimer(runId, targetMs) {
+  const existing = runTimers.get(runId);
+  if (existing && existing.at === targetMs) return;
+  clearRunTimer(runId);
+  const delay = Math.max(1, targetMs - Date.now());
+  const timer = setTimeout(() => {
+    runTimers.delete(runId);
+    guardRun(runId, () => scheduleTasks(runId));
+  }, delay);
+  timer.unref();
+  runTimers.set(runId, { timer, at: targetMs });
+}
 
 function assertValidRunId(runId) {
   if (typeof runId !== 'string' || !RUN_ID_PATTERN.test(runId)) {
@@ -264,7 +287,7 @@ function draftFromTemplate(templateId) {
   const signedIn = all.filter((a) => a.status && a.status.state === 'signed-in');
   const pool = (signedIn.length ? [...signedIn] : [...all]).sort((a, b) => Boolean(a.sharesSignInWith) - Boolean(b.sharesSignInWith));
   const pick = (provider, taken) => pool.find((a) => a.provider === provider && !taken.has(a.id)) || pool.find((a) => !taken.has(a.id)) || null;
-  const leading = new Set(listTeams().map((team) => team.leader.account));
+  const leading = new Set(listTeams().map((team) => team.leader && team.leader.account).filter(Boolean));
   const leader = pool.find((a) => a.provider === template.leader.provider && !leading.has(a.id))
     || pick(template.leader.provider, new Set())
     || all[0];
@@ -378,11 +401,11 @@ function deleteTeam(id) {
 function teamSnapshot(team) {
   return {
     name: team.name,
-    leader: {
+    leader: team.leader ? {
       account: team.leader.account,
       model: team.leader.model || null,
       effort: team.leader.effort
-    },
+    } : null,
     members: team.members.map((m) => ({ account: m.account, roles: m.roles || [] })),
     preset: team.preset || null,
     maxParallel: team.maxParallel || 1,
@@ -393,7 +416,7 @@ function teamSnapshot(team) {
 function teamsUsingAccount(accountId) {
   const teams = listTeams();
   return teams
-    .filter((t) => t.leader.account === accountId || t.members.some((m) => m.account === accountId))
+    .filter((t) => (t.leader && t.leader.account === accountId) || t.members.some((m) => m.account === accountId))
     .map((t) => t.name);
 }
 
@@ -441,25 +464,181 @@ function buildDevPrompt(team, run, task) {
     }
   }
   text += `### YOUR TASK\n${task.prompt}`;
-  if (!run.planApproved && task.verification_command) {
+  const bridgeRunsVerify = Boolean(run.planApproved && !task.round);
+  if (!bridgeRunsVerify && task.verification_command) {
     text += `\n\n### CHECK BEFORE YOU FINISH\nRun \`${task.verification_command}\` in the workspace and report its result.`;
   }
   return text;
 }
 
-function buildReviewPrompt(team, run, changes) {
+function buildReviewPrompt(team, run, changes, options = {}) {
   const taskLines = run.tasks.map((t) => {
     return `- ${t.id} ${t.title} -> ${t.assignee} (${t.role}): ${t.status}${t.error ? ': ' + t.error : ''}`;
   });
-
-  return [
+  const roundsLeft = Number(options.roundsLeft) || 0;
+  const sections = [
     `### YOUR ROLE\nYou lead "${team.name}". Review your team's work.`,
     `### GOAL\n${run.goal}`,
     `### PLAN\n${run.summary || ''}`,
     `### TASK RESULTS\n${taskLines.join('\n')}`,
-    `### WORKSPACE CHANGES\n${changes || ''}`,
-    `### OUTPUT\nInspect the changes (git diff) and reply with "Verdict: ACCEPTED" or "Verdict: REVISION NEEDED", then at most 10 short findings.`
-  ].join('\n\n');
+    `### WORKSPACE CHANGES\n${changes || ''}`
+  ];
+  if (roundsLeft > 0) {
+    const memberLines = (team.members || []).map((m) => {
+      const roleList = m.roles && m.roles.length ? m.roles.join(', ') : 'any';
+      return `- ${m.account}: roles ${roleList}`;
+    });
+    if (memberLines.length) {
+      sections.push(`### TEAM MEMBERS\n${memberLines.join('\n')}`);
+    }
+    sections.push(
+      `### OUTPUT\nInspect the changes (git diff) and reply with "Verdict: ACCEPTED" or "Verdict: REVISION NEEDED", then at most 10 short findings. If the verdict is REVISION NEEDED, you may add a \`\`\`json block with {"tasks": [...]} (same task format as the plan, at most 4 tasks, depending only on each other) to fix the findings.`
+    );
+  } else {
+    sections.push(
+      `### OUTPUT\nInspect the changes (git diff) and reply with "Verdict: ACCEPTED" or "Verdict: REVISION NEEDED", then at most 10 short findings.`
+    );
+  }
+  return sections.join('\n\n');
+}
+
+function parseReviewVerdict(output) {
+  if (!output || typeof output !== 'string') return null;
+  const match = /Verdict[*_]*:[*_\s]*(ACCEPTED|REVISION NEEDED)/i.exec(output);
+  if (!match) return null;
+  return match[1].toUpperCase() === 'ACCEPTED' ? 'accepted' : 'revision-needed';
+}
+
+const LIMIT_ERROR_PATTERN = new RegExp([
+  '\\busage\\s+limit\\b',
+  '\\bhit\\s+your\\s+limit\\b',
+  '\\brate[-_\\s]?limit(?:ed|s|\\s+exceeded|\\s+error)?\\b',
+  '\\bquota(?:\\s+exceeded|\\s+limit)?\\b',
+  '\\bresource[-_\\s]?exhausted\\b',
+  '\\bcapacity[-_\\s]?exhausted\\b',
+  '\\b(?:http(?:/\\d(?:\\.\\d)?)?|status(?:\\s+code)?|api\\s+error|error\\s+code)\\s*[:=]?\\s*429\\b',
+  '\\b429\\s+too\\s+many\\s+requests\\b',
+  '\\btoo\\s+many\\s+requests\\b',
+  '\\bnot\\s+signed\\s+in\\b',
+  '\\bsigned\\s+out\\b',
+  '\\basked\\s+for\\s+a\\s+sign-in\\b',
+  '\\bapi\\s+key\\b.*\\brejected\\b',
+  '\\bnot\\s+logged\\s+in\\b',
+  '\\boauth\\s+token\\s+has\\s+expired\\b',
+  '\\bplease\\s+run\\s+/login\\b',
+  '\\bauthentication_error\\b',
+  '\\bauthentication\\s+required\\b'
+].join('|'), 'i');
+
+function isLimitError(text) {
+  if (!text) return false;
+  return LIMIT_ERROR_PATTERN.test(String(text));
+}
+
+function classifyFailureReason(record) {
+  if (!record || record.status === 'cancelled') return null;
+  if (record.verification && record.verification.passed === false && !record.verification.memoryExceeded) return 'check';
+  const err = String(record.error || '');
+  if (isLimitError(err)) return 'limit';
+  if (isTransient(err)) return 'connection';
+  return null;
+}
+
+function teamRetryBaseMs() {
+  const raw = process.env.A2A_TEAM_RETRY_BASE_MS;
+  if (raw !== undefined && raw !== '') {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= 0) return parsed;
+  }
+  return 5000;
+}
+
+const allSlotsBusy = (err) => String(err.message).includes('Concurrency limit reached');
+const signInOf = (accountId) => accounts.getAccount(accountId)?.sharesSignInWith || accountId;
+
+function nextAttempt({ task, team, record, maxAttempts, limitedAccounts, isSignedIn } = {}) {
+  if (!task || !record) return null;
+  if (record.status === 'cancelled' || task.status === 'cancelled') return null;
+  const limit = Number.isInteger(maxAttempts) ? maxAttempts : settings.get('A2A_TEAM_ATTEMPTS');
+  const attempts = Array.isArray(task.attempts) ? task.attempts : [];
+  const tries = Number.isInteger(task.tries) ? task.tries : attempts.length;
+  if (tries >= limit) return null;
+
+  const currentAccount = record.account || task.assignee;
+  const errorText = String(record.error || '');
+
+  if (record.verification && record.verification.passed === false && !record.verification.memoryExceeded) {
+    const tail = String(record.verification.outputTail || '').slice(-2000);
+    const exitInfo = record.verification.timedOut
+      ? `timed out (exit ${record.verification.exitCode})`
+      : `exit code ${record.verification.exitCode}`;
+    const cmd = record.verification.command || task.verification_command || '';
+    const feedback = [
+      `The verification command \`${cmd}\` failed (${exitInfo}).`,
+      tail ? `Last output:\n${tail}` : '',
+      'Fix the root cause of this failure. Do not change or skip the check command.'
+    ].filter(Boolean).join('\n\n');
+    const conversationId = record.conversationId || null;
+    const prompt = conversationId ? feedback : `${task.prompt}\n\n### PREVIOUS CHECK FAILURE\n${feedback}`;
+    if (!conversationId && attempts.some((a) => a.reason === 'check' && a.account === currentAccount && a.error === errorText)) {
+      return null;
+    }
+    return {
+      reason: 'check',
+      account: currentAccount,
+      conversationId,
+      prompt,
+      delayMs: 0
+    };
+  }
+
+  if (isLimitError(errorText)) {
+    const blocked = new Set([currentAccount]);
+    for (const a of attempts) {
+      if (a && a.account && a.reason === 'limit') blocked.add(a.account);
+    }
+    if (limitedAccounts) {
+      for (const id of limitedAccounts) blocked.add(id);
+    }
+    const members = (team && Array.isArray(team.members)) ? team.members : [];
+    const usedSignIns = new Set([...blocked].map(signInOf));
+    const candidate = members.find((member) => {
+      if (!member || !member.account || usedSignIns.has(signInOf(member.account))) return false;
+      if (!memberAllowsRole(member, task.role)) return false;
+      if (typeof isSignedIn === 'function') return Boolean(isSignedIn(member.account));
+      if (typeof member.signedIn === 'boolean') return member.signedIn;
+      const acc = accounts.getAccount(member.account);
+      return Boolean(acc && acc.status && acc.status.state === 'signed-in');
+    });
+    if (!candidate) return null;
+    return {
+      reason: 'limit',
+      account: candidate.account,
+      conversationId: null,
+      prompt: `${task.prompt}\n\n### PREVIOUS ATTEMPT FAILED\nAccount ${currentAccount} failed with: ${errorText}`,
+      delayMs: 0
+    };
+  }
+
+  if (isTransient(errorText)) {
+    const connectionTries = attempts.filter((a) => a && a.reason === 'connection').length + 1;
+    const baseMs = teamRetryBaseMs();
+    const maxMs = Math.max(baseMs, 60000);
+    const delayMs = backoffDelay(connectionTries, { baseMs, maxMs });
+    const conversationId = record.conversationId || null;
+    const prompt = conversationId
+      ? 'The connection was interrupted. Continue where you stopped and finish the task.'
+      : task.prompt;
+    return {
+      reason: 'connection',
+      account: currentAccount,
+      conversationId,
+      prompt,
+      delayMs
+    };
+  }
+
+  return null;
 }
 
 function getWorkspaceChanges(cwd) {
@@ -614,7 +793,11 @@ function validatePlanTasks(plan, team) {
       error: reassignedNote,
       startedAt: null,
       finishedAt: null,
-      output: null
+      output: null,
+      changes: '',
+      attempts: [],
+      tries: 0,
+      notBefore: null
     };
 
     validatedTasks.push(taskObj);
@@ -775,6 +958,9 @@ function startRun({ teamId, goal, workspace, mode = 'plan' }) {
     summary: null,
     tasks: [],
     review: null,
+    reviews: [],
+    reviewVerdict: null,
+    fixRoundsUsed: 0,
     planApproved: false,
     usage: {
       total_tokens: 0
@@ -940,10 +1126,136 @@ function executeRun(runId) {
   return formatRun(run);
 }
 
+function startBatch({ title, workspace, maxParallel = 2, tasks, mode = 'accept-edits' } = {}) {
+  if (title !== undefined && title !== null) {
+    if (typeof title !== 'string' || title.trim().length > 80) {
+      throw new TeamError('title must be a string of at most 80 characters', 400);
+    }
+  }
+  const teamName = (typeof title === 'string' && title.trim()) ? title.trim() : 'Batch';
+
+  if (!workspace || typeof workspace !== 'string' || !path.isAbsolute(workspace)) {
+    throw new TeamError('Workspace must be an absolute path', 400);
+  }
+  let stat;
+  try {
+    stat = fs.statSync(workspace);
+  } catch (err) {
+    throw new TeamError('Workspace directory does not exist', 400);
+  }
+  if (!stat.isDirectory()) {
+    throw new TeamError('Workspace is not a directory', 400);
+  }
+  if (path.resolve(workspace) === path.resolve(PACKAGE_ROOT)) {
+    throw new TeamError('Workspace cannot be the bridge folder', 400);
+  }
+
+  const effectiveMaxParallel = maxParallel === undefined ? 2 : maxParallel;
+  if (!Number.isInteger(effectiveMaxParallel) || effectiveMaxParallel < 1 || effectiveMaxParallel > 4) {
+    throw new TeamError('maxParallel must be an integer between 1 and 4', 400);
+  }
+
+  if (mode !== 'accept-edits' && mode !== 'plan') {
+    throw new TeamError('Invalid mode: must be "accept-edits" or "plan"', 400);
+  }
+
+  if (!Array.isArray(tasks) || tasks.length < 1 || tasks.length > 12) {
+    throw new TeamError('tasks must be an array of 1 to 12 tasks', 400);
+  }
+
+  const batchAccounts = new Set();
+  let defaultProvider = null;
+
+  const normalizedTasks = tasks.map((raw, index) => {
+    if (!raw || typeof raw !== 'object') {
+      throw new TeamError(`Task at index ${index} must be an object`, 400);
+    }
+    if (typeof raw.prompt !== 'string' || !raw.prompt.trim() || raw.prompt.trim().startsWith('--') || raw.prompt.length > 20000) {
+      throw new TeamError(`Invalid prompt in task "${raw.id || `t${index + 1}`}"`, 400);
+    }
+    let accountId;
+    if (raw.account !== undefined && raw.account !== null && raw.account !== '') {
+      if (typeof raw.account !== 'string' || !accounts.getAccount(raw.account)) {
+        throw new TeamError(`Account "${raw.account}" does not exist`, 400);
+      }
+      accountId = raw.account;
+    } else {
+      const standard = accounts.resolveAccount(undefined);
+      accountId = standard.id;
+      defaultProvider = standard.provider;
+    }
+    batchAccounts.add(accountId);
+    const id = (typeof raw.id === 'string' && raw.id.trim()) ? raw.id.trim() : `t${index + 1}`;
+    return {
+      id,
+      title: (typeof raw.title === 'string' && raw.title.trim()) || id,
+      assignee: accountId,
+      role: raw.role,
+      prompt: raw.prompt,
+      acceptance_criteria: raw.acceptance_criteria,
+      verification_command: raw.verification_command,
+      depends_on: raw.depends_on
+    };
+  });
+
+  if (defaultProvider) {
+    accounts.listAccounts().filter((account) => account.provider === defaultProvider).forEach((account) => batchAccounts.add(account.id));
+  }
+
+  const batchTeam = {
+    name: teamName,
+    leader: null,
+    members: [...batchAccounts].map((account) => ({ account, roles: [] })),
+    preset: null,
+    maxParallel: effectiveMaxParallel,
+    review: false
+  };
+
+  let validatedTasks;
+  try {
+    validatedTasks = validatePlanTasks({ tasks: normalizedTasks }, batchTeam);
+  } catch (err) {
+    throw new TeamError(err.message, 400);
+  }
+
+  const runId = 'run_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
+  const run = {
+    id: runId,
+    teamId: 'batch',
+    teamName,
+    team: teamSnapshot(batchTeam),
+    goal: teamName,
+    workspace,
+    mode,
+    status: 'running',
+    startedAt: new Date().toISOString(),
+    finishedAt: null,
+    error: null,
+    leader: null,
+    summary: null,
+    tasks: validatedTasks,
+    review: null,
+    reviews: [],
+    reviewVerdict: null,
+    fixRoundsUsed: 0,
+    planApproved: true,
+    usage: {
+      total_tokens: 0
+    },
+    pid: process.pid
+  };
+
+  activeRuns.set(runId, run);
+  atomicWriteJson(runFile(runId), run);
+  guardRun(runId, () => scheduleTasks(runId));
+  return formatRun(run);
+}
+
 function scheduleTasks(runId) {
   const run = getRawRun(runId);
   if (!run) return;
   if (run.status !== 'running') {
+    clearRunTimer(runId);
     if (run.status === 'cancelled' && !run.tasks.some((t) => t.status === 'running')) activeRuns.delete(runId);
     return;
   }
@@ -966,6 +1278,7 @@ function scheduleTasks(runId) {
         task.status = 'skipped';
         task.error = `Skipped because ${failedDep} did not complete`;
         task.finishedAt = new Date().toISOString();
+        task.notBefore = null;
         changed = true;
       }
     }
@@ -983,6 +1296,12 @@ function scheduleTasks(runId) {
 
     if (!depsReady) continue;
 
+    const notBeforeMs = task.notBefore ? Date.parse(task.notBefore) : NaN;
+    if (Number.isFinite(notBeforeMs) && notBeforeMs > Date.now()) {
+      continue;
+    }
+
+    task.notBefore = null;
     task.status = 'running';
     task.startedAt = new Date().toISOString();
 
@@ -990,6 +1309,26 @@ function scheduleTasks(runId) {
   }
 
   atomicWriteJson(runFile(runId), run);
+
+  const now = Date.now();
+  let nearestWakeMs = null;
+  for (const task of run.tasks) {
+    if (task.status !== 'pending' || !task.notBefore) continue;
+    const depsReady = (task.depends_on || []).every((depId) => {
+      const dep = run.tasks.find((t) => t.id === depId);
+      return dep && dep.status === 'completed';
+    });
+    if (!depsReady) continue;
+    const ms = Date.parse(task.notBefore);
+    if (!Number.isFinite(ms)) continue;
+    const wakeAt = Math.max(now + 1, ms);
+    if (nearestWakeMs === null || wakeAt < nearestWakeMs) nearestWakeMs = wakeAt;
+  }
+  if (nearestWakeMs !== null && run.status === 'running') {
+    ensureRunTimer(runId, nearestWakeMs);
+  } else {
+    clearRunTimer(runId);
+  }
 
   const unfinished = run.tasks.some((t) => t.status === 'pending' || t.status === 'running');
   if (!unfinished) {
@@ -1001,19 +1340,33 @@ function startTaskExecution(runId, task) {
   const currentRun = getRawRun(runId);
   if (!currentRun || currentRun.status === 'cancelled') return;
   const team = currentRun.team;
-  const devPrompt = buildDevPrompt(team, currentRun, task);
+  const retryPrompt = task.retryPrompt || null;
+  const retryConversationId = task.retryConversationId || null;
+  delete task.retryPrompt;
+  delete task.retryConversationId;
+  task.tries = (task.tries || 0) + 1;
+  if (!Array.isArray(task.attempts)) task.attempts = [];
+
+  const prompt = retryConversationId
+    ? retryPrompt
+    : retryPrompt
+      ? buildDevPrompt(team, currentRun, { ...task, prompt: retryPrompt })
+      : buildDevPrompt(team, currentRun, task);
+  const bridgeRunsVerify = Boolean(currentRun.planApproved && !task.round);
 
   try {
     const proc = runTask({
       account: task.assignee,
       role: task.role,
-      prompt: devPrompt,
+      prompt,
+      conversation_id: retryConversationId || undefined,
+      persona: retryConversationId ? false : true,
       workspace: currentRun.workspace,
-      mode: 'accept-edits',
+      mode: currentRun.teamId === 'batch' && currentRun.mode === 'plan' ? 'plan' : 'accept-edits',
       effort: 'high',
       preset: team.preset === null ? undefined : team.preset,
-      acceptance_criteria: task.acceptance_criteria,
-      verification_command: currentRun.planApproved ? task.verification_command : undefined,
+      acceptance_criteria: retryConversationId ? undefined : task.acceptance_criteria,
+      verification_command: bridgeRunsVerify ? task.verification_command : undefined,
       onDone: (taskRecord) => {
         guardRun(runId, () => handleTaskDone(runId, task.id, taskRecord));
       },
@@ -1024,19 +1377,41 @@ function startTaskExecution(runId, task) {
     task.taskId = proc.taskId;
     atomicWriteJson(runFile(runId), currentRun);
   } catch (err) {
-    if (err.message && err.message.includes('Concurrency limit reached')) {
+    if (allSlotsBusy(err)) {
       task.status = 'pending';
       task.startedAt = null;
+      task.tries = Math.max(0, (task.tries || 1) - 1);
+      if (retryPrompt) task.retryPrompt = retryPrompt;
+      if (retryConversationId) task.retryConversationId = retryConversationId;
+      task.notBefore = new Date(Date.now() + teamRetryBaseMs()).toISOString();
       atomicWriteJson(runFile(runId), currentRun);
-      setTimeout(() => guardRun(runId, () => scheduleTasks(runId)), 5000).unref();
       return;
     }
+    const finishedAt = new Date().toISOString();
+    task.attempts.push({
+      taskId: null,
+      account: task.assignee,
+      error: err.message,
+      reason: null,
+      startedAt: task.startedAt,
+      finishedAt
+    });
     task.status = 'failed';
     task.error = err.message;
-    task.finishedAt = new Date().toISOString();
+    task.finishedAt = finishedAt;
     atomicWriteJson(runFile(runId), currentRun);
     scheduleTasks(runId);
   }
+}
+
+function collectRunLimitedAccounts(run) {
+  const limited = new Set();
+  for (const t of run.tasks || []) {
+    for (const a of t.attempts || []) {
+      if (a && a.reason === 'limit' && a.account) limited.add(a.account);
+    }
+  }
+  return limited;
 }
 
 function handleTaskDone(runId, taskId, taskRecord) {
@@ -1045,18 +1420,85 @@ function handleTaskDone(runId, taskId, taskRecord) {
   const task = run.tasks.find((t) => t.id === taskId);
   if (!task) return;
 
-  if (run.status === 'cancelled') {
-    task.status = 'cancelled';
-  } else {
-    task.status = taskRecord.status;
-    task.error = taskRecord.error || null;
-  }
+  const finishedAt = new Date().toISOString();
   task.output = taskRecord.output || '';
-  task.finishedAt = new Date().toISOString();
+  task.changes = taskRecord.changes || '';
   if (taskRecord.verification) {
     task.verification = taskRecord.verification;
   }
   run.usage.total_tokens = (run.usage.total_tokens || 0) + (taskRecord.usage?.total_tokens || 0);
+  if (!Array.isArray(task.attempts)) task.attempts = [];
+
+  if (run.status === 'cancelled' || taskRecord.status === 'cancelled') {
+    task.attempts.push({
+      taskId: taskRecord.id || task.taskId,
+      account: taskRecord.account || task.assignee,
+      error: taskRecord.error || null,
+      reason: null,
+      startedAt: task.startedAt,
+      finishedAt
+    });
+    task.status = 'cancelled';
+    task.error = run.status === 'cancelled' ? (task.error || null) : (taskRecord.error || null);
+    task.finishedAt = finishedAt;
+    task.notBefore = null;
+    atomicWriteJson(runFile(runId), run);
+    scheduleTasks(runId);
+    return;
+  }
+
+  if (taskRecord.status === 'completed') {
+    task.attempts.push({
+      taskId: taskRecord.id || task.taskId,
+      account: taskRecord.account || task.assignee,
+      error: null,
+      reason: null,
+      startedAt: task.startedAt,
+      finishedAt
+    });
+    task.status = 'completed';
+    task.error = null;
+    task.finishedAt = finishedAt;
+    task.notBefore = null;
+    atomicWriteJson(runFile(runId), run);
+    scheduleTasks(runId);
+    return;
+  }
+
+  const limitedAccounts = collectRunLimitedAccounts(run);
+  const maxAttempts = settings.get('A2A_TEAM_ATTEMPTS');
+  const next = nextAttempt({
+    task,
+    team: run.team,
+    record: taskRecord,
+    maxAttempts,
+    limitedAccounts
+  });
+  const reason = next ? next.reason : classifyFailureReason(taskRecord);
+  task.attempts.push({
+    taskId: taskRecord.id || task.taskId,
+    account: taskRecord.account || task.assignee,
+    error: taskRecord.error || null,
+    reason,
+    startedAt: task.startedAt,
+    finishedAt
+  });
+
+  if (next) {
+    task.assignee = next.account;
+    task.status = 'pending';
+    task.error = taskRecord.error || null;
+    task.retryPrompt = next.prompt;
+    task.retryConversationId = next.conversationId || null;
+    task.notBefore = next.delayMs > 0 ? new Date(Date.now() + next.delayMs).toISOString() : null;
+    task.startedAt = null;
+    task.finishedAt = null;
+  } else {
+    task.status = taskRecord.status;
+    task.error = taskRecord.error || null;
+    task.finishedAt = finishedAt;
+    task.notBefore = null;
+  }
 
   atomicWriteJson(runFile(runId), run);
   scheduleTasks(runId);
@@ -1067,11 +1509,66 @@ function handleTaskError(runId, taskId, err) {
   if (!run) return;
   const task = run.tasks.find((t) => t.id === taskId);
   if (!task) return;
-  task.status = 'failed';
-  task.error = err.message;
-  task.finishedAt = new Date().toISOString();
+  const finishedAt = new Date().toISOString();
+  if (!Array.isArray(task.attempts)) task.attempts = [];
+  const record = { id: task.taskId, account: task.assignee, status: 'failed', error: err.message };
+  const next = run.status === 'cancelled' ? null : nextAttempt({
+    task,
+    team: run.team,
+    record,
+    maxAttempts: settings.get('A2A_TEAM_ATTEMPTS'),
+    limitedAccounts: collectRunLimitedAccounts(run)
+  });
+  task.attempts.push({
+    taskId: task.taskId,
+    account: task.assignee,
+    error: err.message,
+    reason: next ? next.reason : classifyFailureReason(record),
+    startedAt: task.startedAt,
+    finishedAt
+  });
+  if (next) {
+    task.assignee = next.account;
+    task.status = 'pending';
+    task.error = err.message;
+    task.retryPrompt = next.prompt;
+    task.retryConversationId = next.conversationId || null;
+    task.notBefore = next.delayMs > 0 ? new Date(Date.now() + next.delayMs).toISOString() : null;
+    task.startedAt = null;
+    task.finishedAt = null;
+  } else {
+    task.status = 'failed';
+    task.error = err.message;
+    task.finishedAt = finishedAt;
+    task.notBefore = null;
+  }
   atomicWriteJson(runFile(runId), run);
   scheduleTasks(runId);
+}
+
+function validateFixTasks(parsed, team, round, existingTasks) {
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.tasks)) {
+    throw new Error('Fix plan must contain a "tasks" array');
+  }
+  if (parsed.tasks.length < 1 || parsed.tasks.length > 4) {
+    throw new Error('Fix plan must contain between 1 and 4 tasks');
+  }
+  const validated = validatePlanTasks(parsed, team);
+  const existingIds = new Set((existingTasks || []).map((t) => t.id));
+  const prefix = `fix${round}-`;
+  const remapped = validated.map((t) => {
+    const nextId = `${prefix}${t.id}`;
+    if (existingIds.has(nextId)) {
+      throw new Error(`Duplicate fix task id "${nextId}"`);
+    }
+    return {
+      ...t,
+      id: nextId,
+      depends_on: (t.depends_on || []).map((dep) => `${prefix}${dep}`),
+      round
+    };
+  });
+  return remapped;
 }
 
 function checkReviewOrFinish(runId) {
@@ -1080,13 +1577,18 @@ function checkReviewOrFinish(runId) {
 
   const team = run.team;
   const anyCompleted = run.tasks.some((t) => t.status === 'completed');
+  const reviewedCount = Array.isArray(run.reviews) ? run.reviews.length : (run.review ? 1 : 0);
+  const fixRoundsUsed = run.fixRoundsUsed || 0;
+  const needsReview = Boolean(team.review && team.leader && anyCompleted && reviewedCount <= fixRoundsUsed);
 
-  if (team.review && anyCompleted && !run.review) {
+  if (needsReview) {
     run.status = 'reviewing';
     atomicWriteJson(runFile(runId), run);
 
+    const maxFixRounds = settings.get('A2A_TEAM_FIX_ROUNDS');
+    const roundsLeft = Math.max(0, maxFixRounds - fixRoundsUsed);
     const changes = getWorkspaceChanges(run.workspace);
-    const reviewPrompt = buildReviewPrompt(team, run, changes);
+    const reviewPrompt = buildReviewPrompt(team, run, changes, { roundsLeft });
 
     try {
       const revProc = runTask({
@@ -1103,12 +1605,41 @@ function checkReviewOrFinish(runId) {
           guardRun(runId, () => {
             const fresh = getRawRun(runId);
             if (!fresh) return;
+            const rawOutput = revRecord.output || '';
+            const clippedOutput = rawOutput.slice(-4000);
+            const verdict = revRecord.status === 'completed' ? parseReviewVerdict(rawOutput) : null;
+            const roundNum = fresh.fixRoundsUsed || 0;
+            const reviewEntry = {
+              round: roundNum,
+              taskId: revRecord.id,
+              status: revRecord.status,
+              verdict,
+              output: clippedOutput
+            };
+            fresh.reviews = Array.isArray(fresh.reviews) ? [...fresh.reviews, reviewEntry] : [reviewEntry];
             fresh.review = {
               taskId: revRecord.id,
               status: revRecord.status,
-              output: (revRecord.output || '').slice(-4000)
+              verdict,
+              output: clippedOutput
             };
+            fresh.reviewVerdict = verdict;
             fresh.usage.total_tokens = (fresh.usage.total_tokens || 0) + (revRecord.usage?.total_tokens || 0);
+
+            const allowedFixRounds = settings.get('A2A_TEAM_FIX_ROUNDS');
+            if (fresh.status !== 'cancelled' && revRecord.status === 'completed' && verdict === 'revision-needed' && roundNum < allowedFixRounds) {
+              try {
+                const parsedFix = parsePlan(rawOutput);
+                const nextRound = roundNum + 1;
+                const fixTasks = validateFixTasks(parsedFix, fresh.team, nextRound, fresh.tasks);
+                fresh.tasks.push(...fixTasks);
+                fresh.fixRoundsUsed = nextRound;
+                fresh.status = 'running';
+                atomicWriteJson(runFile(runId), fresh);
+                scheduleTasks(runId);
+                return;
+              } catch (err) {}
+            }
             finalizeRun(fresh);
           });
         },
@@ -1116,11 +1647,22 @@ function checkReviewOrFinish(runId) {
           guardRun(runId, () => {
             const fresh = getRawRun(runId);
             if (!fresh) return;
+            const roundNum = fresh.fixRoundsUsed || 0;
+            const reviewEntry = {
+              round: roundNum,
+              taskId: null,
+              status: 'failed',
+              verdict: null,
+              output: err.message
+            };
+            fresh.reviews = Array.isArray(fresh.reviews) ? [...fresh.reviews, reviewEntry] : [reviewEntry];
             fresh.review = {
               taskId: null,
               status: 'failed',
+              verdict: null,
               output: err.message
             };
+            fresh.reviewVerdict = null;
             finalizeRun(fresh);
           });
         }
@@ -1128,16 +1670,34 @@ function checkReviewOrFinish(runId) {
       run.review = {
         taskId: revProc.taskId,
         status: 'running',
+        verdict: null,
         output: ''
       };
       atomicWriteJson(runFile(runId), run);
       return;
     } catch (err) {
+      if (allSlotsBusy(err)) {
+        run.status = 'running';
+        atomicWriteJson(runFile(runId), run);
+        ensureRunTimer(runId, Date.now() + teamRetryBaseMs());
+        return;
+      }
+      const roundNum = run.fixRoundsUsed || 0;
+      const reviewEntry = {
+        round: roundNum,
+        taskId: null,
+        status: 'failed',
+        verdict: null,
+        output: err.message
+      };
+      run.reviews = Array.isArray(run.reviews) ? [...run.reviews, reviewEntry] : [reviewEntry];
       run.review = {
         taskId: null,
         status: 'failed',
+        verdict: null,
         output: err.message
       };
+      run.reviewVerdict = null;
       finalizeRun(run);
       return;
     }
@@ -1147,17 +1707,28 @@ function checkReviewOrFinish(runId) {
 }
 
 function finalizeRun(run) {
+  clearRunTimer(run.id);
   if (run.status === 'cancelled') {
     run.finishedAt = new Date().toISOString();
   } else if (run.status === 'running' || run.status === 'reviewing') {
     const allCompleted = run.tasks.length > 0 && run.tasks.every((t) => t.status === 'completed');
-    if (allCompleted) {
+    const repaired = run.fixRoundsUsed > 0 && run.reviewVerdict === 'accepted' && run.tasks.every((t) => t.round !== run.fixRoundsUsed || t.status === 'completed');
+    if (allCompleted || repaired) {
       run.status = 'completed';
       run.error = null;
     } else {
       run.status = 'failed';
       const failedCount = run.tasks.filter((t) => t.status !== 'completed').length;
-      run.error = `${failedCount} of ${run.tasks.length} tasks did not complete`;
+      const baseError = `${failedCount} of ${run.tasks.length} tasks did not complete`;
+      const maxAttempts = settings.get('A2A_TEAM_ATTEMPTS');
+      const failedWithErrors = run.tasks.filter((t) => t.status === 'failed' && t.error);
+      const exhausted = run.tasks.some((t) => t.status === 'failed' && ((t.tries || 0) >= maxAttempts || (t.tries || 0) > 1));
+      if (exhausted && failedWithErrors.length > 0) {
+        const details = failedWithErrors.map((t) => `${t.id}: ${t.error}`).join('; ');
+        run.error = `${baseError}: ${details}`;
+      } else {
+        run.error = baseError;
+      }
     }
     run.finishedAt = new Date().toISOString();
   }
@@ -1166,6 +1737,7 @@ function finalizeRun(run) {
 }
 
 function failRun(runId, err) {
+  clearRunTimer(runId);
   try {
     const run = getRawRun(runId);
     if (run && UNFINISHED_RUN_STATUSES.has(run.status)) {
@@ -1197,6 +1769,7 @@ function cancelRun(runId) {
 }
 
 function cancelClaimedRun(runId) {
+  clearRunTimer(runId);
   const run = getRawRun(runId);
   if (!run) throw new TeamError(`Run "${runId}" not found`, 404);
 
@@ -1211,6 +1784,9 @@ function cancelClaimedRun(runId) {
     run.review.status = 'cancelled';
   }
   for (const t of run.tasks) {
+    t.notBefore = null;
+    delete t.retryPrompt;
+    delete t.retryConversationId;
     if (t.status === 'running' && t.taskId) {
       try { cancelTask(t.taskId); } catch (err) {}
       t.status = 'cancelled';
@@ -1238,6 +1814,7 @@ module.exports = {
   deleteTeam,
   teamsUsingAccount,
   startRun,
+  startBatch,
   executeRun,
   cancelRun,
   getRun,
@@ -1251,5 +1828,7 @@ module.exports = {
   buildDevPrompt,
   buildReviewPrompt,
   parsePlan,
-  validatePlanTasks
+  parseReviewVerdict,
+  validatePlanTasks,
+  nextAttempt
 };

@@ -14,6 +14,13 @@ const settings = require('./settings');
 const telegram = require('./telegram');
 const apiServices = require('./api-services');
 const sessionApi = require('./session-api');
+const approvals = require('./approvals');
+const actions = require('./remote-actions');
+const miniapp = require('./miniapp');
+const security = require('./security');
+const configChanges = require('./config-changes');
+const setupGuide = require('./setup-guide');
+const { usageStamp } = require('./usage');
 
 const BASE_PATH = '/dashboard';
 const DIST_DIR = path.join(PACKAGE_ROOT, 'panel', 'dist');
@@ -28,6 +35,8 @@ const MAX_REMOVED_TASKS = 1000;
 const TASK_FILE_TYPES = ['log', 'cancelled', 'pid', 'start', 'verify'];
 const MAX_PROMPT_LENGTH = 20000;
 const MAX_BODY_BYTES = 1024 * 1024;
+const MAX_WAIT_SECONDS = 3600;
+const APP_LOG_BYTES = 12000;
 const LOG_SEPARATOR = '--------------------------------------------------';
 const MODES = ['accept-edits', 'plan'];
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -427,6 +436,60 @@ async function handleTelegram(req, res, method, pathname) {
   return true;
 }
 
+async function handleApprovals(req, res, method, pathname) {
+  const run = async (fn) => {
+    try {
+      await fn();
+    } catch (err) {
+      const status = err instanceof approvals.ApprovalError ? err.status : err.message === 'Payload too large' || err.message === 'Invalid JSON' ? 400 : 500;
+      sendJson(res, status, { error: err.message, code: err.code, ...(err.approval ? { approval: err.approval } : {}) });
+    }
+  };
+  if (method === 'GET' && pathname === '/api/approvals') {
+    await run(async () => {
+      await actions.syncPlans();
+      sendJson(res, 200, approvals.list({ history: 50 }));
+    });
+    return true;
+  }
+  if (method === 'POST' && pathname === '/api/approvals') {
+    await run(async () => {
+      const { title, details, risk, minutes, from } = await readJson(req);
+      if (minutes !== undefined && !(Number.isFinite(minutes) && minutes >= 1 && minutes <= 1440)) throw new approvals.ApprovalError('minutes must be 1 to 1440');
+      const { approval } = await approvals.create({ kind: 'agent-question', params: { title, details, risk }, source: 'agent', requestedBy: typeof from === 'string' && from.trim() ? from : 'An agent', minutes });
+      sendJson(res, 201, { approval });
+    });
+    return true;
+  }
+  const match = pathname.match(/^\/api\/approvals\/(ap_[a-f0-9]{16})\/(decision|wait|withdraw)$/);
+  if (method === 'POST' && match && match[2] === 'decision') {
+    await run(async () => {
+      const { decision, fingerprint } = await readJson(req);
+      sendJson(res, 200, { approval: await approvals.decide(match[1], { decision, fingerprint, by: 'You, in the panel', via: 'panel' }) });
+    });
+    return true;
+  }
+  if (method === 'POST' && match && match[2] === 'withdraw') {
+    await run(async () => {
+      approvals.withdraw((record) => record.id === match[1] && (record.kind === 'agent-question' || record.kind === 'config-change'), 'The agent does not wait for this anymore.');
+      sendJson(res, 200, { approval: approvals.get(match[1]) });
+    });
+    return true;
+  }
+  if (method === 'POST' && match) {
+    await run(async () => {
+      const seconds = Number((await readJson(req)).timeoutSeconds);
+      let cancel = null;
+      res.on('close', () => cancel && cancel());
+      const approval = await approvals.wait(match[1], Math.min(Number.isFinite(seconds) && seconds >= 0 ? seconds : 300, MAX_WAIT_SECONDS) * 1000, (fn) => { cancel = fn; });
+      if (!res.destroyed) sendJson(res, 200, { approval });
+    });
+    return true;
+  }
+  sendJson(res, 404, { error: 'Not found' });
+  return true;
+}
+
 // /api/presets[/:id[/default]]
 async function handlePresets(req, res, method, pathname) {
   const match = pathname.match(/^\/api\/presets(?:\/([\w-]+)(?:\/(default))?)?$/);
@@ -477,16 +540,18 @@ async function handlePresets(req, res, method, pathname) {
 }
 
 function decorateAccount(acc) {
-  const { getBudgetUsed, accountUsageTotals } = require('./usage');
+  const { getBudgetUsed, accountUsageTotals, limitsView } = require('./usage');
   const u = accountUsageTotals(acc);
   return {
     ...acc,
     signInGroup: undefined,
     sharesSignInWith: acc.sharesSignInWith || null,
     system: Boolean(acc.system),
+    attention: accounts.attentionOf(acc),
+    yearToken: acc.yearToken || null,
     usage: { tasks: u.tasks, total_tokens: u.total_tokens },
     budget: acc.budget || null,
-    limits: acc.limits || null,
+    limits: limitsView(acc.limits),
     budgetUsed: acc.budget ? getBudgetUsed(acc) : null,
     avatarUrl: acc.avatarUrl || null,
     apiKey: acc.apiKey ? { ...acc.apiKey, serviceName: (apiServices.getService(acc.apiKey.service) || { name: acc.apiKey.service }).name } : null
@@ -615,7 +680,7 @@ async function handleAccounts(req, res, method, pathname) {
     return true;
   }
 
-  const accountMatch = pathname.match(/^\/api\/accounts(?:\/([\w-]+)(?:\/(check|login|logout|models|api-key|duplicate))?)?$/);
+  const accountMatch = pathname.match(/^\/api\/accounts(?:\/([\w-]+)(?:\/(check|login|logout|models|api-key|duplicate|token))?)?$/);
   if (!accountMatch) return false;
   const [, id, action] = accountMatch;
 
@@ -664,6 +729,15 @@ async function handleAccounts(req, res, method, pathname) {
       const account = accounts.setApiKey(id, body);
       const checked = await accounts.checkAccount(account.id).catch(() => account);
       sendJson(res, 200, { account: decorateAccount(checked) });
+    });
+    return true;
+  }
+
+  if (id && action === 'token' && (method === 'PUT' || method === 'DELETE')) {
+    await run(async () => {
+      if (method === 'PUT') accounts.setYearToken(id, (await readJson(req)).token);
+      else accounts.removeYearToken(id);
+      sendJson(res, 200, { account: decorateAccount(await accounts.checkAccount(id)) });
     });
     return true;
   }
@@ -735,7 +809,7 @@ async function handleAccounts(req, res, method, pathname) {
         });
       });
       if (failure) return sendJson(res, 502, { error: `Sign-out failed: ${failure}` });
-      accounts.markSignedOut(id, 'Logged out');
+      accounts.markSignedOut(id, 'Logged out', { onPurpose: true });
       sendJson(res, 200, { account: decorateAccount(accounts.getAccount(id)) });
     });
     return true;
@@ -743,6 +817,17 @@ async function handleAccounts(req, res, method, pathname) {
 
   sendJson(res, 405, { error: 'Method not allowed' });
   return true;
+}
+
+async function handleBatches(req, res, method) {
+  if (method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
+  try {
+    const { title, workspace, maxParallel, tasks } = await readJson(req);
+    sendJson(res, 202, { run: teams.startBatch({ title, workspace, maxParallel, tasks }) });
+  } catch (err) {
+    const status = err instanceof teams.TeamError ? err.code : err.message === 'Payload too large' || err.message === 'Invalid JSON' ? 400 : 500;
+    sendJson(res, status, { error: err.message });
+  }
 }
 
 async function handleTeams(req, res, method, pathname) {
@@ -1053,16 +1138,6 @@ function handleLogStream(req, res, id, query) {
   res.on('error', cleanup);
 }
 
-function getUsageStamp() {
-  const usageFile = path.join(LOGS_DIR, 'usage.jsonl');
-  try {
-    const s = fs.statSync(usageFile);
-    return `${s.mtimeMs}:${s.size}`;
-  } catch (err) {
-    return 'none';
-  }
-}
-
 function dirJsonStamp(dir) {
   if (!fs.existsSync(dir)) return '';
   try {
@@ -1096,6 +1171,7 @@ function watcherTick() {
   const currentTasksStamp = getTasksStamp();
   const hasRunning = lastTasksList.some((t) => t.status === 'running');
   if (currentTasksStamp !== lastTasksStamp || hasRunning) {
+    if (currentTasksStamp !== lastTasksStamp) miniapp.changed('task');
     lastTasksStamp = currentTasksStamp;
     const currentTasks = listTasks();
     const prints = taskPrints(currentTasks);
@@ -1118,14 +1194,16 @@ function watcherTick() {
     lastTasksList = currentTasks;
     if (changed.length || removed.length) broadcastEvent('tasks', { tasks: changed, removed, full: false });
     if (changed.length) telegram.tasksChanged(changed);
+    if (changed.length || removed.length) miniapp.changed();
   }
 
   for (const client of [...logClients]) sendLogChunk(client);
 
-  const currentUsageStamp = getUsageStamp();
+  const currentUsageStamp = usageStamp();
   if (currentUsageStamp !== lastUsageStamp) {
     lastUsageStamp = currentUsageStamp;
     broadcastEvent('usage', {});
+    miniapp.changed();
   }
 
   const currentTeamsStamp = getTeamsStamp();
@@ -1133,15 +1211,22 @@ function watcherTick() {
     lastTeamsStamp = currentTeamsStamp;
     broadcastEvent('teams', {});
     telegram.runsChanged();
+    plansChanged();
+    miniapp.changed();
   }
+}
+
+function plansChanged() {
+  actions.syncPlans().catch((err) => console.warn(`[A2A Approvals] ${err.message}`));
 }
 
 function startWatcher() {
   if (watcherTimer) return;
+  plansChanged();
   lastTasksStamp = getTasksStamp();
   lastTasksList = listTasks();
   lastTaskPrints = taskPrints(lastTasksList);
-  lastUsageStamp = getUsageStamp();
+  lastUsageStamp = usageStamp();
   lastTeamsStamp = getTeamsStamp();
   pingTicks = 0;
   watcherTimer = setInterval(watcherTick, 1500);
@@ -1156,7 +1241,7 @@ function stopWatcher() {
 }
 
 function syncWatcher() {
-  if (eventClients.size > 0 || logClients.size > 0 || telegram.isActive()) startWatcher();
+  if (eventClients.size > 0 || logClients.size > 0 || telegram.isActive() || miniapp.isListening()) startWatcher();
   else stopWatcher();
 }
 
@@ -1168,6 +1253,35 @@ telegram.connect({
     const full = path.join(LOGS_DIR, `${id}.log`);
     return fs.existsSync(full) ? readTail(full, chars + 4).replace(/^\uFFFD+/, '') : '';
   }
+});
+
+actions.connect({ validateTask: validateDispatch, startTask, cancelTask, listTasks, sessions: sessionApi.latest });
+
+miniapp.connect({
+  listTasks,
+  listRoles,
+  taskDetail: (id) => {
+    const full = path.join(LOGS_DIR, `${id}.log`);
+    if (!fs.existsSync(full)) return null;
+    const { prompt, ...task } = parseLog(id, DETAIL_HEAD_BYTES);
+    const text = readTail(full, APP_LOG_BYTES).replace(/^\uFFFD+/, '');
+    const start = text.lastIndexOf(`\n${LOG_SEPARATOR}\n`);
+    return { ...task, prompt, promptPreview: prompt.replace(/\s+/g, ' ').slice(0, 160), log: start === -1 ? text : text.slice(start + LOG_SEPARATOR.length + 2).trim() };
+  },
+  sessions: sessionApi.latest,
+  sendToLeader: telegram.messageForLeader,
+  setButton: telegram.setMiniAppButton,
+  onStatus: (status) => {
+    syncWatcher();
+    broadcastEvent('miniapp', status);
+  }
+});
+telegram.connect({ miniAppUrl: miniapp.publicUrl });
+telegram.onReady(miniapp.telegramReady);
+
+approvals.onChange((approval) => {
+  broadcastEvent('approvals', { pending: approvals.list({ history: 0 }).pending });
+  telegram.approvalChanged(approval);
 });
 
 telegram.onStatusChange((status) => {
@@ -1182,7 +1296,74 @@ accountLogin.onLoginChange((evt) => {
 sessionApi.onChange((sessions) => {
   broadcastEvent('sessions', { sessions });
   telegram.sessionsChanged(sessions);
+  miniapp.changed();
 });
+
+async function afterSettingsChange() {
+  telegram.reconfigure();
+  await miniapp.reconfigure();
+  broadcastEvent('settings', {});
+}
+
+configChanges.connect({
+  onSettingsChanged: afterSettingsChange,
+  onTeamsChanged: () => {
+    broadcastEvent('teams', {});
+    miniapp.changed();
+  },
+  onPresetsChanged: () => broadcastEvent('presets', {}),
+  onAccountsChanged: () => {
+    broadcastEvent('accounts', {});
+    broadcastEvent('usage', {});
+    miniapp.changed();
+  }
+});
+
+async function handleConfig(req, res, method, pathname, token) {
+  if (!security.isSameOrigin(req)) {
+    sendJson(res, 403, { error: 'Cross-origin requests are not allowed' });
+    return true;
+  }
+  if (!security.isValidToken(req, token)) {
+    sendJson(res, 401, { error: `Missing or invalid token. Send it as "Authorization: Bearer <token>" or "X-A2A-Token"; it is stored in ${security.TOKEN_FILE}` });
+    return true;
+  }
+  if (pathname === '/api/config') {
+    if (method !== 'GET') {
+      sendJson(res, 405, { error: 'Method not allowed' });
+      return true;
+    }
+    sendJson(res, 200, configChanges.readConfig());
+    return true;
+  }
+  if (pathname === '/api/config/changes') {
+    if (method !== 'POST') {
+      sendJson(res, 405, { error: 'Method not allowed' });
+      return true;
+    }
+    try {
+      const body = await readJson(req);
+      const result = await configChanges.submitChanges({
+        changes: body && body.changes,
+        reason: body && body.reason,
+        source: 'agent',
+        requestedBy: typeof (body && body.from) === 'string' && body.from.trim() ? body.from : 'An agent'
+      });
+      sendJson(res, result.status === 'pending' ? 202 : 200, result);
+    } catch (err) {
+      const status = err instanceof configChanges.ConfigChangeError
+        ? err.code
+        : err instanceof approvals.ApprovalError
+          ? err.status
+          : err.message === 'Payload too large' || err.message === 'Invalid JSON'
+            ? 400
+            : 500;
+      sendJson(res, status, { error: err.message, ...(err.code && typeof err.code === 'string' ? { code: err.code } : {}) });
+    }
+    return true;
+  }
+  return false;
+}
 
 updates.onUpdateChange((info) => {
   broadcastEvent('version', info);
@@ -1213,6 +1394,7 @@ function handleEvents(req, res) {
   writeClient(res, `event: teams\ndata: {}\n\n`);
   writeClient(res, `event: usage\ndata: {}\n\n`);
   writeClient(res, `event: sessions\ndata: ${JSON.stringify({ sessions: sessionApi.latest() })}\n\n`);
+  writeClient(res, `event: approvals\ndata: ${JSON.stringify({ pending: approvals.list({ history: 0 }).pending })}\n\n`);
   updates.checkForUpdate().then((info) => writeClient(res, `event: version\ndata: ${JSON.stringify(info)}\n\n`)).catch(() => {});
 
   const client = { req, res };
@@ -1250,6 +1432,27 @@ async function handle(req, res, pathname, { token }) {
     return true;
   }
 
+  if (pathname === '/api/config' || pathname === '/api/config/changes') {
+    if (await handleConfig(req, res, method, pathname, token)) return true;
+  }
+
+  if (pathname === '/api/setup-guide') {
+    if (!security.isSameOrigin(req)) {
+      sendJson(res, 403, { error: 'Cross-origin requests are not allowed' });
+      return true;
+    }
+    if (!security.isValidToken(req, token)) {
+      sendJson(res, 401, { error: `Missing or invalid token. Send it as "Authorization: Bearer <token>" or "X-A2A-Token"; it is stored in ${security.TOKEN_FILE}` });
+      return true;
+    }
+    if (method !== 'GET') {
+      sendJson(res, 405, { error: 'Method not allowed' });
+      return true;
+    }
+    sendJson(res, 200, { text: setupGuide.buildSetupGuide(setupGuide.currentState()) });
+    return true;
+  }
+
   if (method === 'GET' && pathname === '/api/settings') {
     sendJson(res, 200, { settings: settings.describe() });
     return true;
@@ -1259,8 +1462,7 @@ async function handle(req, res, pathname, { token }) {
     try {
       const body = await readJson(req);
       const described = settings.update(body && body.values);
-      telegram.reconfigure();
-      broadcastEvent('settings', {});
+      await afterSettingsChange();
       sendJson(res, 200, { settings: described });
     } catch (err) {
       sendJson(res, err instanceof settings.SettingsError ? err.code : 400, { error: err.message });
@@ -1270,6 +1472,20 @@ async function handle(req, res, pathname, { token }) {
 
   if (pathname.startsWith('/api/telegram/')) {
     if (await handleTelegram(req, res, method, pathname)) return true;
+  }
+
+  if (method === 'GET' && pathname === '/api/miniapp') {
+    sendJson(res, 200, miniapp.status());
+    return true;
+  }
+
+  if (method === 'POST' && pathname === '/api/miniapp/reconnect') {
+    sendJson(res, 200, miniapp.reconnect());
+    return true;
+  }
+
+  if (pathname === '/api/approvals' || pathname.startsWith('/api/approvals/')) {
+    if (await handleApprovals(req, res, method, pathname)) return true;
   }
 
   if (method === 'GET' && pathname === '/api/version') {
@@ -1426,6 +1642,11 @@ async function handle(req, res, pathname, { token }) {
     } catch (err) {
       sendJson(res, err instanceof teams.TeamError ? err.code : 500, { error: err.message });
     }
+    return true;
+  }
+
+  if (pathname === '/api/batches') {
+    await handleBatches(req, res, method);
     return true;
   }
 

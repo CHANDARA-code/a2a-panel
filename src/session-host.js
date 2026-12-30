@@ -11,6 +11,7 @@ const { audit } = require('./session-audit');
 const { SessionTerminal, support, STOP_GRACE_MS } = require('./session-terminal');
 const { KINDS, AUTONOMY, HOST_TARGET, CONVERSATION_ID, buildCommand, sessionEnv } = require('./session-agents');
 const { SESSIONS_DIR, socketPath, PROTOCOL } = require('./session-paths');
+const modes = require('./session-modes');
 
 const VERSION = require(path.join(PACKAGE_ROOT, 'package.json')).version;
 const STATE_FILE = path.join(SESSIONS_DIR, 'sessions.json');
@@ -33,10 +34,15 @@ const QUIET_MS = Number(process.env.A2A_SESSION_QUIET_MS) || 4000;
 const BUSY_MS = 1500;
 const START_FALLBACK_MS = Number(process.env.A2A_SESSION_START_MS) || 15000;
 const HOOK_GRACE_MS = 3000;
+const MODE_WAIT_MS = 2000;
+const MODE_ROUNDS = 2;
+const MODE_LOOK_MS = 40;
+const MODE_LATE_MS = 1500;
+const MODE_START_MS = 8000;
 const SAVE_SCREENS_MS = 30000;
 const IDLE_EXIT_MS = Number(process.env.A2A_SESSION_IDLE_EXIT_MS) || 5 * 60 * 1000;
-const AUTONOMY_ORDER = ['plan', 'ask', 'auto'];
 const ESTIMATE_LINES = 60;
+const CHOICE_KEY = /^[0-9yn]$/i;
 const CHOICE_ANSWER = '"%s" shows a question with choices, so your text was not sent: Enter could pick an answer for you. Open the screen and choose there.';
 const READY = new Set(['idle', 'done', 'error']);
 const hasHooks = (info) => info.kind === 'claude' && !info.host;
@@ -200,17 +206,21 @@ class SessionHost {
     if (!available.supported) throw new HostError(available.reason, 501);
     const kind = String(input.kind || '');
     if (!KINDS.includes(kind)) throw new HostError('Choose shell, claude, codex or agy');
-    const autonomy = input.autonomy || 'ask';
-    if (!AUTONOMY.includes(autonomy)) throw new HostError('Choose ask, plan or auto for what the agent may do');
+    const wanted = input.autonomy || 'ask';
+    const autonomy = modes.atStart(kind, wanted);
+    const effort = input.effort || null;
+    if (!AUTONOMY.includes(wanted)) throw new HostError(`Choose ${AUTONOMY.join(', ')} for what the agent may do`);
+    if (kind !== 'shell') this.checkModes(kind, { autonomy, effort });
     if (input.model && !MODEL_PATTERN.test(input.model)) throw new HostError('The model name has characters that are not allowed');
-    if (source === 'session') this.checkAgentStart(input, kind, autonomy);
+    if (source === 'session') this.checkAgentStart(input, kind, wanted);
+    const conversation = input.conversation ? this.checkConversation(input.conversation, kind, input.host, source) : null;
     const prompt = input.prompt ? this.checkText(input.prompt) : '';
     if (prompt && source === 'session') this.nextHop(input.from ? this.get(input.from) : null);
     this.checkLimit();
     const id = `s_${Date.now().toString(36)}${crypto.randomBytes(3).toString('hex')}`;
     const info = {
       id, name: requiredName(input.name || `${kind} ${this.sessions.size + 1}`), kind, account: null, workspace: '', host: null, target: null,
-      goal: oneLine(input.goal, 300), autonomy, model: input.model || null, state: 'starting', estimated: false, message: '', lastAnswer: '',
+      goal: oneLine(input.goal, 300), autonomy, effort: kind === 'shell' ? null : effort, model: input.model || null, state: 'starting', estimated: false, message: '', lastAnswer: '',
       allowAgentInput: false, exitCode: null, cols: 100, rows: 32, conversationId: null, pid: null, pidStart: null,
       createdAt: now(), startedAt: null, updatedAt: now(), stoppedAt: null
     };
@@ -234,21 +244,36 @@ class SessionHost {
       if (!account || account.provider !== kind) throw new HostError(`There is no ${kind} account "${oneLine(input.account, 60)}"`, 404);
       info.account = account.id;
       info.allowAgentInput = true;
-      if (kind === 'claude') info.conversationId = crypto.randomUUID();
+      if (kind === 'claude') {
+        info.conversationId = crypto.randomUUID();
+        info.unused = !conversation || conversation.copy;
+      }
+      if (conversation && conversation.copy) info.copyOf = conversation.id;
+      else if (conversation) info.conversationId = conversation.id;
     }
     const session = { info, terminal: null, queue: [], current: null, attached: new Set() };
     this.sessions.set(id, session);
     try {
-      this.launch(session, false);
+      this.launch(session, Boolean(conversation && !conversation.copy));
     } catch (err) {
       this.sessions.delete(id);
       throw err instanceof HostError ? err : new HostError(err.message);
     }
-    audit('start', { session: id, kind, host: info.host, account: info.account, autonomy, source });
+    audit('start', { session: id, kind, host: info.host, account: info.account, autonomy, effort, source });
     if (prompt && source === 'session') this.delegate({ from: input.from, to: id, text: prompt });
     else if (prompt) this.guard(session, this.send({ id, text: prompt }, source));
     this.prune();
     return this.view(session);
+  }
+
+  checkConversation({ id, copy }, kind, host, source) {
+    if (source === 'session') throw new HostError('Only the user can continue a saved conversation', 403);
+    if (kind === 'shell' || host) throw new HostError('Only conversations of agents on this computer can be continued');
+    if (!CONVERSATION_ID.test(id || '')) throw new HostError('This conversation does not exist', 404);
+    if (copy && kind === 'agy') throw new HostError('Antigravity cannot copy a conversation');
+    const open = [...this.sessions.values()].find((session) => session.terminal && session.info.conversationId === id);
+    if (open && !copy) throw new HostError(`This conversation is already open in the session "${open.info.name}"`, 409);
+    return { id, copy: Boolean(copy) };
   }
 
   checkAgentStart(input, kind, autonomy) {
@@ -258,7 +283,7 @@ class SessionHost {
       return;
     }
     const sender = this.get(input.from).info;
-    if (AUTONOMY_ORDER.indexOf(autonomy) > AUTONOMY_ORDER.indexOf(sender.autonomy)) {
+    if (modes.freedom(autonomy) > modes.freedom(sender.autonomy)) {
       throw new HostError(`This session works with "${sender.autonomy}", so it cannot start one with "${autonomy}"`, 403);
     }
     if (!input.workspace) input.workspace = sender.workspace;
@@ -280,7 +305,9 @@ class SessionHost {
 
   launch(session, resume) {
     const { info } = session;
-    const command = buildCommand(info, { resume });
+    const goesOn = resume && !info.unused;
+    if (resume && info.unused) info.conversationId = crypto.randomUUID();
+    const command = buildCommand(info, { resume: goesOn });
     const env = sessionEnv(info);
     let restore = '';
     if (resume) {
@@ -299,6 +326,7 @@ class SessionHost {
     session.statusTimer = null;
     session.ready = false;
     session.turnOpen = false;
+    session.startedFree = info.autonomy === 'auto';
     const terminal = new SessionTerminal({
       command, cwd, env, cols: info.cols, rows: info.rows, restore,
       onData: (data) => {
@@ -397,6 +425,107 @@ class SessionHost {
     return this.view(session);
   }
 
+  checkModes(kind, wanted) {
+    const problem = modes.problemWith(kind, wanted);
+    if (problem) throw new HostError(problem);
+  }
+
+  modeChange(session, { autonomy, effort }) {
+    const { info } = session;
+    const wanted = { autonomy: autonomy || info.autonomy, effort: effort === undefined ? info.effort || null : effort || null };
+    this.checkModes(info.kind, wanted);
+    if (!session.terminal) return { ...wanted, restart: false };
+    if (info.state === 'starting') throw new HostError(`"${info.name}" is still starting. Try again in a moment.`, 409);
+    const restart = wanted.effort !== (info.effort || null) || !modes.switchesLive(info.kind, wanted.autonomy, session.startedFree);
+    if (!restart || (wanted.autonomy === info.autonomy && wanted.effort === (info.effort || null))) return { ...wanted, restart: false };
+    if (!info.unused && !CONVERSATION_ID.test(info.conversationId || '')) {
+      throw new HostError(`"${info.name}" cannot change this while it runs, because the agent did not say which conversation it has. Start a new session instead.`, 409);
+    }
+    if (!READY.has(info.state) || session.queue.length || session.current) {
+      throw new HostError(`"${info.name}" has to start again for this, and it is busy. Wait until it is done, or interrupt it first.`, 409);
+    }
+    return { ...wanted, restart: true };
+  }
+
+  async setMode({ id, autonomy, effort, restart, check }, source) {
+    if (source === 'session') throw new HostError('Only the user can change this', 403);
+    const session = this.get(id);
+    const { info } = session;
+    for (const end = Date.now() + MODE_START_MS; session.terminal && info.state === 'starting' && Date.now() < end;) await new Promise((resolve) => setTimeout(resolve, MODE_LOOK_MS));
+    await this.noteShownMode(session);
+    if (session.switching) throw new HostError(`The mode of "${info.name}" is being changed right now`, 409);
+    const change = this.modeChange(session, { autonomy, effort });
+    if (check) return { session: this.view(session), change };
+    if (change.restart && restart === false) throw new HostError(`"${info.name}" was started in the meantime, so this would restart it now. Choose the mode again.`, 409);
+    const before = { autonomy: info.autonomy, effort: info.effort || null };
+    session.switching = true;
+    try {
+      if (change.restart) await this.startAgainWith(session, change, before, source);
+      else if (session.terminal && change.autonomy !== info.autonomy) await this.switchMode(session, change.autonomy);
+      else Object.assign(info, { autonomy: change.autonomy, effort: change.effort });
+    } finally {
+      session.switching = false;
+      this.changed();
+    }
+    audit('mode', { session: id, before, autonomy: info.autonomy, effort: info.effort || null, restart: change.restart, source });
+    return { session: this.view(session), change };
+  }
+
+  async startAgainWith(session, { autonomy, effort }, before, source) {
+    const { info } = session;
+    await this.stop({ id: info.id }, source);
+    if (session.terminal) throw new HostError(`"${info.name}" did not stop, so nothing was changed.`, 409);
+    Object.assign(info, { autonomy, effort });
+    try {
+      this.launch(session, true);
+    } catch (err) {
+      Object.assign(info, before);
+      throw err instanceof HostError ? err : new HostError(err.message);
+    }
+  }
+
+  async shownMode(session, terminal) {
+    if (session.terminal !== terminal) throw new HostError(`"${session.info.name}" ended before its mode was changed.`, 409);
+    if (await this.asksChoice(session)) return null;
+    return modes.modeOnScreen(session.info.kind, await terminal.text(terminal.rows, { own: true }), session.startedFree);
+  }
+
+  async noteShownMode(session) {
+    const { info, terminal } = session;
+    if (!terminal || info.kind === 'shell' || session.switching) return;
+    const mode = await this.shownMode(session, terminal);
+    if (!mode || mode === info.autonomy || session.switching) return;
+    info.autonomy = mode;
+    this.changed();
+  }
+
+  async switchMode(session, wanted) {
+    const { info, terminal } = session;
+    const label = (id) => modes.labelOf(info.kind, id);
+    const passed = new Set();
+    let rounds = 1;
+    let mode = await this.shownMode(session, terminal);
+    while (mode !== wanted) {
+      if (!mode) throw new HostError(`"${info.name}" does not show its mode right now, for example because it has a question open. Answer it first, then try again.`, 409);
+      info.autonomy = mode;
+      if (passed.has(mode)) {
+        if (rounds++ === MODE_ROUNDS) throw new HostError(`"${info.name}" does not offer "${label(wanted)}" right now. It works with "${label(mode)}".`, 409);
+        passed.clear();
+        await new Promise((resolve) => setTimeout(resolve, MODE_LATE_MS));
+        mode = await this.shownMode(session, terminal);
+        continue;
+      }
+      passed.add(mode);
+      const before = mode;
+      terminal.write(modes.NEXT_MODE_KEY);
+      for (const end = Date.now() + MODE_WAIT_MS; mode === before && Date.now() < end;) {
+        await new Promise((resolve) => setTimeout(resolve, MODE_LOOK_MS));
+        mode = await this.shownMode(session, terminal);
+      }
+    }
+    info.autonomy = wanted;
+  }
+
   live(session) {
     if (!session.terminal || session.terminal.exited) throw new HostError(`The session "${session.info.name}" is stopped. Resume it first.`, 409);
     return session.terminal;
@@ -426,9 +555,10 @@ class SessionHost {
       this.changed();
       return { ok: true };
     };
-    if (session.info.state === 'starting') return later();
-    if (await this.asksChoice(session)) {
-      if (!/^[0-9yn]$/i.test(clean)) throw new HostError(CHOICE_ANSWER.replace('%s', session.info.name), 409);
+    const asks = await this.asksChoice(session);
+    if (session.info.state === 'starting' && !(asks && CHOICE_KEY.test(clean))) return later();
+    if (asks) {
+      if (!CHOICE_KEY.test(clean)) throw new HostError(CHOICE_ANSWER.replace('%s', session.info.name), 409);
       terminal.write(clean);
       this.setState(session, 'working', { estimated: true });
       return { ok: true };
@@ -592,8 +722,15 @@ class SessionHost {
       if (data.type === 'agent-turn-complete') this.finishTurn(session, data['last-assistant-message']);
       return { ok: true };
     }
-    if (CONVERSATION_ID.test(data.session_id || '')) info.conversationId = data.session_id;
+    const other = CONVERSATION_ID.test(data.session_id || '') && data.session_id !== info.conversationId;
+    if (other) info.conversationId = data.session_id;
+    this.noteModes(session, data);
     if (event === 'SessionStart') {
+      if (other && data.source === 'resume') info.unused = false;
+      if (data.source === 'clear') {
+        info.unused = true;
+        delete info.copyOf;
+      }
       if (data.source === 'compact') return { ok: true };
       if (data.source === 'clear') {
         if (session.current) this.settle(session.current, 'failed', 'The conversation was cleared before this task was finished.');
@@ -603,6 +740,7 @@ class SessionHost {
       if (!session.turnOpen) this.setState(session, 'idle');
       setTimeout(() => this.pump(session), 400);
     } else if (event === 'UserPromptSubmit') {
+      info.unused = false;
       this.setState(session, 'working');
     } else if (event === 'PermissionRequest') {
       this.setState(session, 'blocked', { message: `Asks for permission to use ${oneLine(data.tool_name, 80) || 'a tool'}` });
@@ -623,6 +761,17 @@ class SessionHost {
       this.finishTurn(session, data.last_assistant_message || data.error_details, { state: 'error', message: data.last_assistant_message || data.error || 'The agent reported a failure' });
     }
     return { ok: true };
+  }
+
+  noteModes(session, data) {
+    const { info } = session;
+    const mode = modes.fromClaude(data.permission_mode);
+    const effort = modes.effortFrom(data.effort);
+    const isMode = mode && mode !== info.autonomy && !session.switching && (mode !== 'auto' || session.startedFree);
+    if (!isMode && (!effort || effort === info.effort)) return;
+    if (isMode) info.autonomy = mode;
+    if (effort) info.effort = effort;
+    this.changed();
   }
 
   holdStatus(session, status) {
@@ -714,8 +863,10 @@ class SessionHost {
     const session = this.find(id);
     const count = Math.min(Math.max(Number(lines) || 60, 1), 2000);
     let text = '';
-    if (session.terminal) text = await session.terminal.text(count);
-    else {
+    if (session.terminal) {
+      text = await session.terminal.text(count);
+      await this.noteShownMode(session);
+    } else {
       const saved = new SessionTerminal({ cols: session.info.cols, rows: session.info.rows, restore: readText(this.screenFile(session.info.id)) });
       text = await saved.text(count);
     }
@@ -827,6 +978,7 @@ class SessionHost {
       case 'seen': return { session: this.seen(params) };
       case 'stop': return { session: await this.stop(params, source) };
       case 'resume': return { session: this.resume(params, source) };
+      case 'mode': return this.setMode(params, source);
       case 'read': return this.read(params);
       case 'attach': return this.attach(params, client);
       case 'detach': return this.detach(params, client);

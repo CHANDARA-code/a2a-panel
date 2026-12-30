@@ -74,7 +74,7 @@ If you registered an npm installation before, run `claude mcp remove a2a-panel` 
 
 ## Telegram, sessions and other computers
 
-Telegram and terminal sessions work as described in [telegram.md](telegram.md) and [sessions.md](sessions.md); no port has to be opened. Shells and agents started there run inside the container.
+Telegram and terminal sessions work as described in [telegram.md](telegram.md) and [sessions.md](sessions.md); no port has to be opened. Shells and agents started there run inside the container. The [Telegram mini app](mini-app.md) is not available in Docker, because the image does not contain `cloudflared`.
 
 To reach other computers over SSH, add your keys in a file `compose.override.yaml` next to `compose.yaml`:
 

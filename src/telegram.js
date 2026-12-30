@@ -4,6 +4,7 @@ const path = require('path');
 const settings = require('./settings');
 const { DATA_DIR } = require('./config');
 const { replaceFile } = require('./platform');
+const { withRetry, createBreaker, backoffDelay, BreakerOpenError } = require('./resilience');
 
 const STATE_FILE = process.env.A2A_TELEGRAM_STATE_FILE || path.join(DATA_DIR, 'telegram-state.json');
 const INBOX_FILE = process.env.A2A_TELEGRAM_INBOX_FILE || path.join(DATA_DIR, 'telegram-inbox.json');
@@ -13,6 +14,9 @@ const INBOX_LIMIT = 50;
 const STALE_COMMAND_SECONDS = 600;
 const LIST_LIMIT = 10;
 const LOG_TAIL_CHARS = 3000;
+const RETRY_BASE_MS = Number(process.env.A2A_TELEGRAM_RETRY_MS) || 1000;
+const LONGEST_WAIT_MS = 30000;
+const NOT_CONNECTED = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);
 
 const COMMANDS = [
   ['status', 'Server, running agents and team runs'],
@@ -25,6 +29,7 @@ const COMMANDS = [
   ['cancel', '<task or run id> stop it'],
   ['usage', 'Tokens per account today'],
   ['do', '<text> message for your team leader'],
+  ['app', 'Open the control page'],
   ['help', 'What I can do']
 ];
 
@@ -46,14 +51,19 @@ let hooks = {
   startTask: () => {
     throw new Error('not connected');
   },
-  cancelTask: () => ({ ok: false, error: 'not connected' })
+  cancelTask: () => ({ ok: false, error: 'not connected' }),
+  miniAppUrl: () => null
 };
+
+let breaker = createBreaker();
 
 function connect(next) {
   hooks = { ...hooks, ...next };
 }
 
 const teams = () => require('./teams');
+const approvals = require('./approvals');
+const miniappAuth = require('./miniapp-auth');
 const replyThread = new AsyncLocalStorage();
 
 function config() {
@@ -87,7 +97,7 @@ function duration(ms) {
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
-async function call(method, params = {}, { token, api, signal, timeoutMs = 15000 } = {}) {
+async function request(method, params = {}, { token, api, signal, timeoutMs = 15000 } = {}) {
   const cfg = config();
   const botToken = token || cfg.token;
   if (!botToken) throw new TelegramError('Add the bot token first', 400);
@@ -105,7 +115,8 @@ async function call(method, params = {}, { token, api, signal, timeoutMs = 15000
     });
   } catch (err) {
     if (signal && signal.aborted) throw new TelegramError('stopped');
-    throw new TelegramError(controller.signal.aborted ? 'Telegram did not answer in time' : 'Cannot reach Telegram');
+    const slow = controller.signal.aborted;
+    throw Object.assign(new TelegramError(slow ? 'Telegram did not answer in time' : 'Cannot reach Telegram'), { unreachable: true, notDelivered: !slow && NOT_CONNECTED.has(err.cause?.code) });
   } finally {
     clearTimeout(timer);
     if (signal) signal.removeEventListener('abort', onAbort);
@@ -116,9 +127,24 @@ async function call(method, params = {}, { token, api, signal, timeoutMs = 15000
   } catch (err) {}
   if (!body || !body.ok) {
     const description = body && body.description ? body.description : `HTTP ${res.status}`;
-    throw new TelegramError(`Telegram: ${description}`, res.status === 401 || res.status === 404 ? 400 : res.status === 409 ? 409 : 502);
+    const wait = res.status === 429 ? Math.max(1, Number(body?.parameters?.retry_after) || 1) * 1000 : null;
+    throw Object.assign(new TelegramError(`Telegram: ${description}`, res.status === 401 || res.status === 404 ? 400 : res.status === 409 ? 409 : 502), { unreachable: res.status >= 500, waitMs: wait, notDelivered: wait !== null && wait <= LONGEST_WAIT_MS });
   }
   return body.result;
+}
+
+async function call(method, params, options = {}) {
+  if (options.signal || options.token) return request(method, params, options);
+  try {
+    return await withRetry(() => breaker.run(() => request(method, params, options), { counts: (err) => err.unreachable }), {
+      attempts: 3,
+      baseMs: RETRY_BASE_MS,
+      shouldRetry: (err) => err.notDelivered,
+      delayFor: (err) => err.waitMs ?? undefined
+    });
+  } catch (err) {
+    throw err instanceof BreakerOpenError ? new TelegramError('Cannot reach Telegram. It is tried again soon') : err;
+  }
 }
 
 async function upload(method, params, { field, name, data }) {
@@ -214,9 +240,10 @@ function chunkText(text, maxEscaped) {
 }
 
 async function sendParts(parts, { buttons, chatId, token, api, threadId } = {}) {
-  const target = chatId || config().chatId;
+  const reply = replyThread.getStore() || {};
+  const target = chatId || reply.chatId || config().chatId;
   if (!target) throw new TelegramError('Add the chat id first', 400);
-  const thread = threadId || (replyThread.getStore() || {}).threadId;
+  const thread = threadId || reply.threadId;
   const topic = thread ? { message_thread_id: thread } : {};
   let last = null;
   for (let i = 0; i < parts.length; i++) {
@@ -298,6 +325,8 @@ function onStatusChange(listener) {
   return () => statusListeners.delete(listener);
 }
 
+const readyListeners = new Set();
+const onReady = (listener) => readyListeners.add(listener);
 const isActive = () => status.state === 'listening' || status.state === 'retrying';
 
 let inbox = (() => {
@@ -481,6 +510,7 @@ async function sendTaskDetail(id) {
 }
 
 async function runCommand(command, args, cfg, message) {
+  if (command === 'app' || (command === 'start' && args === 'app')) return sendAppButton(message.chat);
   if (command === 'help' || command === 'start') return send(helpText(cfg));
   if (command === 'status') return send(statusText());
   if (command === 'usage') return send(usageText());
@@ -538,6 +568,20 @@ async function runCommand(command, args, cfg, message) {
   return send(`I don't know /${escapeHtml(command)}. /help lists what I can do.`);
 }
 
+function sendAppButton(chat) {
+  if (!settings.get('A2A_MINIAPP_ENABLED')) return send('The control page is off. Turn on "Telegram mini app" in the panel under Settings.');
+  const url = hooks.miniAppUrl();
+  if (!url) return send('The control page is not reachable right now. The panel shows the reason under Settings.');
+  if (chat.type === 'private') return send('Check on your agents, approve requests and start work:', { buttons: [[{ text: '📱 Open control page', web_app: { url } }]] });
+  return send('Telegram opens the control page only from a private chat with me. Go there, press Start and send /app.', { buttons: status.bot ? [[{ text: '💬 Private chat', url: `https://t.me/${status.bot}?start=app` }]] : undefined });
+}
+
+const isAppRequest = (message) => /^\/(?:app|start)(?:@\w+)?(?:\s|$)/i.test(String(message.text || '').trim());
+
+function mayOpenApp({ chat, from }) {
+  return Boolean(chat && chat.type === 'private' && from && !from.is_bot && String(chat.id) === String(from.id) && settings.get('A2A_MINIAPP_ENABLED') && miniappAuth.mayOpen(from.id));
+}
+
 function queueForLeader(text, message) {
   const delivered = pushInbox({ kind: 'message', text: text.slice(0, 4000), from: message.from ? message.from.first_name || String(message.from.id) : '' });
   return send(delivered ? '📨 Delivered to your team leader.' : '📨 Saved for your team leader. It gets it the next time it calls <code>a2a_wait_for_user</code>.');
@@ -555,6 +599,10 @@ function isForAnotherBot(message) {
 async function receive(message, cfg) {
   if (isForAnotherBot(message)) return;
   if (!isAllowed(message.chat, message.from, cfg)) {
+    if (isAppRequest(message) && mayOpenApp(message)) {
+      await replyThread.run({ chatId: String(message.chat.id) }, () => sendAppButton(message.chat)).catch(() => {});
+      return;
+    }
     setStatus({ ignored: status.ignored + 1 });
     return;
   }
@@ -591,6 +639,7 @@ async function handleButton(query, cfg) {
   const value = rest.join(':');
   try {
     if (sessions.handlesButton(action)) return await sessions.handleButton(action, value, query, answer);
+    if (action === 'ay' || action === 'an') return await decideApproval(action === 'ay' ? 'approve' : 'reject', value, query, answer);
     if (action === 'build') {
       requireRun(cfg);
       const run = teams().executeRun(value);
@@ -625,6 +674,65 @@ async function handleButton(query, cfg) {
     await answer(err.message);
     return send(`⚠️ ${escapeHtml(err.message)}`).catch(() => {});
   }
+}
+
+const approvalMessages = new Map();
+const APPROVAL_WORDS = { done: '✅ Approved', failed: '❌ Failed', rejected: '✖️ Rejected', expired: '⌛ Nobody answered in time', withdrawn: '⚪ Not needed anymore' };
+
+async function decideApproval(decision, value, query, answer) {
+  const [id, fingerprint] = value.split(':');
+  const user = query.from;
+  const approval = await approvals.decide(id, { decision, fingerprint, by: user.first_name || String(user.id), byId: String(user.id), via: 'telegram' });
+  await answer(approval.state === 'rejected' ? 'Rejected' : approval.state === 'done' ? 'Approved' : approval.error || 'It did not work');
+  return null;
+}
+
+function approvalText({ title, risk, facts, details, requestedBy, onlyInPanel }) {
+  const lines = [`🙋 <b>${escapeHtml(requestedBy)} asks for approval</b>${risk === 'high' ? ' · ⚠️ high risk' : ''}`, escapeHtml(title)];
+  for (const { label, value } of facts) lines.push(`${escapeHtml(label)}: ${escapeHtml(value)}`);
+  if (details) lines.push('', `<pre>${escapeHtml(details)}</pre>`);
+  if (onlyInPanel) lines.push('', 'You can approve this only in the panel on your computer.');
+  return lines;
+}
+
+async function askApproval(approval) {
+  const lines = approvalText(approval);
+  let html = lines.join('\n');
+  const fits = html.length <= MAX_MESSAGE;
+  if (!fits) html = `${lines.slice(0, 2).join('\n')}\n\nThe request is too long for a message. Read it in the control page (/app) or in the panel.`;
+  const approve = { text: '✅ Approve', callback_data: `ay:${approval.id}:${approval.fingerprint}` };
+  const reject = { text: '✖️ Reject', callback_data: `an:${approval.id}:${approval.fingerprint}` };
+  const buttons = fits ? [approval.onlyInPanel ? [reject] : [approve, reject]] : undefined;
+  const sent = await send(html, { buttons });
+  approvalMessages.set(approval.id, { chatId: sent.chat.id, messageId: sent.message_id, html: fits ? html : lines.slice(0, 2).join('\n') });
+}
+
+async function approvalChanged(approval) {
+  if (approval.source !== 'agent' || !isActive()) return;
+  if (approval.state === 'pending') {
+    await askApproval(approval).catch((err) => setStatus({ lastError: err.message }));
+    return;
+  }
+  const shown = approvalMessages.get(approval.id);
+  if (!shown || !APPROVAL_WORDS[approval.state]) return;
+  approvalMessages.delete(approval.id);
+  const by = approval.decidedBy ? ` by ${escapeHtml(approval.decidedBy)}` : '';
+  await call('editMessageText', {
+    chat_id: shown.chatId, message_id: shown.messageId, text: `${shown.html}\n\n<b>${APPROVAL_WORDS[approval.state]}${by}</b>`, parse_mode: 'HTML', reply_markup: { inline_keyboard: [] }
+  }).catch(() => {});
+}
+
+async function setMiniAppButton({ url, users }) {
+  const cfg = config();
+  if (!cfg.token) return { state: 'off', error: null };
+  const menu = url ? { type: 'web_app', text: 'Control', web_app: { url } } : { type: 'default' };
+  const problems = [];
+  for (const user of users) await call('setChatMenuButton', { chat_id: Number(user), menu_button: menu }).catch((err) => problems.push(err.message));
+  if (!url) return { state: 'off', error: null };
+  if (!users.length) return { state: 'failed', error: 'Nobody may open the page yet.' };
+  if (!problems.length) return { state: 'set', error: null };
+  const reason = problems.some((problem) => /chat not found|bot was blocked|user not found/i.test(problem)) ? 'Not everybody has started a private chat with the bot yet. Open the bot, press Start, then press Reconnect.' : problems[0];
+  return { state: problems.length === users.length ? 'failed' : 'partly', error: reason };
 }
 
 const knownTasks = new Map();
@@ -706,10 +814,19 @@ function runsChanged() {
     } else if (RUN_DONE.has(run.status)) {
       const lines = [runLine(run)];
       if (run.error) lines.push(escapeHtml(oneLine(run.error, 300)));
+      if (run.reviewVerdict === 'revision-needed') lines.push('The leader still found problems. See the review in the panel.');
       notify(lines.join('\n'));
     }
   }
   trimMap(knownRuns, MAX_KNOWN_RUNS);
+}
+
+function accountNeedsSignIn({ id, label, yearToken, apiKey, status }, attention) {
+  const day = status.endsAt && new Date(status.endsAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+  const what = apiKey ? 'API key' : yearToken ? 'one-year token' : 'sign-in';
+  const next = apiKey ? 'Replace the key' : yearToken ? 'Save a new token' : 'Sign in again';
+  const name = `<b>${escapeHtml(label)}</b> (${escapeHtml(id)})`;
+  notify(attention === 'ending' ? `⏳ ${name}: the ${what} ends by ${day}. ${next} before that, in the panel under Accounts.` : `🔑 ${name}: the ${what} does not work anymore. ${next} in the panel under Accounts.`);
 }
 
 function sleep(ms, signal) {
@@ -737,7 +854,7 @@ async function prepare(cfg, signal) {
 async function pollLoop(cfg, signal) {
   setStatus({ state: 'starting', lastError: null });
   let ready = false;
-  let delay = 0;
+  let failures = 0;
   while (!signal.aborted) {
     try {
       if (!ready) {
@@ -745,13 +862,14 @@ async function pollLoop(cfg, signal) {
         ready = true;
         markBaseline();
         setStatus({ state: 'listening', bot: bot.username || null, lastError: null, since: new Date().toISOString() });
+        for (const listener of readyListeners) listener();
       }
       const updates = await call('getUpdates', {
         offset: readOffset(cfg.token),
         timeout: POLL_SECONDS,
         allowed_updates: ['message', 'callback_query']
       }, { token: cfg.token, api: cfg.api, signal, timeoutMs: (POLL_SECONDS + 15) * 1000 });
-      delay = 0;
+      failures = 0;
       if (outbox.length) await flushOutbox().catch(() => {});
       if (status.state !== 'listening' || status.lastError) setStatus({ state: 'listening', lastError: outbox.length ? status.lastError : null });
       for (const update of updates) {
@@ -762,7 +880,8 @@ async function pollLoop(cfg, signal) {
       }
     } catch (err) {
       if (signal.aborted) return;
-      delay = Math.min(delay ? delay * 2 : 3000, 60000);
+      failures += 1;
+      const delay = err.waitMs ?? backoffDelay(failures, { baseMs: 3000 });
       setStatus({ state: ready ? 'retrying' : 'error', lastError: err.message });
       await sleep(delay, signal);
     }
@@ -780,6 +899,7 @@ function reconfigure() {
   const key = configKey(cfg);
   if (loop && loop.key === key) return;
   sessions.stopAll();
+  breaker = createBreaker();
   if (loop) {
     loop.controller.abort();
     loop = null;
@@ -854,6 +974,11 @@ module.exports = {
   isActive,
   tasksChanged,
   runsChanged,
+  accountNeedsSignIn,
+  approvalChanged,
+  setMiniAppButton,
+  onReady,
+  messageForLeader: (text, from) => pushInbox({ kind: 'message', text: text.slice(0, 4000), from }),
   sessionsChanged: (list) => sessions.changed(list),
   waitForUser,
   requeue,

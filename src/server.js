@@ -521,7 +521,9 @@ function startServer() {
     process.exit(1);
   }
   const { stopAllLogins } = require('./account-login');
+  const miniapp = require('./miniapp');
   process.on('exit', stopAllLogins);
+  process.on('exit', miniapp.stopNow);
   for (const [signal, code] of [['SIGTERM', 143], ['SIGINT', 130]]) {
     process.once(signal, () => {
       stopAllLogins();
@@ -530,7 +532,9 @@ function startServer() {
   }
   server.listen(PORT, HOST, () => {
     require('./telegram').reconfigure();
+    miniapp.reconfigure().catch((err) => console.error(`[A2A Mini App] ${err.message}`));
     require('./session-api').watch();
+    require('./sign-in-care').startSignInCare();
     console.log(`[A2A Protocol Server] Listening on http://${HOST}:${PORT}`);
     console.log(`[A2A Protocol Server] Agent Card: http://${HOST}:${PORT}/.well-known/agent-card.json`);
     console.log(`[A2A Protocol Server] JSON-RPC Endpoint: http://${HOST}:${PORT}/rpc`);

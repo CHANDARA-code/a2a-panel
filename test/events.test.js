@@ -230,6 +230,10 @@ test('case a: GET /api/events returns 200, text/event-stream, and hello, tasks, 
     assert.deepStrictEqual(evSessions.data, { sessions: [] });
     assert.deepStrictEqual(evUsage.data, {});
 
+    const evApprovals = await sse.nextEvent();
+    assert.strictEqual(evApprovals.event, 'approvals');
+    assert.deepStrictEqual(evApprovals.data, { pending: [] });
+
     const evVersion = await sse.nextEvent();
     assert.ok(evVersion);
     assert.strictEqual(evVersion.event, 'version');
@@ -251,6 +255,7 @@ test('case b: Idle: no further tasks/teams/usage event arrives within 5 s', asyn
     await sse.nextEvent();
     await sse.nextEvent();
     assert.strictEqual((await sse.nextEvent()).event, 'sessions');
+    assert.strictEqual((await sse.nextEvent()).event, 'approvals');
     assert.strictEqual((await sse.nextEvent()).event, 'version');
 
     const extraEvent = await sse.nextEvent(5000);

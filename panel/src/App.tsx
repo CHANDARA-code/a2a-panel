@@ -18,18 +18,23 @@ import {
   Typography,
   theme,
 } from "antd";
-import { CloudDownloadOutlined, DesktopOutlined, MoonOutlined, PlusOutlined, ReloadOutlined, SettingOutlined, SunOutlined } from "@ant-design/icons";
+import { BellOutlined, CloudDownloadOutlined, DesktopOutlined, MoonOutlined, PlusOutlined, ReloadOutlined, SettingOutlined, SunOutlined } from "@ant-design/icons";
 import { api } from "./api";
-import type { DispatchInput, Session, Task, VersionInfo } from "./api";
+import type { Approval, DispatchInput, Session, Task, VersionInfo } from "./api";
 import { isDesktopApp } from "./desktop";
 import { formatUptime } from "./format";
 import { useServerConnection, useServerEvent } from "./events";
 import { darkAntdTheme, lightAntdTheme, useTheme } from "./theme";
+import { ApprovalsDrawer } from "./components/ApprovalsDrawer";
 import { NewTaskModal } from "./components/NewTaskModal";
 import { TaskDrawer } from "./components/TaskDrawer";
 import { TaskList } from "./components/TaskList";
+import { TeamRunDrawer } from "./components/TeamRunDrawer";
 import { UpdateModal } from "./components/UpdateModal";
+import { UsageChip } from "./components/UsageChip";
 import { VersionLabel } from "./components/VersionLabel";
+
+const VISUALLY_HIDDEN = { position: "absolute", width: 1, height: 1, margin: 0, overflow: "hidden", clipPath: "inset(50%)" } as const;
 
 type Filter = "all" | "running" | "completed" | "failed" | "cancelled" | "stale";
 type View = "tasks" | "sessions" | "teams" | "accounts" | "usage" | "presets" | "settings";
@@ -74,6 +79,9 @@ function Panel() {
   const [rawTasks, setRawTasks] = useState<Task[] | null>(null);
   const [tasksLoading, setTasksLoading] = useState(true);
   const [sessions, setSessions] = useState<Session[]>([]);
+  const [pendingApprovals, setPendingApprovals] = useState<Approval[]>([]);
+  const [approvalsOpen, setApprovalsOpen] = useState(false);
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [serverStartedAtMs, setServerStartedAtMs] = useState<number | null>(null);
   const [uptimeNow, setUptimeNow] = useState(() => Date.now());
 
@@ -102,6 +110,11 @@ function Panel() {
   useServerEvent("sessions", (data: { sessions: Session[] }) => {
     if (!Array.isArray(data?.sessions)) return;
     setSessions(data.sessions);
+  });
+
+  useServerEvent("approvals", (data: { pending?: Approval[] }) => {
+    if (!Array.isArray(data?.pending)) return;
+    setPendingApprovals(data.pending);
   });
 
   useServerEvent("tasks", (data: { tasks: Task[]; removed?: string[]; full?: boolean }) => {
@@ -300,7 +313,7 @@ function Panel() {
             <circle cx="185" cy="284" r="35" fill="#FAF9F5" />
             <circle cx="327" cy="284" r="35" fill="#FAF9F5" />
           </svg>
-          <Typography.Title level={4} style={{ margin: 0, whiteSpace: "nowrap" }}>
+          <Typography.Title level={4} style={screens.sm ? { margin: 0, whiteSpace: "nowrap" } : VISUALLY_HIDDEN}>
             {isMobile ? "A2A" : "A2A Task Panel"}
           </Typography.Title>
           {!isMobile && versionLabel}
@@ -317,7 +330,7 @@ function Panel() {
           {menuInHeader && <div style={{ marginInlineStart: 12, minWidth: 0, overflowX: "auto" }}>{viewSwitch}</div>}
         </Flex>
         <Flex align="center" gap={8}>
-          {isMobile && <Tag color={offline ? "error" : "success"} style={{ marginInlineEnd: 0 }}>{offline ? "Offline" : "Online"}</Tag>}
+          {isMobile && screens.sm && <Tag color={offline ? "error" : "success"} style={{ marginInlineEnd: 0 }}>{offline ? "Offline" : "Online"}</Tag>}
           {showUpdate && versionInfo && (
             <Button
               type="primary"
@@ -330,6 +343,17 @@ function Panel() {
               {isMobile ? null : updating ? "Updating…" : `Update to ${versionInfo.update.version ?? versionInfo.latest}`}
             </Button>
           )}
+          <UsageChip isMobile={isMobile} compact={menuInHeader ? !screens.xxl : !screens.lg} onOpenUsage={() => changeView("usage")} />
+          <Badge count={pendingApprovals.length} size="small">
+            <Button
+              aria-label={`Approvals, ${pendingApprovals.length} waiting`}
+              title="Approvals"
+              type={approvalsOpen ? "primary" : "default"}
+              ghost={approvalsOpen}
+              icon={<BellOutlined />}
+              onClick={() => setApprovalsOpen(true)}
+            />
+          </Badge>
           <Button
             aria-label="Settings"
             title="Settings"
@@ -457,6 +481,30 @@ function Panel() {
         onCancel={cancelTask}
         onRerun={rerun}
       />
+
+      {approvalsOpen && (
+        <ApprovalsDrawer
+          open
+          isMobile={isMobile}
+          onClose={() => setApprovalsOpen(false)}
+          onPendingChange={setPendingApprovals}
+          onOpenTask={(taskId) => setSelectedId(taskId)}
+          onOpenRun={(runId) => setSelectedRunId(runId)}
+        />
+      )}
+
+      {selectedRunId !== null && (
+        <TeamRunDrawer
+          runId={selectedRunId}
+          open
+          isMobile={isMobile}
+          onClose={() => setSelectedRunId(null)}
+          onOpenTask={(taskId) => {
+            setSelectedRunId(null);
+            setSelectedId(taskId);
+          }}
+        />
+      )}
 
       {versionInfo && (
         <UpdateModal open={updateOpen} info={versionInfo} onClose={() => setUpdateOpen(false)} onChange={setVersionInfo} />

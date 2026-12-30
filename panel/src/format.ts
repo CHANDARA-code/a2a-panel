@@ -23,6 +23,28 @@ export function formatDateTime(iso: string | null): string {
   return Number.isNaN(date.getTime()) ? "-" : date.toLocaleString();
 }
 
+export function formatShortDate(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return new Intl.DateTimeFormat("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  }).format(date);
+}
+
+export function formatEndingIn(iso: string | null | undefined): string {
+  if (!iso) return "Ending soon";
+  const target = new Date(iso).getTime();
+  if (Number.isNaN(target)) return "Ending soon";
+  const diffMs = target - Date.now();
+  const dayMs = 86_400_000;
+  if (diffMs < dayMs) return "Ends today";
+  const days = Math.floor(diffMs / dayMs);
+  return days === 1 ? "Ends in 1 day" : `Ends in ${days} days`;
+}
+
 export function formatUptime(seconds: number): string {
   if (seconds < 60) return `${seconds}s`;
   if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;

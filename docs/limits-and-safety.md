@@ -6,7 +6,7 @@
 - No CORS headers are sent.
 - Every non-GET request needs the token in `the `token` file in the data folder` (mode 0600, created on first start). Send it as `X-A2A-Token: <token>` or `Authorization: Bearer <token>`. A request with an `Origin` header must be same-origin.
 - The panel receives the token inside its own HTML, which only same-origin pages can read.
-- The MCP server and the CLI run tasks in-process and do not use the HTTP API. Only the two Telegram tools (`a2a_notify_user`, `a2a_wait_for_user`) call the running server, with the token from the token file.
+- The MCP server and the CLI run tasks in-process and do not use the HTTP API. Only `a2a_notify_user`, `a2a_wait_for_user` and `a2a_request_approval` call the running server, with the token from the token file.
 - Cancel stops the whole agent process group (SIGTERM, then SIGKILL after 5 seconds). Tasks started before this version run without their own process group, so cancel stops the agent and its descendants by walking the process tree.
 - Panel dispatch defaults to "Plan only". "Edit files" lets the agent edit files and run commands in the chosen workspace.
 
@@ -26,8 +26,15 @@ Change these in the panel under Settings: they are saved in `settings.json` in t
 | `A2A_MAX_CONCURRENT` | `6` | Refuses a new task while this many agents are running, across the server, MCP server and CLI. |
 | `A2A_MAX_OUTPUT_CHARS` | `200000` | Output kept in memory per task. The log file under `logs/` keeps everything. |
 | `A2A_KILL_ESCALATION_MS` | `5000` | Time between SIGTERM and SIGKILL when stopping a task. On Windows a task and everything it started are stopped at once. |
+| `A2A_TASK_MAX_MEMORY_MB` | `8192` (8 GB) | Stops a task when it and everything it started use more memory than this, and marks it failed. |
+| `A2A_TASK_LOW_PRIORITY` | on | Agents give way to your other programs when the processor is busy. |
+| `A2A_TASK_MAX_CPU_PERCENT` | `0` (off) | Slows a task down above this much processor use; 100 is one core. Not on Windows. |
+| `A2A_TEAM_ATTEMPTS` | `3` | Tries for one team task, the first included. See [teams](teams.md#when-a-task-fails). |
+| `A2A_TEAM_FIX_ROUNDS` | `2` | Rounds of fixes a leader can add after its review. |
+| `A2A_APPROVAL_MINUTES` | `10` | How long an [approval request](mini-app.md#approvals) waits for you. |
 | `A2A_VERIFY_TIMEOUT_MS` | `600000` (10 min) | Limit for the bridge's own run of a `verification_command`. |
 | `A2A_LOG_RETENTION_DAYS` | `14` | Task logs older than this are deleted when a new task starts. |
+| `A2A_KEEP_SIGN_INS` | on | Set to `0` to stop the daily check that [keeps sign-ins alive](accounts.md#keeping-sign-ins-alive). |
 | `A2A_UPDATE_CHECK` | on | Set to `0` to stop asking the npm registry for a newer version (no Update button). |
 | `A2A_NPM_REGISTRY` | `https://registry.npmjs.org` | Registry the update check asks. |
 | `A2A_NPM_BIN` | the `npm` next to Node.js | npm used to install an update. |
