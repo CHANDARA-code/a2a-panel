@@ -1,11 +1,11 @@
-FROM --platform=$BUILDPLATFORM node:22-trixie-slim AS panel
+FROM --platform=$BUILDPLATFORM node:26-trixie-slim AS panel
 WORKDIR /build
 COPY panel/package.json panel/package-lock.json panel/
 RUN npm --prefix panel ci --no-audit --no-fund
 COPY . .
 RUN npm --prefix panel run build
 
-FROM node:22-trixie-slim
+FROM node:26-trixie-slim
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates curl git less openssh-client procps ripgrep tini \
   && rm -rf /var/lib/apt/lists/* \
