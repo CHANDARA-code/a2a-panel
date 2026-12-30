@@ -40,6 +40,7 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 - A Claude Code session that was stopped before its first message can be started again. Before, it ended at once with "No conversation found".
 - A session at a menu, for example an update question at the start, can be answered by sending the number. Before, the number waited until the agent was ready, which never happened.
 - Cancel stops an agent that is started by your own script under another name. Before, the panel answered that the task was not running, while the agent went on. Such tasks also count for the limit of parallel tasks now, and are not shown as stale.
+- Two programs that change accounts at the same moment, for example the panel and a command in the terminal, no longer lose each other's changes. Before, a new account could disappear.
 - An account no longer stays "limited" forever. The next successful task ends it.
 - A Claude account that only got a warning about its limit is no longer shown as limited.
 - An account no longer stays "Signed in" for weeks after its sign-in ended. A Claude task that fails because the sign-in reached its time limit now marks the account as signed out.

@@ -311,6 +311,40 @@ test('the command line saves and removes the token without printing it, and show
   assert.match(cli(['token']).stderr, /Usage/);
 });
 
+test('programs that change accounts at the same moment do not lose each other\'s changes', async () => {
+  const dir = path.join(fs.mkdtempSync(path.join(sandbox, 'busy-')), 'accounts');
+  const code = `const accounts = require(${JSON.stringify(path.join(ROOT, 'src', 'accounts.js'))});
+    const [name, at] = process.argv.slice(1);
+    while (Date.now() < Number(at));
+    for (let i = 0; i < 5; i++) {
+      accounts.createAccount({ id: name + i, provider: 'claude' });
+      accounts.saveStatus(name + i, { state: 'signed-in', detail: name });
+    }`;
+  const names = ['a', 'b', 'c', 'd', 'e', 'f'];
+  const at = String(Date.now() + 1500);
+  const codes = await Promise.all(names.map((name) => new Promise((resolve) => {
+    spawn(process.execPath, ['-e', code, name, at], { env: { ...process.env, A2A_ACCOUNTS_DIR: dir }, stdio: 'ignore' }).on('close', resolve);
+  })));
+  assert.deepStrictEqual(codes, names.map(() => 0));
+  const saved = JSON.parse(fs.readFileSync(path.join(dir, 'accounts.json'), 'utf-8')).accounts;
+  assert.strictEqual(saved.length, names.length * 5);
+  assert.ok(saved.every((account) => account.status.state === 'signed-in'));
+  assert.ok(!fs.existsSync(path.join(dir, 'accounts.json.lock')));
+});
+
+test('a lock that a killed program left behind does not block account changes', () => {
+  const file = path.join(accounts.getAccountsDir(), 'accounts.json.lock');
+  fs.writeFileSync(file, '');
+  const old = new Date(Date.now() - 60000);
+  fs.utimesSync(file, old, old);
+  const start = Date.now();
+  accounts.createAccount({ id: 'after-lock', provider: 'claude' });
+  assert.ok(Date.now() - start < 1500);
+  assert.ok(accounts.getAccount('after-lock'));
+  assert.ok(!fs.existsSync(file));
+  accounts.deleteAccount('after-lock');
+});
+
 test('the command line waits for a token or key that arrives late', async () => {
   signedIn('c-late', 'claude');
   const late = (args, input) => new Promise((resolve) => {

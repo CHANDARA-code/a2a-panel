@@ -14,6 +14,8 @@ const MAX_COPIES = 10;
 const YEAR_TOKEN_PATTERN = /^sk-ant-oat\d{2}-[\w-]{20,}$/;
 const YEAR_MS = 365 * 24 * 60 * 60 * 1000;
 const ENDING_SOON_MS = 10 * 24 * 60 * 60 * 1000;
+const LOCK_WAIT_MS = 3000;
+const LOCK_STALE_MS = 15000;
 const UNCHECKED = { state: 'unknown', detail: 'Not checked yet', email: null, plan: null, checkedAt: null, warning: null };
 
 class AccountError extends Error {
@@ -115,6 +117,43 @@ function writeStore(store) {
   const temp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(temp, JSON.stringify(store, null, 2), { mode: 0o600 });
   replaceFile(temp, file);
+}
+
+let lockDepth = 0;
+
+function takeStoreLock() {
+  const file = `${accountsFile()}.lock`;
+  const end = Date.now() + LOCK_WAIT_MS;
+  while (Date.now() < end) {
+    try {
+      fs.closeSync(fs.openSync(file, 'wx', 0o600));
+      return file;
+    } catch (err) {
+      try {
+        if (err.code === 'ENOENT') {
+          fs.mkdirSync(getAccountsDir(), { recursive: true, mode: 0o700 });
+          continue;
+        }
+        if (err.code !== 'EEXIST' && !isWindows) return null;
+        if (Date.now() - fs.statSync(file).mtimeMs > LOCK_STALE_MS) fs.rmSync(file, { force: true });
+      } catch (retry) {}
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+  }
+  return null;
+}
+
+function locked(change) {
+  return (...args) => {
+    const file = lockDepth === 0 ? takeStoreLock() : null;
+    lockDepth += 1;
+    try {
+      return change(...args);
+    } finally {
+      lockDepth -= 1;
+      if (file) fs.rmSync(file, { force: true });
+    }
+  };
 }
 
 function getSystemAccount(id, store = readStoreForSystem()) {
@@ -426,7 +465,7 @@ function savePrivateFile(file, content) {
   fs.chmodSync(file, 0o600);
 }
 
-function changeYearToken(id, change) {
+const changeYearToken = locked((id, change) => {
   if (SYSTEM_ACCOUNTS_TEMPLATE[id]) throw new AccountError('A default sign-in cannot use a one-year token. Add a Claude account and save the token there.', 400);
   const store = readStore();
   const account = store.accounts.find((a) => a.id === id);
@@ -437,7 +476,7 @@ function changeYearToken(id, change) {
   account.status = { ...UNCHECKED };
   writeStore(store);
   return getAccount(id);
-}
+});
 
 function setYearToken(id, token) {
   const value = typeof token === 'string' ? token.replace(/\s+/g, '') : '';
@@ -539,7 +578,7 @@ function writeApiFiles(record, key) {
   }
 }
 
-function setApiKey(id, { key, baseUrl, fastModel, model } = {}) {
+const setApiKey = locked((id, { key, baseUrl, fastModel, model } = {}) => {
   if (SYSTEM_ACCOUNTS_TEMPLATE[id]) throw new AccountError('A default sign-in cannot use an API key', 400);
   const store = readStore();
   const account = store.accounts.find((a) => a.id === id);
@@ -552,7 +591,7 @@ function setApiKey(id, { key, baseUrl, fastModel, model } = {}) {
   writeStore(store);
   forgetModels(id);
   return account;
-}
+});
 
 function resolveAccount(id) {
   if (id === undefined || id === null || id === '') {
@@ -594,7 +633,7 @@ function newRecord({ id, provider, label, model }) {
   };
 }
 
-function createAccount({ id, provider, label, model, apiKey }) {
+const createAccount = locked(({ id, provider, label, model, apiKey }) => {
   if (!ACCOUNT_ID_PATTERN.test(id)) {
     throw new AccountError('Invalid account id', 400);
   }
@@ -629,9 +668,9 @@ function createAccount({ id, provider, label, model, apiKey }) {
   store.accounts.push(record);
   writeStore(store);
   return record;
-}
+});
 
-function duplicateAccount(id, { count = 1, model } = {}) {
+const duplicateAccount = locked((id, { count = 1, model } = {}) => {
   if (!Number.isInteger(count) || count < 1 || count > MAX_COPIES) throw new AccountError(`count must be a whole number from 1 to ${MAX_COPIES}`, 400);
   const source = getAccount(id);
   if (!source) throw new AccountError(`Account "${id}" not found`, 404);
@@ -662,9 +701,9 @@ function duplicateAccount(id, { count = 1, model } = {}) {
   store.accounts.splice(last === -1 ? store.accounts.length : last + 1, 0, ...records);
   writeStore(store);
   return records.map((record) => getAccount(record.id));
-}
+});
 
-function updateAccount(id, { label, model }) {
+const updateAccount = locked((id, { label, model }) => {
   if (SYSTEM_ACCOUNTS_TEMPLATE[id]) {
     throw new AccountError('Cannot modify system account', 400);
   }
@@ -686,7 +725,7 @@ function updateAccount(id, { label, model }) {
   }
   writeStore(store);
   return getAccount(id);
-}
+});
 
 function unlinkLinksAndRemoveDir(dir) {
   if (!fs.existsSync(dir)) return;
@@ -701,6 +740,12 @@ function unlinkLinksAndRemoveDir(dir) {
     }
   }
 }
+
+const removeRecord = locked((id) => {
+  const store = readStore();
+  store.accounts = store.accounts.filter((a) => a.id !== id);
+  writeStore(store);
+});
 
 function deleteAccount(id) {
   if (SYSTEM_ACCOUNTS_TEMPLATE[id]) {
@@ -737,13 +782,12 @@ function deleteAccount(id) {
       if (fs.existsSync(f)) fs.unlinkSync(f);
     } catch (err) {}
   }
-  store.accounts.splice(index, 1);
-  writeStore(store);
+  removeRecord(id);
   forgetModels(id);
   invalidateAvatarCache(id);
 }
 
-function saveAccount({ signInGroup, ...account }) {
+const saveAccount = locked(({ signInGroup, ...account }) => {
   const store = readStore();
   if (account.system) {
     store.systemStatus[account.id] = account.status;
@@ -761,7 +805,7 @@ function saveAccount({ signInGroup, ...account }) {
     store.accounts[index] = account;
   }
   writeStore(store);
-}
+});
 
 const AVATAR_EXTENSIONS = ['png', 'jpg', 'webp'];
 const AVATAR_MIME_TYPES = {
@@ -895,7 +939,7 @@ function saveProfilePicture(id, buf, ext) {
   invalidateAvatarCache(id);
 }
 
-function saveIdentity(id, identity) {
+const saveIdentity = locked((id, identity) => {
   const store = readStore();
   if (SYSTEM_ACCOUNTS_TEMPLATE[id]) {
     store.systemIdentities[id] = identity;
@@ -905,7 +949,7 @@ function saveIdentity(id, identity) {
     account.identity = identity;
   }
   writeStore(store);
-}
+});
 
 function deleteAvatar(id) {
   const account = getAccount(id);
@@ -924,7 +968,7 @@ function deleteAvatar(id) {
   return getAccount(id);
 }
 
-function setAccountBudget(id, budget) {
+const setAccountBudget = locked((id, budget) => {
   const account = signInAccount(getAccount(id));
   if (!account) {
     throw new AccountError(`Account "${id}" not found`, 404);
@@ -949,15 +993,15 @@ function setAccountBudget(id, budget) {
   }
   saveAccount(account);
   return getAccount(id);
-}
+});
 
-function updateAccountLimits(id, limits) {
+const updateAccountLimits = locked((id, limits) => {
   const account = signInAccount(getAccount(id));
   if (!account) return null;
   account.limits = limits;
   saveAccount(account);
   return getAccount(id);
-}
+});
 
 function codexHome(account) {
   return account.system ? (process.env.CODEX_HOME || path.join(getRealHome(), '.codex')) : accountFolder(account);
@@ -977,7 +1021,7 @@ function lostSince(before, { state, rejected }) {
   return before.lostAt || (rejected || before.state === 'signed-in' ? new Date().toISOString() : null);
 }
 
-function markSignedOut(id, detail = 'Not signed in', { onPurpose = false } = {}) {
+const markSignedOut = locked((id, detail = 'Not signed in', { onPurpose = false } = {}) => {
   try {
     const account = signInAccount(getAccount(id));
     if (!account) return;
@@ -991,9 +1035,9 @@ function markSignedOut(id, detail = 'Not signed in', { onPurpose = false } = {})
     };
     saveAccount(account);
   } catch (err) {}
-}
+});
 
-function saveStatus(id, status) {
+const saveStatus = locked((id, status) => {
   const store = readStore();
   if (SYSTEM_ACCOUNTS_TEMPLATE[id]) {
     store.systemStatus[id] = status;
@@ -1004,7 +1048,7 @@ function saveStatus(id, status) {
   }
   writeStore(store);
   return getAccount(id);
-}
+});
 
 const MODELS_TTL_MS = 10 * 60 * 1000;
 const MODELS_CACHE_MAX = 128;
