@@ -23,8 +23,10 @@ if (args[0] === 'models') {
 
 let mode = process.env.FAKE_AGY_MODE || '';
 const replayFile = path.join(home, '.agy-replay');
+const queueFile = path.join(home, '.agy-replay-queue');
 const modeFile = path.join(home, '.agy-mode');
-if (fs.existsSync(replayFile)) mode = 'replay';
+if (fs.existsSync(queueFile)) mode = 'replay-queue';
+else if (fs.existsSync(replayFile)) mode = 'replay';
 else if (fs.existsSync(modeFile)) mode = fs.readFileSync(modeFile, 'utf-8').trim();
 
 function spawnStubbornChild() {
@@ -38,6 +40,20 @@ function spawnStubbornChild() {
 
 (async () => {
   switch (mode) {
+    case 'replay-queue': {
+      const items = JSON.parse(fs.readFileSync(queueFile, 'utf-8'));
+      const item = items.shift();
+      if (items.length) fs.writeFileSync(queueFile, JSON.stringify(items));
+      else fs.rmSync(queueFile, { force: true });
+      if (!item) process.exit(1);
+      if (item.delayMs) await new Promise((r) => setTimeout(r, item.delayMs));
+      if (item.writeFile) fs.writeFileSync(item.writeFile.path, item.writeFile.content);
+      if (item.stderr) process.stderr.write(item.stderr);
+      if (item.lines) process.stdout.write(item.lines.join('\n') + '\n');
+      else if (item.stdout) process.stdout.write(item.stdout);
+      process.exit(item.exitCode !== undefined ? item.exitCode : 0);
+      break;
+    }
     case 'replay':
       if (fs.existsSync(replayFile)) {
         process.stdout.write(fs.readFileSync(replayFile, 'utf-8'));
@@ -153,6 +169,77 @@ function spawnStubbornChild() {
       console.log(`HOME=${home}`);
       process.exit(0);
       break;
+    case 'report-priority': {
+      await new Promise((r) => setTimeout(r, 150));
+      let prio = null;
+      try { prio = os.getPriority(process.pid); } catch (err) {}
+      console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: `PRIORITY=${prio}`, usage: { total_tokens: 5 } } }));
+      process.exit(0);
+      break;
+    }
+    case 'mem-hog': {
+      const mb = Math.max(10, Number(process.env.FAKE_MEM_MB || 120));
+      const grandchildCode = [
+        `const mb = ${mb};`,
+        'const bufs = [];',
+        'for (let i = 0; i < mb; i++) {',
+        '  const b = Buffer.allocUnsafe(1024 * 1024);',
+        '  b.fill(i & 255);',
+        '  bufs.push(b);',
+        '}',
+        'setInterval(() => { bufs[0][0] = (bufs[0][0] + 1) & 255; }, 500);'
+      ].join('\n');
+      const childCode = `const { spawn } = require('child_process'); const g = spawn(process.execPath, ['-e', ${JSON.stringify(grandchildCode)}], { stdio: 'ignore' }); g.on('exit', () => process.exit(0));`;
+      const child = spawn(process.execPath, ['-e', childCode], { stdio: 'ignore', windowsHide: true });
+      child.on('exit', () => process.exit(0));
+      break;
+    }
+    case 'cpu-burn': {
+      const durationMs = Math.max(500, Number(process.env.FAKE_CPU_MS || 12000));
+      const end = Date.now() + durationMs;
+      let acc = 0;
+      while (Date.now() < end) {
+        for (let i = 0; i < 100000; i++) acc = (acc + i) % 997;
+      }
+      console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: `burned ${acc}`, usage: { total_tokens: 5 } } }));
+      process.exit(0);
+      break;
+    }
+    case 'connection-once': {
+      const convIdx = args.indexOf('--conversation');
+      if (convIdx === -1) {
+        console.log('{"event":"init","conversation_id":"conv-retry001","init":{"cwd":"/x"}}');
+        console.log('{"event":"result","result":{"conversation_id":"conv-retry001","status":"ERROR","response":"","error":"read ECONNRESET","usage":{"total_tokens":30}}}');
+        process.exit(1);
+      } else {
+        const convId = args[convIdx + 1];
+        console.log(JSON.stringify({ event: 'result', result: { conversation_id: convId, status: 'SUCCESS', response: 'Recovered after connection drop', usage: { total_tokens: 70 } } }));
+        process.exit(0);
+      }
+      break;
+    }
+    case 'connection-always': {
+      console.log('{"event":"init","conversation_id":"conv-fail0001","init":{"cwd":"/x"}}');
+      console.log('{"event":"result","result":{"conversation_id":"conv-fail0001","status":"ERROR","response":"","error":"HTTP 503 Service Unavailable","usage":{"total_tokens":25}}}');
+      process.exit(1);
+      break;
+    }
+    case 'check-fix': {
+      const promptIdx = args.indexOf('-p');
+      const promptText = promptIdx !== -1 ? args[promptIdx + 1] : '';
+      const dirIdx = args.indexOf('--add-dir');
+      const ws = dirIdx !== -1 ? args[dirIdx + 1] : process.cwd();
+      const fixMarker = path.join(ws, '.check-fixed');
+      console.log('{"event":"init","conversation_id":"conv-check001","init":{"cwd":"/x"}}');
+      if (promptText.includes('CHECK_ERR_MARKER_42') || promptText.includes('The verification command')) {
+        fs.writeFileSync(fixMarker, 'fixed\n');
+        console.log('{"event":"result","result":{"conversation_id":"conv-check001","status":"SUCCESS","response":"Fixed check root cause","usage":{"total_tokens":60}}}');
+      } else {
+        console.log('{"event":"result","result":{"conversation_id":"conv-check001","status":"SUCCESS","response":"Initial attempt before check","usage":{"total_tokens":40}}}');
+      }
+      process.exit(0);
+      break;
+    }
     default:
       spawn(process.execPath, ['-e', 'setTimeout(() => {}, 300000)', 'sleep 300'], { stdio: 'ignore', windowsHide: true })
         .on('exit', () => process.exit(0));

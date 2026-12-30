@@ -56,7 +56,7 @@ const INSTRUCTIONS = [
   '- Call a2a_list_accounts and a2a_account_usage to check signed-in accounts, quota windows, and budget headroom before picking an account; omit account to use the default Antigravity account.',
   '',
   'Long-running calls and background tasks:',
-  '- When the client declares the MCP tasks extension (io.modelcontextprotocol/tasks), long calls (a2a_dispatch_to_antigravity, a2a_validate_delivery, a2a_run_team, and waiting a2a_session_send calls) return a task handle immediately and complete in the background without manual polling via a2a_get_task_status.',
+  '- When the client declares the MCP tasks extension (io.modelcontextprotocol/tasks), long calls (a2a_dispatch_to_antigravity, a2a_validate_delivery, a2a_run_team, a2a_run_batch, and waiting a2a_session_send calls) return a task handle immediately and complete in the background without manual polling via a2a_get_task_status.',
   '- Clients without the tasks extension wait until completion unless is_async is true (or wait_seconds is 0 for a2a_session_send).',
   '',
   'Verification and safety:',
@@ -286,6 +286,55 @@ const TOOLS = [
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }
   },
   {
+    name: 'a2a_run_batch',
+    title: 'Run Task Batch',
+    description: 'Run up to 12 specialist tasks in one batch without a planning leader. Tasks can depend on each other, and a failed task is tried again in a different way. Prefer this over several a2a_dispatch_to_antigravity calls because one call and one short result save tokens.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: {
+          type: 'string',
+          description: 'Short title for the batch.'
+        },
+        workspace_path: {
+          type: 'string',
+          description: 'Absolute path to the workspace root directory. Defaults to current directory.'
+        },
+        max_parallel: {
+          type: 'number',
+          description: 'Maximum tasks to run at the same time (1 to 4, default 2).'
+        },
+        tasks: {
+          type: 'array',
+          description: 'List of 1 to 12 tasks to execute.',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string' },
+              title: { type: 'string' },
+              role: { type: 'string' },
+              account: {
+                type: 'string',
+                description: 'Account that does the task. After a usage limit it moves to another account named in this batch. Without a name, the default account is used and any account of the same CLI can take over.'
+              },
+              prompt: { type: 'string' },
+              acceptance_criteria: { type: 'string' },
+              verification_command: { type: 'string' },
+              depends_on: { type: 'array', items: { type: 'string' } }
+            },
+            required: ['role', 'prompt']
+          }
+        },
+        is_async: {
+          type: 'boolean',
+          description: 'If true, returns immediately after starting. Default false (waits for batch to complete, or returns an MCP task handle when supported by the client).'
+        }
+      },
+      required: ['tasks']
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }
+  },
+  {
     name: 'a2a_get_team_run',
     title: 'Get Team Run Status',
     description: 'Get the status, plan, task results and summary of a team run.',
@@ -482,9 +531,31 @@ function workspaceError(workspace) {
 }
 
 function formatTeamRunSummary(run) {
+  if (run.teamId === 'batch') {
+    const lines = [
+      `[A2A BATCH RUN] ${run.teamName || 'Batch'} | Status: ${run.status.toUpperCase()} | Run: ${run.id}`,
+      `Tokens: ${run.usage?.total_tokens || 0}`
+    ];
+    if (run.error) {
+      lines.push(`Error: ${clip(run.error, 600)}`);
+    }
+    for (const t of run.tasks || []) {
+      const tries = t.tries || 0;
+      lines.push(`- ${t.id} ${clip(t.title, 120)} | status: ${t.status} | tries: ${tries} | account: ${t.assignee}`);
+      if (t.changes && t.changes.trim()) {
+        lines.push(`  changes: ${clip(t.changes, 600)}`);
+      } else if (t.output && t.output.trim()) {
+        lines.push(`  output: ${t.output.trim().slice(-600)}`);
+      }
+      if (t.error) {
+        lines.push(`  error: ${clip(t.error, 400)}`);
+      }
+    }
+    return lines.join('\n');
+  }
   const lines = [
     `[A2A TEAM RUN] ${run.teamName || run.teamId} | Status: ${run.status.toUpperCase()} | Run: ${run.id}`,
-    `Leader: ${run.leader?.account || 'unknown'} | Tokens: ${run.usage?.total_tokens || 0}`
+    `Leader: ${run.leader?.account || 'none'} | Tokens: ${run.usage?.total_tokens || 0}`
   ];
   if (run.summary) {
     lines.push(`Plan: ${clip(run.summary, 1000)}`);
@@ -517,7 +588,9 @@ function teamRunResult(run) {
 function formatTeamsList(teamsList) {
   if (!teamsList.length) return 'No teams configured.';
   return teamsList.map((t) => {
-    const leaderStr = `Leader: ${t.leader.account}${t.leader.model ? ` (model: ${t.leader.model})` : ''} [effort: ${t.leader.effort}]`;
+    const leaderStr = t.leader
+      ? `Leader: ${t.leader.account}${t.leader.model ? ` (model: ${t.leader.model})` : ''} [effort: ${t.leader.effort}]`
+      : 'Leader: none';
     const memberLines = t.members.map((m) => {
       const rolesStr = m.roles && m.roles.length ? m.roles.join(', ') : 'any';
       return `  - ${m.account}: ${rolesStr}${m.notes ? ` (${m.notes})` : ''}`;
@@ -1276,6 +1349,31 @@ function callTool(toolName, args, ctx) {
 
       if (ctx.supportsTasks) {
         return createdTask(taskState({ taskId: run.id, kind: 'team', createdAt: run.startedAt }, 'working', `Started team ${run.teamName || run.teamId}`));
+      }
+
+      return waitForTeamRun(run.id, ctx).then((ended) => ended && teamRunResult(ended));
+    }
+
+    if (toolName === 'a2a_run_batch') {
+      const title = args.title;
+      const workspace = args.workspace_path || process.cwd();
+      const maxParallel = args.max_parallel === undefined ? 2 : args.max_parallel;
+      const tasksList = args.tasks;
+      const isAsync = Boolean(args.is_async);
+
+      let run;
+      try {
+        run = teams.startBatch({ title, workspace, maxParallel, tasks: tasksList });
+      } catch (err) {
+        return errorResult(`[A2A Batch Run Error]: ${err.message}`);
+      }
+
+      if (isAsync) {
+        return textResult(formatTeamRunSummary(run));
+      }
+
+      if (ctx.supportsTasks) {
+        return createdTask(taskState({ taskId: run.id, kind: 'team', createdAt: run.startedAt }, 'working', `Started batch ${run.teamName || run.id}`));
       }
 
       return waitForTeamRun(run.id, ctx).then((ended) => ended && teamRunResult(ended));

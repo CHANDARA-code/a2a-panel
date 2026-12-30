@@ -82,7 +82,7 @@ test('the shipped team templates are valid and use only known roles', async () =
   const instance = await startInstance();
   const { body } = await get(instance, '/api/team-templates');
   const roles = new Set((await get(instance, '/api/roles')).body.roles.map((r) => r.id));
-  assert.deepStrictEqual(body.templates.map((t) => t.id).sort(), ['android-app', 'api-service', 'bug-fix', 'flutter-app', 'ios-app', 'release-prep', 'review-audit', 'web-app']);
+  assert.deepStrictEqual(body.templates.map((t) => t.id).sort(), ['android-app', 'api-service', 'bug-fix', 'flutter-app', 'ios-app', 'master-coordinator', 'release-prep', 'review-audit', 'web-app']);
   for (const t of body.templates) {
     assert.ok(t.title && t.description && t.leader.instructions, t.id);
     assert.ok(['agy', 'claude', 'codex'].includes(t.leader.provider), t.id);
