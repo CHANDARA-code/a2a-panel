@@ -221,7 +221,7 @@ textarea {
 
 .app-main {
   flex: 1;
-  padding: 12px 12px calc(76px + var(--safe-bottom));
+  padding: 12px 12px calc(84px + var(--safe-bottom));
   width: 100%;
   max-width: 680px;
   margin: 0 auto;
@@ -768,45 +768,108 @@ button:disabled {
   bottom: 0;
   z-index: 20;
   display: grid;
-  grid-template-columns: repeat(5, minmax(44px, auto));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   background: var(--app-bg);
   border-top: 1px solid var(--app-separator);
   padding: 4px var(--safe-right) calc(4px + var(--safe-bottom)) var(--safe-left);
 }
 
 .tab-btn {
-  min-height: 48px;
+  position: relative;
+  min-height: 56px;
+  min-width: 0;
   border: none;
   background: transparent;
   color: var(--app-hint);
   font-size: 11px;
-  font-weight: 600;
-  display: inline-flex;
+  font-weight: 500;
+  display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 3px;
-  padding: 4px 2px;
+  padding: 4px 0;
   cursor: pointer;
-  min-width: 0;
   white-space: nowrap;
+  transition: color 0.15s ease;
+}
+
+.tab-icon {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 28px;
+  transition: transform 0.15s ease;
+}
+
+.tab-icon::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: var(--app-link);
+  opacity: 0;
+  transform: scaleX(0.6);
+  transition:
+    opacity 0.15s ease,
+    transform 0.15s ease;
+}
+
+.tab-icon svg {
+  position: relative;
+  display: block;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.tab-shape,
+.tab-mark {
+  fill: none;
+}
+
+.tab-btn:active .tab-icon {
+  transform: scale(0.92);
 }
 
 .tab-active {
   color: var(--app-link);
+  font-weight: 700;
+}
+
+.tab-active .tab-icon::before {
+  opacity: 0.16;
+  transform: none;
+}
+
+.tab-active .tab-shape {
+  fill: currentColor;
+}
+
+.tab-active .tab-mark {
+  stroke: var(--app-bg);
 }
 
 .tab-badge {
+  position: absolute;
+  top: 2px;
+  left: calc(50% + 5px);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 16px;
-  height: 16px;
+  min-width: 18px;
+  height: 18px;
   padding: 0 4px;
+  border: 2px solid var(--app-bg);
   border-radius: 999px;
   background: var(--app-danger);
   color: #ffffff;
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 700;
+  line-height: 1;
 }
 
 .usage-card {

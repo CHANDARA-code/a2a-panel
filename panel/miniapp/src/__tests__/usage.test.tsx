@@ -5,6 +5,7 @@ import App from "../App";
 import { createMiniAppApi, type MiniAppApi } from "../api/calls";
 import { MiniAppApiClient } from "../api/client";
 import { ApiError } from "../api/resilience";
+import { TabBar } from "../components/TabBar";
 import { UsageScreen } from "../components/UsageScreen";
 import { formatAge, formatTokens, formatUntil } from "../components/format";
 import type { AccountUsage, State } from "../types";
@@ -667,5 +668,31 @@ describe("UsageScreen", () => {
     expect(await screen.findByText("App Claude")).toBeInTheDocument();
     expect(screen.getByText("150k tokens today")).toBeInTheDocument();
     expect(usageTab).toHaveAttribute("aria-current", "page");
+  });
+});
+
+describe("TabBar", () => {
+  it("marks only the open tab as active, gives every tab an icon and reports the selected one", () => {
+    const onSelect = vi.fn();
+    const { rerender } = render(<TabBar active="overview" pendingCount={0} onSelect={onSelect} />);
+    const tabs = screen.getAllByRole("button");
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["Overview", "Approvals", "New", "Sessions", "Usage"]);
+    for (const tab of tabs) expect(tab.querySelector("svg[aria-hidden='true'] .tab-shape")).not.toBeNull();
+    const active = () => screen.getAllByRole("button").filter((tab) => tab.classList.contains("tab-active"));
+    expect(active()).toEqual([screen.getByRole("button", { name: "Overview", current: "page" })]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Usage" }));
+    expect(onSelect).toHaveBeenCalledWith("usage");
+    rerender(<TabBar active="usage" pendingCount={0} onSelect={onSelect} />);
+    expect(active()).toEqual([screen.getByRole("button", { name: "Usage", current: "page" })]);
+  });
+
+  it("shows how many approvals wait, up to 99+", () => {
+    const { rerender } = render(<TabBar active="new" pendingCount={3} onSelect={vi.fn()} />);
+    expect(screen.getByLabelText("3 pending")).toHaveTextContent("3");
+    rerender(<TabBar active="new" pendingCount={120} onSelect={vi.fn()} />);
+    expect(screen.getByLabelText("120 pending")).toHaveTextContent("99+");
+    rerender(<TabBar active="new" pendingCount={0} onSelect={vi.fn()} />);
+    expect(screen.queryByLabelText(/pending/)).not.toBeInTheDocument();
   });
 });

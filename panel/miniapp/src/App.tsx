@@ -7,6 +7,7 @@ import { OverviewScreen } from "./components/OverviewScreen";
 import { RunDetailScreen } from "./components/RunDetailScreen";
 import { SessionDetailScreen } from "./components/SessionDetailScreen";
 import { SessionsScreen } from "./components/SessionsScreen";
+import { TabBar } from "./components/TabBar";
 import { TaskDetailScreen } from "./components/TaskDetailScreen";
 import { UsageScreen } from "./components/UsageScreen";
 import { useLiveState } from "./state/useLiveState";
@@ -240,53 +241,7 @@ export default function App({
       </main>
 
       {detail === null ? (
-        <nav className="tab-bar" aria-label="Main navigation">
-          <button
-            type="button"
-            className={`tab-btn ${tab === "overview" ? "tab-active" : ""}`}
-            aria-current={tab === "overview" ? "page" : undefined}
-            onClick={() => setTab("overview")}
-          >
-            <span>Overview</span>
-          </button>
-          <button
-            type="button"
-            className={`tab-btn ${tab === "approvals" ? "tab-active" : ""}`}
-            aria-current={tab === "approvals" ? "page" : undefined}
-            onClick={() => setTab("approvals")}
-          >
-            <span>Approvals</span>
-            {pendingCount > 0 ? (
-              <span className="tab-badge" aria-label={`${pendingCount} pending`}>
-                {pendingCount}
-              </span>
-            ) : null}
-          </button>
-          <button
-            type="button"
-            className={`tab-btn ${tab === "new" ? "tab-active" : ""}`}
-            aria-current={tab === "new" ? "page" : undefined}
-            onClick={() => setTab("new")}
-          >
-            <span>New</span>
-          </button>
-          <button
-            type="button"
-            className={`tab-btn ${tab === "sessions" ? "tab-active" : ""}`}
-            aria-current={tab === "sessions" ? "page" : undefined}
-            onClick={() => setTab("sessions")}
-          >
-            <span>Sessions</span>
-          </button>
-          <button
-            type="button"
-            className={`tab-btn ${tab === "usage" ? "tab-active" : ""}`}
-            aria-current={tab === "usage" ? "page" : undefined}
-            onClick={() => setTab("usage")}
-          >
-            <span>Usage</span>
-          </button>
-        </nav>
+        <TabBar active={tab} pendingCount={pendingCount} onSelect={setTab} />
       ) : null}
     </div>
   );
