@@ -1,3 +1,5 @@
+import type { SessionKind } from "../types";
+
 function splitSeconds(totalSeconds: number) {
   const minutes = Math.floor(totalSeconds / 60);
   const hours = Math.floor(minutes / 60);
@@ -95,6 +97,15 @@ export function formatShortTime(iso: string | null): string {
   const date = new Date(ms);
   return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
+
+const KIND_LABELS: Record<SessionKind, string> = {
+  shell: "Terminal",
+  claude: "Claude Code",
+  codex: "Codex",
+  agy: "Antigravity",
+};
+
+export const kindLabel = (kind: SessionKind): string => KIND_LABELS[kind];
 
 export function isActiveRunStatus(status: string): boolean {
   return status === "planning" || status === "planned" || status === "running" || status === "reviewing";

@@ -39,6 +39,10 @@ function makeMockApi(overrides: Partial<MiniAppApi> = {}): MiniAppApi {
     fetchUsage: vi.fn(),
     fetchTaskDetail: vi.fn(),
     fetchSessionScreen: vi.fn(),
+    renameSession: vi.fn(),
+    renameConversation: vi.fn(),
+    fetchConversations: vi.fn().mockResolvedValue({ revision: "none", conversations: [] }),
+    fetchConversation: vi.fn(),
     createRequest: vi.fn(),
     decideApproval: vi.fn(),
     sendMessage: vi.fn(),
@@ -68,7 +72,7 @@ describe("ApprovalsScreen", () => {
     const card = makeApproval({ fingerprint: "fp-exact-123" });
 
     render(
-      <ApprovalsScreen
+      <ApprovalsScreen onOpenSession={vi.fn()}
         approvals={[card]}
         api={api}
         onApprovalUpdated={onApprovalUpdated}
@@ -124,7 +128,7 @@ describe("ApprovalsScreen", () => {
     const api = makeMockApi({ decideApproval });
     const onApprovalUpdated = vi.fn();
     const { rerender } = render(
-      <ApprovalsScreen
+      <ApprovalsScreen onOpenSession={vi.fn()}
         approvals={[makeApproval({ fingerprint: "fp-old" })]}
         api={api}
         onApprovalUpdated={onApprovalUpdated}
@@ -141,7 +145,7 @@ describe("ApprovalsScreen", () => {
     expect(onApprovalUpdated).toHaveBeenCalledWith(updatedCard);
 
     rerender(
-      <ApprovalsScreen
+      <ApprovalsScreen onOpenSession={vi.fn()}
         approvals={[updatedCard]}
         api={api}
         onApprovalUpdated={onApprovalUpdated}
@@ -180,7 +184,7 @@ describe("ApprovalsScreen", () => {
     const onOpenRun = vi.fn();
 
     const { rerender } = render(
-      <ApprovalsScreen
+      <ApprovalsScreen onOpenSession={vi.fn()}
         approvals={[highRisk]}
         api={api}
         onApprovalUpdated={vi.fn()}
@@ -212,7 +216,7 @@ describe("ApprovalsScreen", () => {
     delete (window as { Telegram?: unknown }).Telegram;
     decideApproval.mockClear();
     rerender(
-      <ApprovalsScreen
+      <ApprovalsScreen onOpenSession={vi.fn()}
         approvals={[highRisk]}
         api={api}
         onApprovalUpdated={vi.fn()}
@@ -257,7 +261,7 @@ describe("ApprovalsScreen", () => {
     const api = makeMockApi({ decideApproval });
 
     render(
-      <ApprovalsScreen
+      <ApprovalsScreen onOpenSession={vi.fn()}
         approvals={[expiringCard, historyCard]}
         api={api}
         onApprovalUpdated={vi.fn()}
@@ -313,7 +317,7 @@ describe("ApprovalsScreen", () => {
     const onOpenRun = vi.fn();
 
     render(
-      <ApprovalsScreen
+      <ApprovalsScreen onOpenSession={vi.fn()}
         approvals={[card, historyDone]}
         api={api}
         onApprovalUpdated={vi.fn()}

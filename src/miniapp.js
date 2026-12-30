@@ -8,6 +8,7 @@ const tunnel = require('./tunnel');
 const { create: createGateway, GatewayError } = require('./miniapp-gateway');
 const { hideSecrets } = require('./secret-filter');
 const usage = require('./usage');
+const conversations = require('./conversations');
 
 const VERSION = require('../package.json').version;
 const STARTED_AT = new Date().toISOString();
@@ -60,6 +61,14 @@ function runView(run) {
   };
 }
 
+function sessionView({ id, name, kind, host, state, message, workspace, resumable, autonomy, effort }, unlocked = true) {
+  return {
+    id, name, kind, host: host || null, state, resumable: Boolean(resumable), autonomy: (unlocked && kind !== 'shell' && autonomy) || null, effort: (unlocked && effort) || null,
+    message: unlocked && message ? hideSecrets(message) : null,
+    folder: unlocked && workspace ? path.basename(workspace) || workspace : null
+  };
+}
+
 const source = {
   requestKinds: actions.REMOTE_KINDS,
 
@@ -74,9 +83,7 @@ const source = {
       permissions: { startWork: work.allowed, startWorkReason: work.reason, terminals },
       tasks: tasks.slice(0, STATE_TASKS).map(taskView),
       runs: teams().listRuns({ limit: STATE_RUNS }).map(runView),
-      sessions: terminals === 'off' ? [] : hooks.sessions().map(({ id, name, kind, host, state, message }) => ({
-        id, name, kind, host: host || null, state, message: terminals === 'unlocked' && message ? hideSecrets(message) : null
-      })),
+      sessions: terminals === 'off' ? [] : hooks.sessions().map((session) => sessionView(session, terminals === 'unlocked')),
       approvals: [...pending, ...history]
     };
   },
@@ -107,12 +114,38 @@ const source = {
     actions.requireTerminals(context, { touch });
     const { session, text } = await actions.readSession(id, SCREEN_LINES);
     return {
-      session: { id: session.id, name: session.name, kind: session.kind, host: session.host || null, state: session.state, message: session.message ? hideSecrets(session.message) : null },
+      session: sessionView(session),
       text: hideSecrets(text).slice(-SCREEN_CHARS)
     };
   },
 
   followScreen: (id, onOutput) => actions.followSession(id, onOutput),
+
+  async renameSession(id, name, context) {
+    actions.requireTerminals(context);
+    return { session: sessionView(await actions.renameSession(id, name)) };
+  },
+
+  conversations(context, { touch }) {
+    actions.requireTerminals(context, { touch });
+    const hidden = new Set(hooks.sessions().map(({ conversationId }) => conversationId).filter(Boolean));
+    return { conversations: conversations.list({ hidden }) };
+  },
+
+  conversation(tool, id, context, { touch }) {
+    actions.requireTerminals(context, { touch });
+    const found = conversations.read(tool, id);
+    if (!found) throw new GatewayError('This conversation does not exist anymore.', 404, 'unknown');
+    return found;
+  },
+
+  renameConversation(tool, id, name, context) {
+    actions.requireTerminals(context);
+    return { conversation: actions.renameConversation(tool, id, name) };
+  },
+
+  followConversations: (onChange) => conversations.followList(onChange),
+  followConversation: (tool, id, onChange) => conversations.follow(tool, id, onChange),
 
   message(text, user) {
     if (typeof text !== 'string' || !text.trim()) throw new GatewayError('Write a message first.', 400, 'invalid');

@@ -7,6 +7,9 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 ### Added
 
 - **Telegram mini app**: a control page inside Telegram with live status, logs, new tasks, terminal sessions and approvals. It reaches your computer through a Cloudflare tunnel, so no port is opened, and cannot reach the rest of the panel. Off by default. See [docs/mini-app.md](https://github.com/CHANDARA-code/a2a-panel/blob/main/docs/mini-app.md).
+- **Your own conversations on the phone**: the mini app lists the Claude Code, Codex and Antigravity conversations you had in a terminal or VS Code. Read them, go on with the same conversation, rename or delete them. One that is still open in VS Code or a terminal moves to the phone, and back.
+- **Sessions from the phone**: start, write, interrupt, stop, start again, rename and delete them in the mini app, and answer menus with keys.
+- **Mode and effort**: choose Manual, Accept edits, Plan, Auto or Everything without asking, and the effort, when you start a session, in the panel and in the mini app. Change them later in the mini app or with `a2a-panel session mode`.
 - **Approvals**: every action from the mini app becomes a card that shows exactly what will be done, and runs only after Approve. Agents can ask too, with the new tool `a2a_request_approval`. Decide in the panel, the mini app or the Telegram chat. Every step is recorded.
 - **Teams repair themselves**: a failed team task is tried again in a different way, depending on why it failed. After its review, the leader can add up to 2 rounds of fixes. See [docs/teams.md](https://github.com/CHANDARA-code/a2a-panel/blob/main/docs/teams.md#when-a-task-fails).
 - **Batches**: `a2a_run_batch` runs up to 12 tasks with one call and without a planning agent.
@@ -30,6 +33,8 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 
 - Old plan limits no longer look current. The Usage page, `a2a-panel usage` and `a2a_account_usage` show when a limit was last checked, and mark it as out of date after its reset time.
 - Approvals: the history starts with the newest decision. Before, an old request disappeared from the list right after you decided it.
+- A Claude Code session that was stopped before its first message can be started again. Before, it ended at once with "No conversation found".
+- A session at a menu, for example an update question at the start, can be answered by sending the number. Before, the number waited until the agent was ready, which never happened.
 - An account no longer stays "limited" forever. The next successful task ends it.
 - A Claude account that only got a warning about its limit is no longer shown as limited.
 - An account no longer stays "Signed in" for weeks after its sign-in ended. A Claude task that fails because the sign-in reached its time limit now marks the account as signed out.

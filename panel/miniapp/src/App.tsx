@@ -2,7 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { createMiniAppApi, type MiniAppApi } from "./api/calls";
 import { MiniAppApiClient } from "./api/client";
 import { ApprovalsScreen } from "./components/ApprovalsScreen";
+import { ConversationDetailScreen } from "./components/ConversationDetailScreen";
 import { NewScreen } from "./components/NewScreen";
+import { NewSessionScreen } from "./components/NewSessionScreen";
 import { OverviewScreen } from "./components/OverviewScreen";
 import { RunDetailScreen } from "./components/RunDetailScreen";
 import { SessionDetailScreen } from "./components/SessionDetailScreen";
@@ -19,7 +21,7 @@ import {
   setClosingConfirmation,
   subscribeBackButton,
 } from "./telegram";
-import type { Approval, DetailView, TabId } from "./types";
+import type { Approval, Conversation, DetailView, TabId } from "./types";
 
 export interface AppProps {
   client?: MiniAppApiClient;
@@ -99,6 +101,12 @@ export default function App({
     (id: string) => openDetail({ type: "session", id }),
     [openDetail],
   );
+
+  const handleOpenConversation = useCallback(
+    ({ tool, id }: Conversation) => openDetail({ type: "conversation", tool, id }),
+    [openDetail],
+  );
+  const handleNewSession = useCallback(() => openDetail({ type: "new-session" }), [openDetail]);
 
   if (session.phase === "outside-telegram") {
     return (
@@ -217,6 +225,24 @@ export default function App({
               onApprovalCreated={handleApprovalCreated}
               onStateRefresh={live.forceRefresh}
             />
+          ) : detail?.type === "conversation" ? (
+            <ConversationDetailScreen
+              tool={detail.tool}
+              id={detail.id}
+              permissions={state.permissions}
+              api={api}
+              onBack={handleBack}
+              onApprovalCreated={handleApprovalCreated}
+              onStateRefresh={live.forceRefresh}
+            />
+          ) : detail?.type === "new-session" ? (
+            <NewSessionScreen
+              permissions={state.permissions}
+              api={api}
+              onBack={handleBack}
+              onApprovalCreated={handleApprovalCreated}
+              onStateRefresh={live.forceRefresh}
+            />
           ) : tab === "overview" ? (
             <OverviewScreen
               server={state.server}
@@ -232,6 +258,7 @@ export default function App({
               onApprovalUpdated={live.upsertApproval}
               onOpenTask={handleOpenTask}
               onOpenRun={handleOpenRun}
+              onOpenSession={handleOpenSession}
             />
           ) : tab === "new" ? (
             <NewScreen
@@ -245,6 +272,8 @@ export default function App({
               sessions={state.sessions}
               api={api}
               onOpenSession={handleOpenSession}
+              onOpenConversation={handleOpenConversation}
+              onNewSession={handleNewSession}
               onStateRefresh={live.forceRefresh}
             />
           ) : (

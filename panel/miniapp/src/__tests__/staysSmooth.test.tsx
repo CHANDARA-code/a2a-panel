@@ -1,4 +1,4 @@
-import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MiniAppApi } from "../api/calls";
 import { ApiError } from "../api/resilience";
@@ -199,7 +199,7 @@ describe("text that is not sent yet", () => {
 
   it("belongs to its own terminal session", async () => {
     const kept = new KeptValues();
-    const session = (id: string): Session => ({ id, name: id, kind: "shell", host: null, state: "stopped", message: null });
+    const session = (id: string): Session => ({ id, name: id, kind: "shell", autonomy: null, effort: null, host: null, state: "idle", resumable: true, message: null, folder: null });
     const open = (id: string) =>
       render(
         <KeptValuesContext.Provider value={kept}>
@@ -251,7 +251,7 @@ it("Usage shows the known numbers while it loads new ones", async () => {
 
 describe("requests on the Approvals page", () => {
   const page = (approvals: Approval[], api: Partial<MiniAppApi>) => (
-    <ApprovalsScreen approvals={approvals} api={api as MiniAppApi} onApprovalUpdated={vi.fn()} onOpenTask={vi.fn()} onOpenRun={vi.fn()} />
+    <ApprovalsScreen onOpenSession={vi.fn()} approvals={approvals} api={api as MiniAppApi} onApprovalUpdated={vi.fn()} onOpenTask={vi.fn()} onOpenRun={vi.fn()} />
   );
   const button = (name: string, id: string) =>
     [...screen.getByRole("article", { name: `Question ${id}` }).querySelectorAll("button")].find((item) => item.textContent === name)!;
@@ -264,6 +264,7 @@ describe("requests on the Approvals page", () => {
     const view = render(page([old], { decideApproval }));
     view.rerender(page([fresh, old], { decideApproval }));
     fireEvent.click(button(name, "new"));
+    expect(within(screen.getByRole("article", { name: "Question new" })).getByText(/just moved. Check this request and tap again/)).toBeInTheDocument();
     await settle(500);
     fireEvent.click(button(name, "new"));
     expect(decideApproval).not.toHaveBeenCalled();
@@ -273,6 +274,7 @@ describe("requests on the Approvals page", () => {
     vi.setSystemTime(Date.now() + 700);
     fireEvent.click(button(name, "new"));
     expect(decideApproval).toHaveBeenLastCalledWith("new", name.toLowerCase(), "fp-new");
+    expect(screen.queryByText(/just moved/)).not.toBeInTheDocument();
   });
 
   it("the history starts with the newest decision", () => {

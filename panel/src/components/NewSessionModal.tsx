@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import { Alert, App as AntApp, AutoComplete, Button, Drawer, Flex, Form, Input, Modal, Radio, Select, Typography } from "antd";
 import { CodeOutlined } from "@ant-design/icons";
 import { accountDisplayName, api } from "../api";
-import type { Account, Session, SessionAutonomy, SessionHost, SessionKind } from "../api";
+import type { Account, Session, SessionHost, SessionKind } from "../api";
+import { effortLabel, effortOf, effortsOf, modeOf, modesOf } from "../agentModes";
+import type { SessionAutonomy, SessionEffort } from "../agentModes";
 import { AccountStatusDot } from "./StatusTag";
 import { ProviderIcon } from "./ProviderIcon";
 
@@ -25,6 +27,7 @@ interface FormValues {
   goal?: string;
   prompt?: string;
   autonomy: SessionAutonomy;
+  effort: SessionEffort | "";
 }
 
 const DEFAULT_VALUES: FormValues = {
@@ -35,6 +38,7 @@ const DEFAULT_VALUES: FormValues = {
   goal: "",
   prompt: "",
   autonomy: "ask",
+  effort: "",
 };
 
 const SESSION_TYPES: { value: SessionKind; label: string }[] = [
@@ -72,6 +76,14 @@ export function NewSessionModal({ open, isMobile, hosts, onClose, onCreated }: N
 
   useEffect(() => {
     if (!open || kind === "shell") return;
+    form.setFieldsValue({
+      autonomy: modeOf(kind, form.getFieldValue("autonomy")).id,
+      effort: effortOf(kind, form.getFieldValue("effort")) ?? "",
+    });
+  }, [open, kind, form]);
+
+  useEffect(() => {
+    if (!open || kind === "shell") return;
     const current = form.getFieldValue("account");
     const exists = matchingAccounts.some((account) => account.id === current);
     if (!exists) {
@@ -97,6 +109,7 @@ export function NewSessionModal({ open, isMobile, hosts, onClose, onCreated }: N
         host: values.host === LOCAL_HOST ? null : values.host,
         goal: values.goal?.trim() || undefined,
         autonomy: values.kind === "shell" ? "ask" : values.autonomy,
+        effort: values.kind === "shell" ? undefined : values.effort || undefined,
         prompt: values.prompt?.trim() || undefined,
       });
       message.success("Session started.");
@@ -208,22 +221,26 @@ export function NewSessionModal({ open, isMobile, hosts, onClose, onCreated }: N
 
       {kind !== "shell" && (
         <>
-          <Form.Item name="autonomy" label="When the agent wants to act">
-            <Radio.Group
+          <Form.Item name="autonomy" label="Mode">
+            <Radio.Group aria-label="Mode" style={{ display: "grid", gap: 8 }}>
+              {modesOf(kind).map((mode) => (
+                <Radio key={mode.id} value={mode.id}>
+                  {mode.label}
+                  <Typography.Text type="secondary" style={{ display: "block", fontSize: 13 }}>
+                    {mode.hint}
+                  </Typography.Text>
+                </Radio>
+              ))}
+            </Radio.Group>
+          </Form.Item>
+          <Form.Item name="effort" label="Effort">
+            <Select
               options={[
-                { value: "ask", label: "Ask me first" },
-                { value: "plan", label: "Plan only" },
-                { value: "auto", label: "Do it without asking" },
+                { value: "", label: effortLabel(null) },
+                ...effortsOf(kind).map(({ id, label }) => ({ value: id, label })),
               ]}
             />
           </Form.Item>
-          {kind === "agy" && autonomy === "ask" && (
-            <Alert
-              type="info"
-              showIcon
-              title="Antigravity edits files without asking. Whether it asks before a command depends on the permissions in its own settings."
-            />
-          )}
           {autonomy === "auto" && (
             <Alert
               type="warning"

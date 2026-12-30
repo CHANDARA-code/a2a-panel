@@ -60,7 +60,7 @@ Then send `/unlock 123456` with the current code to your bot. The bot deletes th
 | `/sessions` | Lists the sessions and shows which ones wait for you. Works while locked |
 | `/new claude api ~/code/api` | Starts a session. The types are `shell`, `claude`, `codex` and `agy` |
 | `/new shell logs @build-box` | Starts it on the SSH computer `build-box` |
-| `/new claude api plan account=claude-2` | `plan`, `ask` or `auto`, and a certain account |
+| `/new claude api plan account=claude-2` | A mode (`plan`, `ask`, `edits`, `guarded` or `auto`, see [sessions.md](sessions.md#start-one)), and a certain account |
 | Text in the topic of a session | Goes to that session |
 | `/use api` | Without topics: your messages go to that session. `/use off` stops that |
 | `/screen` | The live screen with buttons for Enter, Esc, arrows, Tab, Ctrl-C, 1, 2, 3, y and n. It follows the session for 2 minutes after your last tap |

@@ -39,6 +39,10 @@ function makeMockApi(overrides: Partial<MiniAppApi> = {}): MiniAppApi {
     fetchUsage: vi.fn(),
     fetchTaskDetail: vi.fn(),
     fetchSessionScreen: vi.fn(),
+    renameSession: vi.fn(),
+    renameConversation: vi.fn(),
+    fetchConversations: vi.fn().mockResolvedValue({ revision: "none", conversations: [] }),
+    fetchConversation: vi.fn(),
     createRequest: vi.fn(),
     decideApproval: vi.fn(),
     sendMessage: vi.fn(),
@@ -52,9 +56,13 @@ const sampleSession: Session = {
   id: "sess-1",
   name: "main-shell",
   kind: "shell",
+        autonomy: null,
+        effort: null,
   host: "macbook",
   state: "idle",
+  resumable: false,
   message: "Ready",
+  folder: "shop",
 };
 
 const sampleApproval: Approval = {
@@ -79,7 +87,7 @@ const sampleApproval: Approval = {
 describe("SessionsScreen and SessionDetailScreen", () => {
   it("shows settings explanation when terminals is off", () => {
     render(
-      <SessionsScreen
+      <SessionsScreen onOpenConversation={vi.fn()} onNewSession={vi.fn()}
         permissions={{ startWork: true, startWorkReason: null, terminals: "off" }}
         sessions={[]}
         api={makeMockApi()}
@@ -99,7 +107,7 @@ describe("SessionsScreen and SessionDetailScreen", () => {
     const onStateRefresh = vi.fn();
 
     render(
-      <SessionsScreen
+      <SessionsScreen onOpenConversation={vi.fn()} onNewSession={vi.fn()}
         permissions={{ startWork: true, startWorkReason: null, terminals: "locked" }}
         sessions={[]}
         api={api}
@@ -156,7 +164,7 @@ describe("SessionsScreen and SessionDetailScreen", () => {
     const api = makeMockApi({ lockTerminals });
 
     render(
-      <SessionsScreen
+      <SessionsScreen onOpenConversation={vi.fn()} onNewSession={vi.fn()}
         permissions={{ startWork: true, startWorkReason: null, terminals: "unlocked" }}
         sessions={[sampleSession]}
         api={api}
@@ -304,7 +312,7 @@ describe("SessionsScreen and SessionDetailScreen", () => {
         .mockRejectedValueOnce(new ApiError({ message: "Lock failed", code: "busy", status: 503 })),
     });
     render(
-      <SessionsScreen
+      <SessionsScreen onOpenConversation={vi.fn()} onNewSession={vi.fn()}
         permissions={{ startWork: true, startWorkReason: null, terminals: "unlocked" }}
         sessions={[]}
         api={lockFailApi}
@@ -312,7 +320,7 @@ describe("SessionsScreen and SessionDetailScreen", () => {
         onStateRefresh={vi.fn()}
       />,
     );
-    expect(screen.getByText("No terminal sessions open right now.")).toBeInTheDocument();
+    expect(screen.getByText("No sessions yet. Start one, or continue a conversation from the list below.")).toBeInTheDocument();
     const lockBtns = screen.getAllByRole("button", { name: "Lock" });
     fireEvent.click(lockBtns[lockBtns.length - 1]);
     await waitFor(() => {

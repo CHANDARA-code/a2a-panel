@@ -1252,7 +1252,7 @@ telegram.connect({
   }
 });
 
-actions.connect({ validateTask: validateDispatch, startTask, cancelTask, listTasks });
+actions.connect({ validateTask: validateDispatch, startTask, cancelTask, listTasks, sessions: sessionApi.latest });
 
 miniapp.connect({
   listTasks,

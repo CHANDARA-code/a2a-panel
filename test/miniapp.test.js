@@ -108,9 +108,18 @@ setInterval(() => { try { later = Number(fs.readFileSync(${JSON.stringify(minute
 Date.now = () => now() + later;
 `);
   const record = path.join(sandbox, 'cloudflared-starts');
+  const sessionLog = path.join(sandbox, 'session-agents.log');
+  const agent = (name) => {
+    if (IS_WIN) return script(`fake-${name}`);
+    const file = path.join(sandbox, `${name}.sh`);
+    fs.writeFileSync(file, `#!/bin/sh\ncase "$*" in *a2a_session_list*|*notify=*|"--mode "*) exec "${process.execPath}" "${path.join(__dirname, 'fake-session-agent.js')}" "$@";; esac\nexec "${script(`fake-${name}`)}" "$@"\n`, { mode: 0o755 });
+    return file;
+  };
   const env = {
     ...process.env,
     HOME: home,
+    FAKE_SESSION_LOG: sessionLog,
+    A2A_SESSION_QUIET_MS: '1500',
     A2A_PORT: String(port),
     A2A_HOME: sandbox,
     A2A_TOKEN_FILE: path.join(sandbox, 'token'),
@@ -133,9 +142,9 @@ Date.now = () => now() + later;
     FAKE_CLOUDFLARED_MODE_FILE: modeFile,
     FAKE_CLOUDFLARED_RECORD: record,
     SECRET_OF_THE_USER: 'do-not-pass-on',
-    AGY_BIN: script('fake-agy'),
-    CLAUDE_BIN: script('fake-claude'),
-    CODEX_BIN: script('fake-codex'),
+    AGY_BIN: agent('agy'),
+    CLAUDE_BIN: agent('claude'),
+    CODEX_BIN: agent('codex'),
     FAKE_AGY_MODE: 'stream',
     ...extra
   };
@@ -144,7 +153,8 @@ Date.now = () => now() + later;
     A2A_TELEGRAM_ENABLED: true, A2A_TELEGRAM_BOT_TOKEN: BOT_TOKEN, A2A_TELEGRAM_CHAT_ID: String(GROUP), A2A_TELEGRAM_ALLOWED_USER_IDS: `${USER},${SECOND}`,
     A2A_TELEGRAM_ALLOW_RUN: true, A2A_TELEGRAM_WORKSPACE: workspace, A2A_MINIAPP_ENABLED: true, A2A_MINIAPP_PORT: appPort, ...settings
   }));
-  const instance = { base: `http://127.0.0.1:${port}`, port, appPort, sandbox, workspace, env, modeFile, output: '' };
+  const instance = { base: `http://127.0.0.1:${port}`, port, appPort, sandbox, workspace, home, env, modeFile, output: '' };
+  instance.agentStarts = () => (fs.existsSync(sessionLog) ? fs.readFileSync(sessionLog, 'utf-8').trim().split('\n').map((line) => JSON.parse(line)) : []);
   instance.start = async () => {
     instance.proc = spawn(process.execPath, ['-r', clock, path.join(ROOT, 'server.js')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
     for (const stream of [instance.proc.stdout, instance.proc.stderr]) stream.on('data', (chunk) => (instance.output += chunk));
@@ -724,6 +734,423 @@ test('terminals: hidden until set up, locked until the code is right, and wrong 
   } finally {
     await main.panel('POST', `/api/sessions/${id}/stop`, {});
     await main.panel('DELETE', `/api/sessions/${id}`);
+  }
+});
+
+let requests = 0;
+
+async function phone() {
+  const setup = (await main.panel('POST', '/api/remote-lock/setup', {})).body;
+  const code = (shift = 0) => codeFor(setup.secret, Math.floor(Date.now() / 30000) + shift);
+  await main.panel('POST', '/api/remote-lock/confirm', { code: code(-1) });
+  await main.panel('PUT', '/api/settings', { values: { A2A_TELEGRAM_TERMINALS: true } });
+  const token = await main.signIn();
+  assert.strictEqual((await main.app('POST', '/api/unlock', { token, body: { code: code() } })).status, 200);
+  const ask = (kind, params) => main.app('POST', '/api/requests', { token, body: { clientId: `client-phone-${requests++}`, kind, params } });
+  const approve = async ({ body: { approval } }) => (await main.app('POST', `/api/approvals/${approval.id}/decision`, { token, body: { decision: 'approve', fingerprint: approval.fingerprint } })).body.approval;
+  const shows = (id, wanted) => waitFor(async () => {
+    await sleep(200);
+    return wanted.test((await main.app('GET', `/api/sessions/${id}/screen`, { token })).body.text);
+  }, String(wanted));
+  const state = async () => (await main.app('GET', '/api/state', { token })).body;
+  return { ask, approve, shows, state };
+}
+
+test('menus of an agent are answered from the phone, with a number or with keys', { skip: IS_WIN }, async () => {
+  const { ask, approve, shows } = await phone();
+  const menu = path.join(main.sandbox, 'session-agents.log.menu');
+  fs.writeFileSync(menu, '');
+  const started = [];
+  const start = async (prompt) => {
+    const { result } = await approve(await ask('session-start', { kind: 'codex', workspace: main.workspace, prompt }));
+    started.push(result.sessionId);
+    await shows(result.sessionId, /Press enter to continue/);
+    return result.sessionId;
+  };
+  try {
+    const first = await start('after the menu');
+    assert.strictEqual((await approve(await ask('session-send', { sessionId: first, text: '2' }))).state, 'done');
+    await shows(first, /chose 2/);
+    await shows(first, /Codex: after the menu/);
+
+    const second = await start();
+    for (const keys of [[], ['f1'], 'enter', Array(13).fill('tab')]) assert.strictEqual((await ask('session-keys', { sessionId: second, keys })).status, 400);
+    const late = await ask('session-keys', { sessionId: second, keys: ['enter'] });
+    const card = await ask('session-keys', { sessionId: second, keys: ['down', 'enter'] });
+    assert.strictEqual(card.body.approval.risk, 'high');
+    assert.strictEqual(card.body.approval.facts[0].value, 'Down, Enter');
+    assert.match(card.body.approval.details, /2\. Skip/, 'the card shows what is answered');
+    assert.deepStrictEqual((await approve(card)).result, { sessionId: second });
+    await shows(second, /chose 2/);
+    assert.match((await approve(late)).error, /screen changed.*nothing was pressed/);
+    await approve(await ask('session-stop', { sessionId: second }));
+    assert.match((await ask('session-keys', { sessionId: second, keys: ['enter'] })).body.error, /is stopped/);
+  } finally {
+    fs.rmSync(menu);
+    for (const id of started) {
+      await main.panel('POST', `/api/sessions/${id}/stop`, {});
+      await main.panel('DELETE', `/api/sessions/${id}`);
+    }
+  }
+});
+
+test('modes and effort from the phone: at the start, while a session runs, and after it was stopped', { skip: IS_WIN }, async () => {
+  const { ask, approve, shows, state } = await phone();
+  const started = [];
+  const inPanel = async (id) => (await main.panel('GET', '/api/sessions')).body.sessions.find((item) => item.id === id);
+  const start = async (params) => {
+    const card = await ask('session-start', { workspace: main.workspace, ...params });
+    const { result } = await approve(card);
+    started.push(result.sessionId);
+    await waitFor(async () => ['idle', 'done'].includes((await inPanel(result.sessionId)).state), 'the start');
+    return { id: result.sessionId, facts: card.body.approval.facts };
+  };
+  const change = async (sessionId, params) => {
+    const card = await ask('session-mode', { sessionId, ...params });
+    assert.strictEqual(card.status, 201, card.text);
+    const done = await approve(card);
+    const { autonomy, effort } = (await state()).sessions.find((item) => item.id === sessionId);
+    const wanted = { autonomy, effort, ...params };
+    if (done.state === 'done') assert.deepStrictEqual({ autonomy, effort }, wanted, 'the phone knows it at once');
+    return { card: card.body.approval, done };
+  };
+  const refused = async (sessionId, params, message) => assert.match((await ask('session-mode', { sessionId, ...params })).body.error, message);
+  const lastArgs = () => main.agentStarts().at(-1).argv;
+  const flag = (name) => lastArgs()[lastArgs().indexOf(name) + 1];
+
+  try {
+    const shop = await start({ kind: 'claude', name: 'shop', autonomy: 'guarded', effort: 'high' });
+    assert.deepStrictEqual(shop.facts.slice(-2), [{ label: 'Mode', value: 'Auto: Runs what it judges lower-risk, blocks the rest, rarely asks' }, { label: 'Effort', value: 'High' }]);
+    assert.deepStrictEqual([flag('--permission-mode'), flag('--effort')], ['auto', 'high']);
+
+    const starts = main.agentStarts().length;
+    for (const [autonomy, label, footer] of [['ask', 'Manual', /manual mode on.*\s*$/], ['plan', 'Plan', /plan mode on.*\s*$/], ['edits', 'Accept edits', /accept edits on.*\s*$/], ['guarded', 'Auto', /auto mode on.*\s*$/]]) {
+      const { card, done } = await change(shop.id, { autonomy });
+      assert.deepStrictEqual([card.title, card.risk, card.details], [`Set shop to ${label}`, 'normal', 'Takes effect at once. The session keeps running.']);
+      assert.strictEqual(done.state, 'done', done.error);
+      await shows(shop.id, footer);
+      assert.strictEqual((await inPanel(shop.id)).autonomy, autonomy);
+    }
+    assert.strictEqual(main.agentStarts().length, starts, 'the program was never started again');
+    await refused(shop.id, { autonomy: 'guarded' }, /already works like this/);
+    await refused(shop.id, { autonomy: 'free' }, /Choose one of these modes/);
+    await refused(shop.id, { effort: 'huge' }, /Choose one of these efforts/);
+
+    await main.panel('POST', `/api/sessions/${shop.id}/input`, { data: '\x1b[Z' });
+    await shows(shop.id, /manual mode on.*\s*$/);
+    assert.strictEqual((await inPanel(shop.id)).autonomy, 'ask', 'a change at the computer is seen too');
+
+    const unused = (await inPanel(shop.id)).conversationId;
+    const first = await change(shop.id, { effort: 'xhigh' });
+    assert.match(first.card.details, /starts again for this and goes on with the same conversation/);
+    assert.deepStrictEqual(first.card.facts.slice(0, 2), [{ label: 'Effort now', value: 'High' }, { label: 'New effort', value: 'Extra high' }]);
+    assert.strictEqual(first.done.state, 'done', first.done.error);
+    await waitFor(() => main.agentStarts().length === starts + 1, 'the new start');
+    assert.ok(!lastArgs().includes('--resume') && flag('--session-id') !== unused, 'nothing was said yet, so there is nothing to continue');
+    assert.deepStrictEqual([flag('--permission-mode'), flag('--effort')], ['default', 'xhigh']);
+
+    await waitFor(async () => (await inPanel(shop.id)).state === 'idle', 'the second start');
+    await approve(await ask('session-send', { sessionId: shop.id, text: 'RULE: delay 60000 done' }));
+    await shows(shop.id, /working 60000ms/);
+    await refused(shop.id, { effort: 'low' }, /it is busy/);
+    assert.strictEqual((await change(shop.id, { autonomy: 'edits' })).done.state, 'done', 'the mode changes while it works');
+    await approve(await ask('session-interrupt', { sessionId: shop.id }));
+    await waitFor(async () => (await inPanel(shop.id)).state === 'idle', 'the interruption');
+    const { conversationId } = await inPanel(shop.id);
+    const free = await change(shop.id, { autonomy: 'auto', effort: 'low' });
+    assert.deepStrictEqual([free.card.risk, free.done.state], ['high', 'done']);
+    await waitFor(() => lastArgs()[0] === '--resume', 'the same conversation');
+    assert.deepStrictEqual([lastArgs()[1], flag('--effort'), lastArgs().includes('--dangerously-skip-permissions')], [conversationId, 'low', true]);
+    await waitFor(async () => (await inPanel(shop.id)).state === 'idle', 'the third start');
+    assert.strictEqual((await change(shop.id, { autonomy: 'plan' })).done.state, 'done');
+    await shows(shop.id, /plan mode on.*\s*$/);
+
+    await approve(await ask('session-send', { sessionId: shop.id, text: 'RULE: permission Bash' }));
+    await waitFor(async () => (await inPanel(shop.id)).state === 'blocked', 'the question');
+    const blocked = await change(shop.id, { autonomy: 'ask' });
+    assert.deepStrictEqual([blocked.done.state, /question open. Answer it first/.test(blocked.done.error)], ['failed', true]);
+    assert.strictEqual((await inPanel(shop.id)).autonomy, 'plan');
+
+    const late = await ask('session-mode', { sessionId: shop.id, autonomy: 'edits' });
+    await approve(await ask('session-stop', { sessionId: shop.id }));
+    assert.strictEqual((await approve(late)).state, 'done');
+    const stopped = await change(shop.id, { effort: 'max' });
+    assert.strictEqual(stopped.card.details, 'Takes effect when you start the session again.');
+    const beforeStart = await ask('session-mode', { sessionId: shop.id, effort: 'medium' });
+    await approve(await ask('session-resume', { sessionId: shop.id }));
+    await waitFor(() => flag('--effort') === 'max' && flag('--permission-mode') === 'acceptEdits', 'the chosen mode');
+    await waitFor(async () => (await inPanel(shop.id)).state === 'idle', 'the last start');
+    assert.match((await approve(beforeStart)).error, /would restart it now/);
+
+    const agy = await start({ kind: 'agy', name: 'gem', autonomy: 'plan' });
+    assert.strictEqual(flag('--mode'), 'plan');
+    const noAuto = path.join(main.sandbox, 'session-agents.log.no-auto');
+    fs.writeFileSync(noAuto, '');
+    const never = (await change(agy.id, { autonomy: 'guarded' })).done;
+    assert.deepStrictEqual([never.state, never.error], ['failed', '"gem" does not offer "Auto" right now. It works with "Plan".']);
+    setTimeout(() => fs.rmSync(noAuto), 700);
+    assert.strictEqual((await change(agy.id, { autonomy: 'guarded' })).done.state, 'done', 'a mode that is offered a moment later is found');
+    await shows(agy.id, /auto · Fake · high\s*$/);
+    assert.strictEqual((await change(agy.id, { autonomy: 'ask' })).done.state, 'done');
+    await shows(agy.id, /shortcuts +Fake · high\s*$/);
+    assert.strictEqual((await inPanel(agy.id)).autonomy, 'ask');
+    await refused(agy.id, { autonomy: 'auto' }, /did not say which conversation/);
+
+    const codex = await start({ kind: 'codex', name: 'cod', autonomy: 'plan', effort: 'low' });
+    assert.ok(lastArgs().includes('read-only') && lastArgs().includes('model_reasoning_effort="low"'));
+    await refused(codex.id, { autonomy: 'guarded' }, /Choose one of these modes: ask \(Work in this folder\)/);
+    await approve(await ask('session-send', { sessionId: codex.id, text: 'hello' }));
+    await waitFor(async () => (await inPanel(codex.id)).state === 'done', 'the answer');
+    assert.strictEqual((await change(codex.id, { autonomy: 'ask' })).done.state, 'done');
+    await waitFor(() => lastArgs()[0] === 'resume' && lastArgs().includes('workspace-write'), 'Codex with the new mode');
+
+    const shell = (await approve(await ask('session-start', { kind: 'shell', workspace: main.workspace }))).result.sessionId;
+    started.push(shell);
+    await refused(shell, { autonomy: 'ask' }, /has no modes/);
+  } finally {
+    for (const id of started) {
+      await main.panel('POST', `/api/sessions/${id}/stop`, {});
+      await main.panel('DELETE', `/api/sessions/${id}`);
+    }
+  }
+});
+
+const TALK = '11111111-2222-4333-8444-555555555555';
+const OPEN_TALK = '22222222-2222-4333-8444-555555555555';
+const CODEX_TALK = '33333333-2222-4333-8444-555555555555';
+const lines = (...rows) => `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`;
+
+function saveConversations({ home, workspace }) {
+  const claude = path.join(home, '.claude');
+  const project = path.join(claude, 'projects', workspace.replace(/[^A-Za-z0-9]/g, '-'));
+  const rollouts = path.join(home, '.codex', 'sessions', '2026', '12', '30');
+  for (const folder of [project, path.join(claude, 'sessions'), rollouts]) fs.mkdirSync(folder, { recursive: true });
+  const claudeRows = (title, said) => lines(
+    { type: 'user', cwd: workspace, entrypoint: 'cli', message: { role: 'user', content: said } },
+    { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Looking at it.' }, { type: 'tool_use', name: 'Bash', input: {} }] } },
+    { type: 'ai-title', aiTitle: title }
+  );
+  fs.writeFileSync(path.join(project, `${TALK}.jsonl`), claudeRows('Fix the checkout', 'The key is sk-abcdefghijklmnopqrstuvwx'));
+  fs.writeFileSync(path.join(project, `${OPEN_TALK}.jsonl`), claudeRows('Open on the desk', 'Hello'));
+  fs.writeFileSync(path.join(claude, 'sessions', `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: OPEN_TALK, cwd: workspace, entrypoint: 'claude-vscode', name: 'Open on the desk', status: 'busy', statusUpdatedAt: Date.now() }));
+  fs.writeFileSync(path.join(rollouts, `rollout-2026-12-30T10-00-00-${CODEX_TALK}.jsonl`), lines(
+    { type: 'session_meta', payload: { id: CODEX_TALK, cwd: workspace, source: 'vscode' } },
+    { type: 'event_msg', payload: { type: 'user_message', message: 'Write the docs' } },
+    { type: 'event_msg', payload: { type: 'agent_message', message: 'Here they are.' } }
+  ));
+  return { file: path.join(project, `${TALK}.jsonl`), running: path.join(claude, 'sessions', `${process.pid}.json`) };
+}
+
+test('sessions from the phone: start, rename, interrupt, stop, start again, delete, and continue your own conversations', { skip: IS_WIN }, async () => {
+  const saved = saveConversations(main);
+  const setup = (await main.panel('POST', '/api/remote-lock/setup', {})).body;
+  const code = (shift = 0) => codeFor(setup.secret, Math.floor(Date.now() / 30000) + shift);
+  await main.panel('POST', '/api/remote-lock/confirm', { code: code(-1) });
+  await main.panel('PUT', '/api/settings', { values: { A2A_TELEGRAM_TERMINALS: true } });
+  const token = await main.signIn();
+  let count = 0;
+  const ask = (kind, params) => main.app('POST', '/api/requests', { token, body: { clientId: `client-crud-${count++}`, kind, params } });
+  const decide = async ({ body: { approval } }, decision = 'approve') => (await main.app('POST', `/api/approvals/${approval.id}/decision`, { token, body: { decision, fingerprint: approval.fingerprint } })).body.approval;
+  const doIt = async (kind, params) => {
+    const asked = await ask(kind, params);
+    assert.strictEqual(asked.status, 201, asked.text);
+    const done = await decide(asked);
+    assert.strictEqual(done.state, 'done', done.error);
+    return done;
+  };
+  const refused = async (kind, params, message, status = 400) => {
+    const answer = await ask(kind, params);
+    assert.strictEqual(answer.status, status, answer.text);
+    assert.match(answer.body.error, message);
+  };
+  const sessions = async () => (await main.panel('GET', '/api/sessions')).body.sessions;
+  const inState = (id, wanted) => waitFor(async () => {
+    await sleep(200);
+    return (await main.app('GET', '/api/state', { token })).body.sessions.find((item) => item.id === id && wanted.includes(item.state));
+  }, `${id} to be ${wanted}`);
+  const screen = async (id) => {
+    await sleep(200);
+    return (await main.app('GET', `/api/sessions/${id}/screen`, { token })).body.text;
+  };
+  const lastStart = () => main.agentStarts().at(-1);
+
+  await refused('session-start', { kind: 'claude', workspace: main.workspace }, /locked/, 423);
+  for (const url of ['/api/conversations', `/api/conversations/claude/${TALK}`]) assert.strictEqual((await main.app('GET', url, { token })).status, 423);
+  assert.strictEqual((await main.app('PATCH', '/api/sessions/s_abcdef123', { token, body: { name: 'x' } })).status, 423);
+  assert.strictEqual((await main.app('POST', '/api/unlock', { token, body: { code: code() } })).status, 200);
+
+  try {
+    await refused('session-start', { kind: 'word', workspace: main.workspace }, /Choose Claude Code/);
+    await refused('session-start', { kind: 'claude', workspace: '/nowhere/at/all' }, /does not exist/);
+    await refused('session-start', { kind: 'claude', workspace: 'shop' }, /full path/);
+    await refused('session-start', { kind: 'claude', workspace: main.workspace, account: 'codex' }, /no Claude Code account/);
+    await refused('session-start', { kind: 'claude', workspace: main.workspace, autonomy: 'all' }, /Choose one of these modes: ask \(Manual\)/);
+    const startsAtFirst = main.agentStarts().length;
+    const auto = await ask('session-start', { kind: 'claude', workspace: main.workspace, autonomy: 'auto' });
+    assert.strictEqual(auto.body.approval.risk, 'high');
+    assert.ok(auto.body.approval.facts.some(({ value }) => value.startsWith('Everything without asking: Can delete files')));
+    assert.strictEqual((await decide(auto, 'reject')).state, 'rejected');
+    assert.strictEqual(main.agentStarts().length, startsAtFirst, 'nothing starts without an approval');
+
+    const { sessionId } = (await doIt('session-start', { kind: 'claude', name: 'shop', workspace: main.workspace, prompt: 'RULE: delay 60000 done' })).result;
+    await waitFor(async () => /working 60000ms/.test(await screen(sessionId)), 'the first message');
+    assert.ok(lastStart().argv.includes('--session-id') && lastStart().argv.includes('default'));
+    assert.strictEqual((await inState(sessionId, ['working'])).folder, 'ws');
+
+    assert.strictEqual((await main.app('PATCH', `/api/sessions/${sessionId}`, { token, body: { name: ' ' } })).status, 400);
+    assert.strictEqual((await main.app('PATCH', `/api/sessions/${sessionId}`, { token, body: { name: 'web shop' } })).body.session.name, 'web shop');
+    assert.strictEqual((await sessions()).find(({ id }) => id === sessionId).name, 'web shop');
+
+    await refused('session-remove', { sessionId }, /Stop it first/);
+    await doIt('session-interrupt', { sessionId });
+    await inState(sessionId, ['idle', 'done']);
+    await doIt('session-stop', { sessionId });
+    assert.strictEqual((await inState(sessionId, ['stopped'])).resumable, true);
+    await refused('session-stop', { sessionId }, /already stopped/);
+    await refused('session-interrupt', { sessionId }, /is stopped/);
+    const { conversationId } = (await sessions()).find(({ id }) => id === sessionId);
+    await doIt('session-resume', { sessionId });
+    await waitFor(() => lastStart().argv[0] === '--resume' && lastStart().argv[1] === conversationId, 'the same conversation');
+    await refused('session-resume', { sessionId }, /still open/);
+    await doIt('session-stop', { sessionId });
+    assert.strictEqual((await doIt('session-remove', { sessionId })).result, null);
+    assert.ok(!(await sessions()).some(({ id }) => id === sessionId));
+    await refused('session-stop', { sessionId }, /does not exist anymore/, 404);
+
+    const shell = (await doIt('session-start', { kind: 'shell', workspace: main.workspace, prompt: 'echo tool-$((20+3))' })).result.sessionId;
+    await waitFor(async () => /tool-23/.test(await screen(shell)), 'the first command of a terminal');
+    await doIt('session-stop', { sessionId: shell });
+
+    const list = await main.app('GET', '/api/conversations', { token });
+    const talks = list.body.conversations;
+    assert.deepStrictEqual(talks.map(({ title, tool, openIn, working, folderName }) => [title, tool, openIn, working, folderName]).sort(), [
+      ['Fix the checkout', 'claude', null, false, 'ws'], ['Open on the desk', 'claude', 'VS Code', true, 'ws'], ['Write the docs', 'codex', null, false, 'ws']
+    ]);
+    assert.ok(!list.text.includes('.jsonl'));
+    const held = main.app('GET', `/api/conversations?after=${list.body.revision}`, { token });
+    await sleep(200);
+    fs.writeFileSync(saved.running, fs.readFileSync(saved.running, 'utf-8').replace('"busy"', '"idle"'));
+    const news = await held;
+    assert.strictEqual(news.status, 200);
+    assert.ok(!news.body.conversations.some(({ working }) => working));
+
+    const read = (after = '') => main.app('GET', `/api/conversations/claude/${TALK}${after}`, { token });
+    const shown = await read();
+    assert.match(shown.body.text, /^You:\nThe key is .*\n\nClaude Code:\nLooking at it\.\n\n\(1 step with tools\)$/);
+    assert.ok(!shown.text.includes('sk-abcdefghijklmnopqrstuvwx'));
+    const waiting = read(`?after=${shown.body.revision}`);
+    await sleep(200);
+    fs.appendFileSync(saved.file, lines({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Found the bug.' }] } }));
+    assert.match((await waiting).body.text, /Found the bug\./);
+    assert.strictEqual((await main.app('GET', '/api/conversations/claude/99999999-2222-4333-8444-555555555555', { token })).status, 404);
+    assert.strictEqual((await main.app('GET', '/api/conversations/claude/..%2F..%2Fsettings', { token })).status, 404);
+
+    const goOn = { tool: 'claude', conversationId: TALK, prompt: 'RULE: echo-raw' };
+    const continued = (await doIt('session-continue', goOn)).result.sessionId;
+    await waitFor(async () => /Echo: RULE: echo-raw/.test(await screen(continued)), 'the next message');
+    assert.deepStrictEqual(lastStart().argv.slice(0, 2), ['--resume', TALK]);
+    assert.ok(!lastStart().argv.includes('--fork-session'));
+    assert.ok(!(await main.app('GET', '/api/conversations', { token })).body.conversations.some(({ id }) => id === TALK), 'it is a session now');
+    const twice = await decide(await ask('session-continue', goOn));
+    assert.deepStrictEqual([twice.state, /already open in the session "Fix the checkout"/.test(twice.error)], ['failed', true]);
+    await doIt('session-stop', { sessionId: continued });
+
+    const copyCard = await ask('session-continue', { tool: 'claude', conversationId: OPEN_TALK, copy: true });
+    assert.match(copyCard.body.approval.title, /^Continue a copy of Open on the desk/);
+    const copy = (await decide(copyCard)).result.sessionId;
+    await waitFor(() => lastStart().argv.includes('--fork-session'), 'the copy');
+    assert.deepStrictEqual(lastStart().argv.slice(0, 4), ['--resume', OPEN_TALK, '--fork-session', '--session-id']);
+    assert.notStrictEqual(lastStart().argv[4], OPEN_TALK);
+    assert.ok((await main.app('GET', '/api/conversations', { token })).body.conversations.some(({ id }) => id === OPEN_TALK), 'the original stays');
+    await doIt('session-stop', { sessionId: copy });
+
+    const codex = (await doIt('session-continue', { tool: 'codex', conversationId: CODEX_TALK })).result.sessionId;
+    await waitFor(() => lastStart().mode === 'codex', 'codex');
+    assert.deepStrictEqual(lastStart().argv.slice(0, 2), ['resume', CODEX_TALK]);
+    await doIt('session-stop', { sessionId: codex });
+    await doIt('session-remove', { sessionId: codex });
+
+    const rename = (tool, id, name) => main.app('PATCH', `/api/conversations/${tool}/${id}`, { token, body: { name } });
+    const titles = async () => (await main.app('GET', '/api/conversations', { token })).body.conversations.map(({ title }) => title);
+    assert.strictEqual((await rename('claude', OPEN_TALK, '  ')).status, 400);
+    assert.strictEqual((await rename('claude', OPEN_TALK, ' On the desk ')).body.conversation.title, 'On the desk');
+    assert.strictEqual((await rename('codex', CODEX_TALK, 'All docs')).body.conversation.title, 'All docs');
+    assert.strictEqual((await rename('agy', CODEX_TALK, 'x')).status, 409);
+    assert.deepStrictEqual((await titles()).sort(), ['All docs', 'On the desk']);
+
+    const window = { tool: 'claude', conversationId: OPEN_TALK };
+    const moveCard = await ask('session-continue', window);
+    assert.match(moveCard.body.approval.title, /^Move here: On the desk/);
+    assert.match(moveCard.body.approval.facts.at(-1).value, /^Claude Code ends in VS Code\. Back at the computer: stop the session here first, then write in the same VS Code tab/);
+    assert.match((await decide(moveCard)).error, /not known, so it was left alone/, 'a program that is not Claude Code is never ended');
+    const startsBefore = main.agentStarts().length;
+
+    const openAt = (pid, startedAt = Date.now(), entrypoint = 'claude-vscode') => {
+      const file = path.join(path.dirname(saved.running), `${pid}.json`);
+      fs.writeFileSync(file, JSON.stringify({ pid, sessionId: OPEN_TALK, cwd: main.workspace, entrypoint, status: 'busy', startedAt }));
+      return file;
+    };
+    fs.rmSync(saved.running);
+    const program = (code) => {
+      const child = spawn(process.execPath, ['-e', code, 'claude'], { stdio: ['ignore', 'pipe', 'ignore'] });
+      return new Promise((resolve) => child.stdout.once('data', () => resolve(child)));
+    };
+    const desk = await program('console.log(1); setInterval(() => {}, 1000)');
+    const deskFile = openAt(desk.pid, Date.now() - 3600000);
+    assert.match((await decide(await ask('session-continue', window))).error, /left alone/, 'a newer program with the same number is not it');
+    openAt(desk.pid, Date.now(), 'claude-desktop');
+    assert.match((await ask('session-continue', window)).body.approval.title, /^Continue a copy of/);
+    openAt(desk.pid);
+    const busyCard = await ask('session-continue', { ...window, prompt: 'RULE: echo-raw' });
+    assert.deepStrictEqual([busyCard.body.approval.risk, /that step stops/.test(busyCard.body.approval.facts.at(-1).value)], ['high', true]);
+    assert.strictEqual(desk.exitCode, null, 'nothing ends without an approval');
+    assert.strictEqual(main.agentStarts().length, startsBefore);
+    const ended = new Promise((resolve) => desk.on('exit', (code, signal) => resolve(signal)));
+    const moved = (await decide(busyCard)).result.sessionId;
+    assert.strictEqual(await ended, 'SIGTERM');
+    fs.rmSync(deskFile);
+    await waitFor(async () => /Echo: RULE: echo-raw/.test(await screen(moved)), 'the message in the moved conversation');
+    assert.deepStrictEqual(lastStart().argv.slice(0, 2), ['--resume', OPEN_TALK]);
+    assert.ok(!lastStart().argv.includes('--fork-session'), 'the same conversation, not a copy');
+
+    const back = await program('console.log(1); setInterval(() => {}, 1000)');
+    const here = await program('console.log(1); setInterval(() => {}, 1000)');
+    openAt(here.pid, Date.now(), 'cli');
+    const text = await ask('session-send', { sessionId: moved, text: 'hello' });
+    assert.strictEqual(text.status, 201);
+    openAt(back.pid);
+    assert.match((await decide(text)).error, /went on with this conversation in VS Code/);
+    await refused('session-send', { sessionId: moved, text: 'hello' }, /would split it in two/);
+    await doIt('session-stop', { sessionId: moved });
+    await doIt('session-remove', { sessionId: moved });
+    for (const child of [here, back]) child.kill();
+    await sleep(300);
+
+    fs.writeFileSync(saved.running, JSON.stringify({ pid: process.pid, sessionId: OPEN_TALK, entrypoint: 'claude-vscode' }));
+    await refused('conversation-remove', window, /Close it there first/);
+    await refused('conversation-remove', { tool: 'claude', conversationId: 'nothing-here' }, /does not exist anymore/);
+    fs.mkdirSync(saved.file.slice(0, -6));
+    await doIt('session-remove', { sessionId: continued });
+    assert.ok(!(await main.app('GET', '/api/state', { token })).body.sessions.some(({ id }) => id === continued), 'gone from the list at once');
+    await doIt('conversation-remove', { tool: 'claude', conversationId: TALK });
+    assert.ok(!fs.existsSync(saved.file) && !fs.existsSync(saved.file.slice(0, -6)));
+    const bin = path.join(main.sandbox, 'deleted-conversations', 'claude', path.basename(path.dirname(saved.file)));
+    assert.deepStrictEqual(fs.readdirSync(bin).sort(), [TALK, `${TALK}.jsonl`]);
+
+    const late = await ask('session-continue', { tool: 'codex', conversationId: CODEX_TALK });
+    fs.rmSync(path.join(main.home, '.codex', 'sessions'), { recursive: true });
+    assert.match((await decide(late)).error, /does not exist anymore/);
+
+    const beforeLock = await ask('session-start', { kind: 'shell', workspace: main.workspace });
+    await main.app('POST', '/api/lock', { token });
+    const starts = (await sessions()).length;
+    assert.strictEqual((await main.app('POST', `/api/approvals/${beforeLock.body.approval.id}/decision`, { token, body: { decision: 'approve', fingerprint: beforeLock.body.approval.fingerprint } })).status, 423);
+    assert.strictEqual((await sessions()).length, starts);
+  } finally {
+    for (const { id, state } of await sessions()) {
+      if (state !== 'stopped') await main.panel('POST', `/api/sessions/${id}/stop`, {});
+      await main.panel('DELETE', `/api/sessions/${id}`);
+    }
   }
 });
 

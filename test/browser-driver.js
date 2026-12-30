@@ -112,7 +112,7 @@ async function openBrowser() {
       return Date.now() - startedAt;
     };
     page.place = (text, inside = 'body') => page.until(`the button "${text}"`, `(() => {
-      const button = [...document.querySelectorAll(${JSON.stringify(inside)} + ' button')].find((item) => item.textContent.trim().startsWith(${JSON.stringify(text)}) && !item.disabled);
+      const button = [...document.querySelectorAll(${JSON.stringify(`${inside} button, ${inside} .mode-option`)})].find((item) => item.textContent.trim().startsWith(${JSON.stringify(text)}) && !item.disabled);
       if (!button) return null;
       const box = () => button.getBoundingClientRect();
       const bar = document.querySelector('.tab-bar');
@@ -129,6 +129,10 @@ async function openBrowser() {
       const place = await page.place(text, inside);
       await page.tapAt(place);
       return place;
+    };
+    page.pick = async (selector, value) => {
+      await page.until(selector, `!!document.querySelector(${JSON.stringify(selector)})`);
+      await page.run(`(() => { const field = document.querySelector(${JSON.stringify(selector)}); field.value = ${JSON.stringify(value)}; field.dispatchEvent(new Event('change', { bubbles: true })); })()`);
     };
     page.type = async (selector, text) => {
       await page.until(selector, `!!document.querySelector(${JSON.stringify(selector)})`);

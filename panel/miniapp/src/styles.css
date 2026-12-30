@@ -700,6 +700,91 @@ button:disabled {
   overflow-wrap: anywhere;
 }
 
+.action-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: 8px;
+}
+
+.key-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.key-choice {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.mode-field {
+  display: grid;
+  gap: 10px;
+}
+
+.mode-current,
+.mode-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 10px;
+  border: 1px solid var(--app-separator);
+  border-radius: 10px;
+  background: var(--app-section-bg);
+  color: var(--app-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.mode-current {
+  justify-content: space-between;
+  background: var(--app-secondary-bg);
+}
+
+.mode-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mode-label {
+  font-weight: 600;
+}
+
+.mode-toggle {
+  flex-shrink: 0;
+  color: var(--app-link);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.mode-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.mode-list legend {
+  padding: 0 0 6px;
+}
+
+.mode-option input {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--app-button);
+}
+
+.mode-chosen {
+  border-color: var(--app-button);
+}
+
 .feedback-actions,
 .history-links {
   display: flex;

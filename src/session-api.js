@@ -5,7 +5,7 @@ const client = require('./session-client');
 const remoteLock = require('./remote-lock');
 const { support } = require('./session-terminal');
 
-const ROUTE = /^\/api\/sessions(?:\/(s_[a-z0-9]{6,24})(?:\/(send|input|resize|seen|stop|resume|stream))?)?$/;
+const ROUTE = /^\/api\/sessions(?:\/(s_[a-z0-9]{6,24})(?:\/(send|input|resize|seen|stop|resume|mode|stream))?)?$/;
 const NOTES = /^\/api\/session-notes(?:\/(n_[a-f0-9]{16}))?$/;
 const HOSTS = '/api/session-hosts';
 const LOCK = /^\/api\/remote-lock(?:\/(setup|confirm|lock))?$/;
@@ -190,8 +190,8 @@ async function route(req, res, pathname, { sendJson, readJson }) {
       return sendJson(res, 200, await ask('list'));
     }
     if (method === 'POST') {
-      const { name, kind, account, workspace, host, goal, autonomy, model, prompt } = await readJson(req);
-      return sendJson(res, 201, await ask('create', { name, kind, account, workspace, host, goal, autonomy, model, prompt, source: 'panel' }));
+      const { name, kind, account, workspace, host, goal, autonomy, effort, model, prompt } = await readJson(req);
+      return sendJson(res, 201, await ask('create', { name, kind, account, workspace, host, goal, autonomy, effort, model, prompt, source: 'panel' }));
     }
     return sendJson(res, 405, { error: 'Method not allowed' });
   }
@@ -202,8 +202,8 @@ async function route(req, res, pathname, { sendJson, readJson }) {
   }
   if (method === 'DELETE' && !action) return sendJson(res, 200, await ask('remove', { id }));
   if (method === 'POST' && action && action !== 'stream') {
-    const { text, data, cols, rows } = await readJson(req);
-    return sendJson(res, 200, await ask(action, { id, text, data, cols, rows, source: 'panel' }));
+    const { text, data, cols, rows, autonomy, effort } = await readJson(req);
+    return sendJson(res, 200, await ask(action, { id, text, data, cols, rows, autonomy, effort, source: 'panel' }));
   }
   return sendJson(res, 405, { error: 'Method not allowed' });
 }

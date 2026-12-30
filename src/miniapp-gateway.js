@@ -21,7 +21,7 @@ const SIGN_INS_PER_MINUTE = 10;
 const MAX_COUNTERS = 5000;
 const MAX_SENT_MESSAGES = 500;
 const CLIENT_ID_PATTERN = /^[\w-]{8,64}$/;
-const UPDATE_PATHS = /^\/api\/(?:state|tasks\/[\w-]+|sessions\/\w+\/screen)$/;
+const UPDATE_PATHS = /^\/api\/(?:state|tasks\/[\w-]+|sessions\/\w+\/screen|conversations(?:\/\w+\/[\w-]+)?)$/;
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -262,6 +262,15 @@ function create({ source, instance, publicHost }) {
     if (task) return answerWhenNew(res, session, after, { topic: 'task', read: () => ({ task: source.task(task[1]) }) });
     const screen = method === 'GET' && pathname.match(/^\/api\/sessions\/(s_[a-z0-9]{6,24})\/screen$/);
     if (screen) return answerWhenNew(res, session, after, { topic: 'screen', read: () => source.screen(screen[1], context, { touch: after === null }), follow: (onOutput) => source.followScreen(screen[1], onOutput) });
+
+    const renamed = method === 'PATCH' && pathname.match(/^\/api\/sessions\/(s_[a-z0-9]{6,24})$/);
+    if (renamed) return send(res, 200, await source.renameSession(renamed[1], (await readJson(req)).name, context));
+    if (method === 'GET' && pathname === '/api/conversations') return answerWhenNew(res, session, after, { topic: 'conversations', read: () => source.conversations(context, { touch: after === null }), follow: source.followConversations });
+    const talk = method === 'GET' && pathname.match(/^\/api\/conversations\/(claude|codex|agy)\/([\w-]{8,64})$/);
+    if (talk) return answerWhenNew(res, session, after, { topic: 'conversation', read: () => source.conversation(talk[1], talk[2], context, { touch: after === null }), follow: (onChange) => source.followConversation(talk[1], talk[2], onChange) });
+
+    const named = method === 'PATCH' && pathname.match(/^\/api\/conversations\/(claude|codex|agy)\/([\w-]{8,64})$/);
+    if (named) return send(res, 200, source.renameConversation(named[1], named[2], (await readJson(req)).name, context));
 
     if (method === 'POST' && pathname === '/api/requests') {
       const { kind, params, clientId } = await readJson(req);

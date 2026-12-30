@@ -1,3 +1,4 @@
+import type { SessionAutonomy, SessionEffort } from "./agentModes";
 import type { AccountBudget, AccountLimits, BudgetUsed } from "./limits";
 
 export type { AccountBudget, AccountLimits, BudgetUsed, WindowLimit } from "./limits";
@@ -647,8 +648,6 @@ export interface TeamDraft {
 
 export type SessionKind = "shell" | "claude" | "codex" | "agy";
 
-export type SessionAutonomy = "ask" | "plan" | "auto";
-
 export type SessionState = "starting" | "working" | "blocked" | "idle" | "done" | "error" | "stopped";
 
 export interface Session {
@@ -660,6 +659,7 @@ export interface Session {
   host: string | null;
   goal: string;
   autonomy: SessionAutonomy;
+  effort?: SessionEffort | null;
   model: string | null;
   state: SessionState;
   estimated: boolean;
@@ -715,6 +715,7 @@ export interface CreateSessionInput {
   host?: string | null;
   goal?: string;
   autonomy?: SessionAutonomy;
+  effort?: SessionEffort;
   model?: string | null;
   prompt?: string;
 }

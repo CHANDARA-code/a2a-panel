@@ -44,21 +44,59 @@ Send only this port to the tunnel, never the panel's own port 5188. The panel is
 | Overview | Running agents and team runs, the latest finished ones, logs |
 | Approvals | Requests that wait for you, and what was decided |
 | New | Start one agent, let a team plan, or write to your team leader |
-| Sessions | Your terminal sessions, after you entered the code from your authenticator app |
+| Sessions | Your terminal sessions, and your own Claude Code, Codex and Antigravity conversations, after you entered the code from your authenticator app. See [below](#sessions-and-your-own-conversations) |
 | Usage | Tokens, plan limits and budgets per account, the account closest to its limit first |
 
 Changes appear by themselves, without reloading.
 
+## Sessions and your own conversations
+
+Turn on **Control terminals from Telegram** under Settings and enter the 6-digit code from your authenticator app. See [telegram.md](telegram.md#terminal-sessions).
+
+| You can | Claude Code | Codex | Antigravity |
+|---|---|---|---|
+| Start a session, read it live, write, interrupt, stop, start it again, rename and delete it | Yes | Yes | Yes, but a stopped one starts again only if it was a continued conversation |
+| Change the mode while it runs | Yes, at once | Yes, it restarts and keeps its conversation | Yes, at once |
+| Change the effort while it runs | Yes, it restarts and keeps its conversation | Yes, same | Only in a continued conversation |
+| See the conversations you had in a terminal or VS Code, and go on with the same one | Yes | Yes | Yes. Shows only your messages |
+| See that a conversation is still open on your computer, and move it to the phone | Yes, from VS Code and a terminal | No. Close it on the computer first | No. Close it on the computer first |
+| Rename and delete a conversation | Yes | Yes | No |
+
+**On this computer** lists your newest conversations. **Move here and continue** ends Claude Code in the VS Code tab or terminal, and the same conversation goes on in a session on your phone. Two programs cannot write to one conversation without splitting it, so it moves instead of being open in both. To go back, stop the session on the phone, then write in the same VS Code tab, or run `claude --resume` in the same folder. **Leave it there and continue a copy** does not touch the window.
+
+A deleted Claude Code conversation is moved to `deleted-conversations` in the data folder. A deleted Codex conversation is archived; `codex unarchive` brings it back.
+
+### Mode and effort
+
+A session shows its mode and effort. Press **Change** to choose another one:
+
+| Mode | The agent |
+|---|---|
+| Manual | Asks before edits and most commands |
+| Accept edits | Edits and deletes project files without asking |
+| Plan | Explores and presents a plan before editing |
+| Auto | Runs what it judges lower-risk, blocks the rest, rarely asks |
+| Everything without asking | Can delete files and run any command. A high risk request |
+
+Changing to **Everything without asking** starts the agent again with the same conversation. The other modes of Claude Code and Antigravity change while it works.
+
+Codex has its own three: work in this folder, read only, everything without asking. Antigravity cannot start in Manual, but can be switched to it while it runs.
+
+A conversation that you move or continue keeps the mode and effort it had. The mode inside a VS Code window can only be changed in VS Code. The effort applies to this session only; your default in Claude Code stays as it is.
+
+While the agent has a question open, its mode cannot be changed. Answer first: with text, a number, or the keys under **Answer with keys**.
+
 ## Approvals
 
-Only a message to your team leader is sent at once. Everything else that changes something needs two steps. Each request becomes a card that shows exactly what will be done: the agent, account, folder, rights and full text. It happens only after **Approve**.
+Only a message to your team leader and a new name for a session or conversation take effect at once. Everything else that changes something needs two steps. Each request becomes a card that shows exactly what will be done: the agent, account, folder, rights and full text. It happens only after **Approve**.
 
 These need an approval:
 
 - starting an agent or a team
 - building the plan of a team
 - stopping a task or a team run
-- sending text to a terminal session
+- starting, continuing, moving, interrupting, stopping and deleting a session, sending text or keys to it, and changing its mode or effort
+- deleting a conversation
 - anything an agent asks for with the tool `a2a_request_approval`
 
 What to know:
@@ -75,7 +113,7 @@ Telegram signs who opened the page, and the panel checks this signature with you
 
 The page can reach only what is listed here. Of your accounts it shows the name, tokens, limits and budget. Sign-ins, settings, keys and the rest of the panel cannot be reached through the tunnel. Text that looks like a password or key is hidden in logs.
 
-Whoever controls your unlocked phone and your Telegram account can use the page. Terminal sessions also need the code from your authenticator app. If your phone is lost: turn the mini app off in the panel, and end the Telegram sessions of that phone.
+Whoever controls your unlocked phone and your Telegram account can use the page. Terminal sessions and your own conversations also need the code from your authenticator app. If your phone is lost: turn the mini app off in the panel, and end the Telegram sessions of that phone.
 
 Your agents' texts pass through Cloudflare, encrypted on the way to and from it. Cloudflare could technically read them.
 

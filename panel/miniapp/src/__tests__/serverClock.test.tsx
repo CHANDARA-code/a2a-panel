@@ -31,7 +31,7 @@ const card: Approval = {
 };
 
 const showCard = () =>
-  render(<ApprovalsScreen approvals={[card]} api={{} as MiniAppApi} onApprovalUpdated={vi.fn()} onOpenTask={vi.fn()} onOpenRun={vi.fn()} />);
+  render(<ApprovalsScreen onOpenSession={vi.fn()} approvals={[card]} api={{} as MiniAppApi} onApprovalUpdated={vi.fn()} onOpenTask={vi.fn()} onOpenRun={vi.fn()} />);
 
 const clientAnswering = (status: number, date: string) => {
   const adapter: AxiosAdapter = async (config) => {

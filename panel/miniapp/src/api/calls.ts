@@ -1,9 +1,14 @@
 import type {
   AccountUsage,
+  AgentTool,
   Approval,
   AuthSession,
+  Conversation,
+  ConversationListResponse,
+  ConversationResponse,
   Options,
   RequestPayload,
+  Session,
   SessionScreenResponse,
   State,
   TaskDetailResponse,
@@ -24,6 +29,15 @@ export interface MiniAppApi {
   fetchUsage: (signal?: AbortSignal) => Promise<AccountUsage[]>;
   fetchTaskDetail: (id: string, after?: string, signal?: AbortSignal) => Promise<TaskDetailResponse | null>;
   fetchSessionScreen: (id: string, after?: string, signal?: AbortSignal) => Promise<SessionScreenResponse | null>;
+  renameSession: (id: string, name: string) => Promise<Session>;
+  renameConversation: (tool: AgentTool, id: string, name: string) => Promise<Conversation>;
+  fetchConversations: (after?: string, signal?: AbortSignal) => Promise<ConversationListResponse | null>;
+  fetchConversation: (
+    tool: AgentTool,
+    id: string,
+    after?: string,
+    signal?: AbortSignal,
+  ) => Promise<ConversationResponse | null>;
   createRequest: (payload: RequestPayload, clientId?: string) => Promise<Approval>;
   decideApproval: (
     id: string,
@@ -114,6 +128,39 @@ export function createMiniAppApi(client: MiniAppApiClient): MiniAppApi {
 
     fetchSessionScreen(id: string, after?: string, signal?: AbortSignal) {
       return fetchWhenNew<SessionScreenResponse>(client, `/api/sessions/${encodeURIComponent(id)}/screen`, after, signal);
+    },
+
+    async renameSession(id: string, name: string): Promise<Session> {
+      const response = await client.request<{ session: Session }>({
+        method: "PATCH",
+        url: `/api/sessions/${encodeURIComponent(id)}`,
+        data: { name },
+        retryMode: "network-only",
+      });
+      return response.data.session;
+    },
+
+    fetchConversations(after?: string, signal?: AbortSignal) {
+      return fetchWhenNew<ConversationListResponse>(client, "/api/conversations", after, signal);
+    },
+
+    fetchConversation(tool: AgentTool, id: string, after?: string, signal?: AbortSignal) {
+      return fetchWhenNew<ConversationResponse>(
+        client,
+        `/api/conversations/${tool}/${encodeURIComponent(id)}`,
+        after,
+        signal,
+      );
+    },
+
+    async renameConversation(tool: AgentTool, id: string, name: string): Promise<Conversation> {
+      const response = await client.request<{ conversation: Conversation }>({
+        method: "PATCH",
+        url: `/api/conversations/${tool}/${encodeURIComponent(id)}`,
+        data: { name },
+        retryMode: "network-only",
+      });
+      return response.data.conversation;
     },
 
     async createRequest(payload: RequestPayload, clientId?: string): Promise<Approval> {

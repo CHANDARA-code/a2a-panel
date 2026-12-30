@@ -71,14 +71,21 @@ async function startServer() {
     A2A_TELEGRAM_ENABLED: true, A2A_TELEGRAM_BOT_TOKEN: BOT_TOKEN, A2A_TELEGRAM_CHAT_ID: String(USER), A2A_TELEGRAM_ALLOW_RUN: true, A2A_TELEGRAM_WORKSPACE: workspace,
     A2A_MINIAPP_ENABLED: true, A2A_MINIAPP_PORT: appPort
   }));
+  const agent = (name) => {
+    if (process.platform === 'win32') return script(`fake-${name}`);
+    const file = path.join(box, `${name}.sh`);
+    fs.writeFileSync(file, `#!/bin/sh\ncase "$*" in *a2a_session_list*|*notify=*|"--mode "*) exec "${process.execPath}" "${path.join(__dirname, 'fake-session-agent.js')}" "$@";; esac\nexec "${script(`fake-${name}`)}" "$@"\n`, { mode: 0o755 });
+    return file;
+  };
   const env = {
-    ...process.env, HOME: home, A2A_REAL_HOME: home, A2A_HOME: box, A2A_TOKEN_FILE: path.join(box, 'token'), A2A_LOGS_DIR: logs, A2A_PORT: String(port),
+    ...process.env, HOME: home, FAKE_SESSION_LOG: path.join(box, 'session-agents.log'), A2A_REAL_HOME: home, A2A_HOME: box, A2A_TOKEN_FILE: path.join(box, 'token'), A2A_LOGS_DIR: logs, A2A_PORT: String(port),
     A2A_UPDATE_CHECK: '0', A2A_KEEP_SIGN_INS: '0', A2A_TELEGRAM_API: `http://127.0.0.1:${telegram.address().port}`, A2A_CLOUDFLARED_BIN: script('fake-cloudflared'),
     A2A_TEST_NODE: process.execPath, A2A_TUNNEL_PROBE_BASE: `http://127.0.0.1:${appPort}`, A2A_TUNNEL_PROBE_DELAYS: '20,40,80',
-    AGY_BIN: script('fake-agy'), CLAUDE_BIN: script('fake-claude'), CODEX_BIN: script('fake-codex')
+    AGY_BIN: agent('agy'), CLAUDE_BIN: agent('claude'), CODEX_BIN: agent('codex')
   };
   delete env.FAKE_AGY_MODE;
-  const started = { box, appPort, output: '' };
+  delete env.CLAUDE_CONFIG_DIR;
+  const started = { box, home, workspace, appPort, output: '' };
   started.agent = (mode) => fs.writeFileSync(path.join(home, '.agy-mode'), mode);
   started.panel = async (method, url, body) => {
     const answer = await fetch(`http://127.0.0.1:${port}${url}`, { method, headers: { 'X-A2A-Token': TOKEN, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
@@ -142,6 +149,44 @@ async function requestTask(prompt) {
   await page.type('#new-prompt', prompt);
   await page.tap('Continue');
   await page.shows('Start web-engineer');
+}
+
+async function allowTerminals() {
+  const { secret } = await server.panel('POST', '/api/remote-lock/setup', {});
+  const code = (shift) => codeFor(secret, Math.floor(Date.now() / 30000) + shift);
+  await server.panel('POST', '/api/remote-lock/confirm', { code: code(-1) });
+  await server.panel('PUT', '/api/settings', { values: { A2A_TELEGRAM_TERMINALS: true } });
+  return code;
+}
+
+async function unlockSessions() {
+  const code = await allowTerminals();
+  await goTo('Sessions');
+  await page.type('#unlock-code', code(0));
+  await page.tap('Unlock');
+  await page.shows('On this computer');
+}
+
+async function approve(title) {
+  await page.until(`the card "${title}"`, `document.querySelector('.approval-card')?.innerText.includes(${JSON.stringify(title)})`);
+  await page.tap('Approve', '.approval-card');
+  await page.shows(`Approved: ${title}`);
+}
+
+const SCREEN = `(document.querySelector('[aria-label="Session screen"]')?.textContent || '')`;
+
+function openAtTheDesk(id, title) {
+  const claude = path.join(server.home, '.claude');
+  const project = path.join(claude, 'projects', fs.realpathSync(server.workspace).replace(/[^A-Za-z0-9]/g, '-'));
+  for (const folder of [project, path.join(claude, 'sessions')]) fs.mkdirSync(folder, { recursive: true });
+  const cwd = fs.realpathSync(server.workspace);
+  const rows = [{ type: 'user', cwd, entrypoint: 'claude-vscode', permissionMode: 'auto', message: { role: 'user', content: 'The checkout is slow' } }, { type: 'assistant', effort: 'xhigh', message: { role: 'assistant', content: [{ type: 'text', text: 'I am looking at it.' }] } }, { type: 'ai-title', aiTitle: title }];
+  fs.writeFileSync(path.join(project, `${id}.jsonl`), rows.map((row) => `${JSON.stringify(row)}\n`).join(''));
+  const desk = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'claude'], { stdio: 'ignore' });
+  const file = path.join(claude, 'sessions', `${desk.pid}.json`);
+  fs.writeFileSync(file, JSON.stringify({ pid: desk.pid, sessionId: id, cwd, entrypoint: 'claude-vscode', status: 'idle', startedAt: Date.now() }));
+  desk.once('exit', () => fs.rmSync(file, { force: true }));
+  return desk;
 }
 
 async function approveAndOpen() {
@@ -331,7 +376,8 @@ journey('a person can still approve while a team keeps changing the page', async
     await sleep(60);
   }
   await page.shows('The important one?');
-  await sleep(1000);
+  await page.until('a calm list', `document.querySelectorAll('.approval-card').length === 1`);
+  await sleep(700);
   assert.ok(await page.run(LIVE), `after ${round} changes the page says "${await page.run(`document.querySelector('.conn-indicator').innerText`)}"`);
   await page.tap('Approve', '.approval-card');
   await page.shows('Approved: The important one?');
@@ -399,10 +445,7 @@ journey('the page stays quick with 50 requests and a full list on a slow phone',
 });
 
 journey('a terminal session: unlock, watch it live, keep the text, send after approval', async () => {
-  const { secret } = await server.panel('POST', '/api/remote-lock/setup', {});
-  const code = (shift) => codeFor(secret, Math.floor(Date.now() / 30000) + shift);
-  await server.panel('POST', '/api/remote-lock/confirm', { code: code(-1) });
-  await server.panel('PUT', '/api/settings', { values: { A2A_TELEGRAM_TERMINALS: true } });
+  const code = await allowTerminals();
   const { session } = await server.panel('POST', '/api/sessions', { name: 'website', kind: 'shell', workspace: path.join(server.box, 'shop') });
   await goTo('Sessions');
   await page.shows('Terminals are locked');
@@ -446,6 +489,143 @@ journey('a terminal session: unlock, watch it live, keep the text, send after ap
   await page.tap('Lock');
   await page.shows('Terminals are locked');
   await server.panel('POST', `/api/sessions/${session.id}/stop`, {});
+  await server.panel('DELETE', `/api/sessions/${session.id}`);
+}, process.platform === 'win32' && 'terminal sessions need macOS or Linux');
+
+journey('a session from the phone alone: start, answer its menu, write, rename, stop, start again, delete', async () => {
+  await unlockSessions();
+  const menu = path.join(server.box, 'session-agents.log.menu');
+  fs.writeFileSync(menu, '');
+  await page.tap('New session');
+  await page.tap('Claude Code', '.app-main');
+  await page.type('#session-name', 'shop work');
+  await page.type('#session-prompt', 'Hello from the bus');
+  await page.tap('Continue');
+  await approve('Start shop work');
+  await page.tap('Open session', '.feedback-card');
+  await page.until('the menu', `${SCREEN}.includes('2. Skip')`, 8000);
+  await page.shows('Answer with keys', 20000);
+  fs.rmSync(menu);
+  await page.tap('Down', '.key-row');
+  await page.tap('Enter', '.key-row');
+  await page.tap('Press these keys');
+  await approve('Press keys in shop work');
+  await page.tap('Open session', '.feedback-card');
+  await page.until('the choice', `${SCREEN}.includes('chose 2')`, 6000);
+  await page.type('#session-send-input', 'RULE: delay 60000 done');
+  await page.tap('Send');
+  await approve('Send to shop work');
+  await goTo('Sessions');
+  await page.tap('shop work');
+  await page.tap('Interrupt');
+  await approve('Interrupt shop work');
+  await page.tap('Open session', '.feedback-card');
+  await page.tap('Rename');
+  await page.run(`document.querySelector('#session-new-name').select()`);
+  await page.type('#session-new-name', 'web shop');
+  await page.tap('Save name');
+  await page.until('the new name', `document.querySelector('.detail-title').innerText === 'web shop'`, 3000);
+  await page.tap('Stop');
+  await approve('Stop web shop');
+  await page.tap('Open session', '.feedback-card');
+  await page.tap('Start again');
+  await approve('Start again: web shop');
+  await page.tap('Open session', '.feedback-card');
+  await page.tap('Stop');
+  await approve('Stop web shop');
+  await page.tap('Open session', '.feedback-card');
+  await page.tap('Delete');
+  await approve('Delete web shop');
+  await goTo('Sessions');
+  await page.until('an empty list', `!document.querySelector('.app-main').innerText.includes('web shop')`, 3000);
+}, process.platform === 'win32' && 'terminal sessions need macOS or Linux');
+
+journey('the mode and effort of a session change from the phone, and changes at the computer show up', async () => {
+  await unlockSessions();
+  const lastArgs = () => fs.readFileSync(path.join(server.box, 'session-agents.log'), 'utf-8').trim().split('\n').map((row) => JSON.parse(row)).at(-1).argv.join(' ');
+  const mode = (label) => page.until(`the mode ${label}`, `document.querySelector('.mode-label')?.innerText === 'Mode: ${label}'`, 6000);
+  const footer = (words) => page.until(words, `${SCREEN}.trim().split('\\n').at(-1).includes('${words}')`, 6000);
+  await page.tap('New session');
+  await page.tap('Claude Code', '.app-main');
+  await page.type('#session-name', 'mode work');
+  await page.tap('Mode: Manual');
+  await page.tap('Accept edits', '.mode-list');
+  await page.tap('Continue');
+  await page.shows('Accept edits: Edits and deletes project files without asking');
+  await approve('Start mode work');
+  await page.tap('Open session', '.feedback-card');
+  await footer('accept edits on');
+  assert.match(lastArgs(), /--permission-mode acceptEdits/);
+  await mode('Accept edits');
+
+  await page.tap('Mode: Accept edits');
+  await page.tap('Plan', '.mode-list');
+  await page.tap('Change it');
+  await page.shows('Takes effect at once');
+  await approve('Set mode work to Plan');
+  await page.tap('Open session', '.feedback-card');
+  await footer('plan mode on');
+  await mode('Plan');
+
+  const { sessions } = await server.panel('GET', '/api/sessions');
+  const { id } = sessions.find(({ name }) => name === 'mode work');
+  await server.panel('POST', `/api/sessions/${id}/input`, { data: '\x1b[Z' });
+  await mode('Auto');
+
+  await page.tap('Mode: Auto');
+  await page.pick('#session-mode-effort', 'high');
+  await page.tap('Change it');
+  await page.shows('goes on with the same conversation');
+  await approve('Set the effort of mode work to High');
+  await page.tap('Open session', '.feedback-card');
+  await page.shows('Effort: High');
+  await footer('auto mode on');
+  assert.match(lastArgs(), /--permission-mode auto --effort high/);
+  await page.tap('Stop');
+  await approve('Stop mode work');
+  await page.tap('Open session', '.feedback-card');
+  await page.tap('Delete');
+  await approve('Delete mode work');
+}, process.platform === 'win32' && 'terminal sessions need macOS or Linux');
+
+journey('a conversation that is open in VS Code moves to the phone, and can be renamed and deleted', async () => {
+  const id = '44444444-2222-4333-8444-555555555555';
+  const desk = openAtTheDesk(id, 'Slow checkout');
+  const ended = new Promise((resolve) => desk.once('exit', (code, signal) => resolve(signal)));
+  await unlockSessions();
+  await page.tap('Slow checkout');
+  await page.shows('I am looking at it.');
+  await page.shows('Move it here');
+  await page.shows('Mode: Auto');
+  await page.shows('Effort: Extra high');
+  await page.type('#conversation-message', 'RULE: echo-raw');
+  await page.tap('Move here and continue');
+  assert.strictEqual(desk.exitCode, null, 'the window stays open until the approval');
+  await approve('Move here: Slow checkout');
+  assert.strictEqual(await ended, 'SIGTERM');
+  await page.tap('Open session', '.feedback-card');
+  await page.until('the answer', `${SCREEN}.includes('Echo: RULE: echo-raw')`, 8000);
+  const started = fs.readFileSync(path.join(server.box, 'session-agents.log'), 'utf-8').trim().split('\n').map((row) => JSON.parse(row)).at(-1).argv;
+  assert.deepStrictEqual([started[0], started[1], started.includes('--fork-session')], ['--resume', id, false], 'the same conversation');
+  assert.match(started.join(' '), /--permission-mode auto --effort xhigh/, 'with the mode and effort it had in VS Code');
+  await page.tap('Stop');
+  await approve('Stop Slow checkout');
+  await page.tap('Open session', '.feedback-card');
+  await page.tap('Delete');
+  await approve('Delete Slow checkout');
+  await goTo('Sessions');
+  await page.shows('Sessions (0)', 1000);
+  await page.tap('Slow checkout');
+  await page.shows('The same conversation goes on');
+  await page.tap('Rename');
+  await page.run(`document.querySelector('#conversation-new-name').select()`);
+  await page.type('#conversation-new-name', 'Fast checkout');
+  await page.tap('Save name');
+  await page.until('the new name', `document.querySelector('.detail-title').innerText === 'Fast checkout'`, 3000);
+  await page.tap('Delete');
+  await approve('Delete Fast checkout');
+  await goTo('Sessions');
+  await page.shows('No conversations on this computer yet', 3000);
 }, process.platform === 'win32' && 'terminal sessions need macOS or Linux');
 
 journey('nothing is asked again and again while nothing happens', async () => {

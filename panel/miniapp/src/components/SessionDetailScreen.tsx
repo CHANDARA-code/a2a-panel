@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { MiniAppApi } from "../api/calls";
-import { ApiError } from "../api/resilience";
 import { useDraft } from "../state/keptValues";
+import { useRequest } from "../state/useRequest";
 import { useWatched } from "../state/useWatched";
 import type { Approval, Permissions, Session, SessionScreenResponse } from "../types";
 import { statusLabel } from "./format";
+import { KeyPad } from "./KeyPad";
 import { LiveText } from "./LiveText";
+import { SessionActions } from "./SessionActions";
+import { SessionMode } from "./SessionMode";
 import { UnlockForm } from "./UnlockForm";
 
 export interface SessionDetailScreenProps {
@@ -31,8 +34,11 @@ export function SessionDetailScreen({
 }: SessionDetailScreenProps) {
   const [locked, setLocked] = useState(permissions.terminals === "locked");
   const [inputText, setInputText] = useDraft(`session.${sessionId}`);
-  const [sending, setSending] = useState(false);
-  const [sendError, setSendError] = useState<string | null>(null);
+  const { busyKind, error: sendError, send } = useRequest({
+    api,
+    onCreated: onApprovalCreated,
+    onLocked: () => setLocked(true),
+  });
 
   const load = useCallback(
     (after: string | undefined, signal: AbortSignal) =>
@@ -52,32 +58,15 @@ export function SessionDetailScreen({
     if (permissions.terminals === "locked" || closedByServer) setLocked(true);
   }, [closedByServer, permissions.terminals]);
 
-  const handleSend = async (e: FormEvent) => {
+  const handleSend = (e: FormEvent) => {
     e.preventDefault();
-    if (sending) return;
-    const trimmed = inputText.trim();
-    if (!trimmed) return;
-    setSending(true);
-    setSendError(null);
-    try {
-      const approval = await api.createRequest({
-        kind: "session-send",
-        params: { sessionId, text: trimmed },
-      });
-      setInputText("");
-      onApprovalCreated(approval);
-    } catch (err: unknown) {
-      if (err instanceof ApiError && (err.status === 423 || err.code === "locked")) {
-        setLocked(true);
-      } else {
-        setSendError(err instanceof ApiError ? err.message : "Could not create send request.");
-      }
-    } finally {
-      setSending(false);
-    }
+    const text = inputText.trim();
+    if (!text) return;
+    void send({ kind: "session-send", params: { sessionId, text } }, () => setInputText(""));
   };
 
-  const activeSession = value?.session ?? summary;
+  const activeSession = summary ?? value?.session;
+  const gone = !summary && error?.status === 404;
 
   return (
     <div className="screen detail-screen">
@@ -109,55 +98,92 @@ export function SessionDetailScreen({
         />
       ) : (
         <>
-          <section className="card">
-            <div className="card-header-row">
-              <h2 className="section-title">Screen</h2>
-              <button
-                type="button"
-                className="btn-secondary"
-                disabled={loading}
-                onClick={reload}
-              >
-                {loading ? "Refreshing..." : "Refresh"}
-              </button>
-            </div>
-            {error ? (
-              <div className="banner banner-error" role="alert">
-                {error.message}
+          {gone ? (
+            <section className="card empty-state">
+              <p className="hint-text">{error.message}</p>
+            </section>
+          ) : (
+            <section className="card">
+              <div className="card-header-row">
+                <h2 className="section-title">Screen</h2>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={loading}
+                  onClick={reload}
+                >
+                  {loading ? "Refreshing..." : "Refresh"}
+                </button>
               </div>
-            ) : null}
-            <LiveText
-              label="Session screen"
-              text={loading && !screenText ? "Loading screen..." : screenText || "Screen is empty."}
-            />
-          </section>
-
-          <section className="card">
-            <form className="form-stack" onSubmit={(e) => void handleSend(e)}>
-              <div className="field">
-                <label htmlFor="session-send-input">Send to this session</label>
-                <input
-                  id="session-send-input"
-                  type="text"
-                  value={inputText}
-                  onChange={(e) => setInputText(e.target.value)}
-                  placeholder="Type text to send after approval"
-                />
-              </div>
-              {sendError ? (
+              {error ? (
                 <div className="banner banner-error" role="alert">
-                  {sendError}
+                  {error.message}
                 </div>
               ) : null}
-              <button
-                type="submit"
-                className="btn-primary btn-full"
-                disabled={sending || !inputText.trim()}
-              >
-                {sending ? "Creating request..." : "Send"}
-              </button>
-            </form>
-          </section>
+              <LiveText
+                label="Session screen"
+                text={loading && !screenText ? "Loading screen..." : screenText || "Screen is empty."}
+              />
+            </section>
+          )}
+
+          {gone || activeSession?.state === "stopped" ? null : (
+            <section className="card">
+              <form className="form-stack" onSubmit={handleSend}>
+                <div className="field">
+                  <label htmlFor="session-send-input">Send to this session</label>
+                  <input
+                    id="session-send-input"
+                    type="text"
+                    value={inputText}
+                    onChange={(e) => setInputText(e.target.value)}
+                    placeholder="Type text to send after approval"
+                  />
+                </div>
+                {sendError ? (
+                  <div className="banner banner-error" role="alert">
+                    {sendError}
+                  </div>
+                ) : null}
+                <button
+                  type="submit"
+                  className="btn-primary btn-full"
+                  disabled={busyKind !== null || !inputText.trim()}
+                >
+                  {busyKind ? "Creating request..." : "Send"}
+                </button>
+              </form>
+            </section>
+          )}
+
+          {activeSession?.state === "blocked" ? (
+            <KeyPad
+              sessionId={sessionId}
+              api={api}
+              onApprovalCreated={onApprovalCreated}
+              onLocked={() => setLocked(true)}
+            />
+          ) : null}
+
+          {activeSession && activeSession.kind !== "shell" ? (
+            <SessionMode
+              session={activeSession}
+              kind={activeSession.kind}
+              api={api}
+              onApprovalCreated={onApprovalCreated}
+              onLocked={() => setLocked(true)}
+            />
+          ) : null}
+
+          {activeSession ? (
+            <SessionActions
+              session={activeSession}
+              api={api}
+              onApprovalCreated={onApprovalCreated}
+              onRenamed={onStateRefresh}
+              onLocked={() => setLocked(true)}
+            />
+          ) : null}
         </>
       )}
     </div>

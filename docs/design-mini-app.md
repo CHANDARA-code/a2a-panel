@@ -35,6 +35,10 @@ All answers are JSON. An error is `{ "error": "<sentence for the user>", "code":
 | `GET /api/options` | `200 Options` |
 | `GET /api/tasks/:id?after=<revision>` | Like the state: waits for new log lines when `after` is the newest revision. `200 { revision, task: Task & { prompt, workspace, log } }`. `log` is the end of the log with secrets hidden |
 | `GET /api/sessions/:id/screen?after=<revision>` | Like the state: waits for new output. `200 { revision, session, text }`. Needs unlocked terminals. Only a request without `after` counts as use and moves the time when they lock again |
+| `PATCH /api/sessions/:id` `{ name }` | `200 { session }`. Needs unlocked terminals |
+| `GET /api/conversations?after=<revision>` | Like the state: waits for changes. `200 { revision, conversations }`. Needs unlocked terminals |
+| `GET /api/conversations/:tool/:id?after=<revision>` | Like the state: waits for new messages. `200 { revision, conversation, note, text }`, with secrets hidden |
+| `PATCH /api/conversations/:tool/:id` `{ name }` | `200 { conversation }`. Not for Antigravity |
 | `POST /api/requests` `{ clientId, kind, params }` | `201 { approval }`. The same `clientId` again answers `200` with the same approval |
 | `POST /api/approvals/:id/decision` `{ decision, fingerprint }` | `200 { approval }`. `decision` is `approve` or `reject` |
 | `POST /api/messages` `{ text, clientId? }` | `202 { delivered }`. A message for the team leader. The same `clientId` is delivered once, so the page can send again when an answer got lost |
@@ -74,10 +78,19 @@ interface Run {
 interface Session {
   id: string; name: string; kind: "shell" | "claude" | "codex" | "agy"; host: string | null;
   state: "starting" | "working" | "blocked" | "idle" | "done" | "error" | "stopped"; message: string | null;
+  resumable: boolean; folder: string | null;
+  autonomy: "plan" | "ask" | "edits" | "guarded" | "auto" | null; effort: "low" | "medium" | "high" | "xhigh" | "max" | null;
+}
+interface Conversation {
+  tool: "claude" | "codex" | "agy"; id: string; account: string; title: string; toolName: string;
+  folder: string; folderName: string; updatedAt: string;
+  openIn: string | null; working: boolean; movable: boolean;
+  autonomy: Session["autonomy"]; effort: Session["effort"];
 }
 interface Approval {
   id: string;
-  kind: "start-task" | "start-team" | "build-plan" | "cancel-task" | "cancel-run" | "session-send" | "agent-question";
+  kind: "start-task" | "start-team" | "build-plan" | "cancel-task" | "cancel-run" | "session-send" | "session-start" | "session-continue" | "session-interrupt"
+    | "session-stop" | "session-resume" | "session-remove" | "session-mode" | "session-keys" | "conversation-remove" | "agent-question";
   state: "pending" | "executing" | "done" | "failed" | "rejected" | "expired" | "withdrawn";
   risk: "normal" | "high";
   title: string;
@@ -86,7 +99,7 @@ interface Approval {
   source: "mini-app" | "panel" | "telegram" | "agent" | "team";
   requestedBy: string; createdAt: string; expiresAt: string;
   decidedBy: string | null; decidedAt: string | null;
-  result: { taskId?: string; runId?: string } | null; error: string | null;
+  result: { taskId?: string; runId?: string; sessionId?: string } | null; error: string | null;
   fingerprint: string;
 }
 interface Options {
@@ -106,7 +119,13 @@ interface Options {
 | `build-plan` | `runId` | "Allow starting work" is on. Created by the panel itself for every plan that waits for Build |
 | `cancel-task` | `taskId` | |
 | `cancel-run` | `runId` | |
-| `session-send` | `sessionId`, `text` | Terminals are unlocked |
+| `session-send` | `sessionId`, `text` | Terminals are unlocked, like for every kind below. Refused when the same conversation went on in another window |
+| `session-start` | `kind`, `workspace`, `name?`, `account?`, `autonomy?`, `effort?`, `prompt?` | |
+| `session-continue` | `tool`, `conversationId`, `copy?`, `autonomy?`, `effort?`, `prompt?` | Ends Claude Code in the window that has the conversation open, unless `copy`. Does nothing when it was opened after the card was made, or when the program there is not known |
+| `session-interrupt`, `session-stop`, `session-resume`, `session-remove` | `sessionId` | |
+| `session-mode` | `sessionId`, `autonomy?`, `effort?` | Presses Shift+Tab until the screen shows the wanted mode; refused while a question is open. A new effort, any change in Codex and "Everything without asking" stop the session and start it again with the same conversation, which the card says |
+| `session-keys` | `sessionId`, `keys` (1 to 12) | The screen is still the one from the card |
+| `conversation-remove` | `tool`, `conversationId` | The conversation is not open. Not for Antigravity |
 
 ## Panel routes
 

@@ -16,6 +16,7 @@ export interface ApprovalsScreenProps {
   onApprovalUpdated: (approval: Approval) => void;
   onOpenTask: (taskId: string) => void;
   onOpenRun: (runId: string) => void;
+  onOpenSession: (sessionId: string) => void;
 }
 
 const SETTLE_MS = 600;
@@ -49,12 +50,32 @@ function newestFirst(list: Approval[], when: (item: Approval) => string): Approv
   return [...list].sort((a, b) => Date.parse(when(b)) - Date.parse(when(a)));
 }
 
+type ResultLinksProps = Pick<ApprovalsScreenProps, "onOpenTask" | "onOpenRun" | "onOpenSession"> & {
+  result: Approval["result"];
+};
+
+function ResultLinks({ result, onOpenTask, onOpenRun, onOpenSession }: ResultLinksProps) {
+  const links = [
+    { id: result?.taskId, label: "Open task", open: onOpenTask },
+    { id: result?.runId, label: "Open team run", open: onOpenRun },
+    { id: result?.sessionId, label: "Open session", open: onOpenSession },
+  ];
+  return links.map(({ id, label, open }) =>
+    id ? (
+      <button key={label} type="button" className="btn-link" onClick={() => open(id)}>
+        {label}
+      </button>
+    ) : null,
+  );
+}
+
 export function ApprovalsScreen({
   approvals,
   api,
   onApprovalUpdated,
   onOpenTask,
   onOpenRun,
+  onOpenSession,
 }: ApprovalsScreenProps) {
   const [busyAction, setBusyAction] = useState<Record<string, "approve" | "reject">>({});
   const inFlightRef = useRef<Set<string>>(new Set());
@@ -90,6 +111,16 @@ export function ApprovalsScreen({
 
   const justMoved = ({ id }: Approval) =>
     Date.now() - (placesRef.current?.get(id)?.movedAt ?? 0) < SETTLE_MS;
+
+  const canDecide = (approval: Approval) => {
+    if (inFlightRef.current.has(approval.id)) return false;
+    if (!justMoved(approval)) return true;
+    setNotices((prev) => ({
+      ...prev,
+      [approval.id]: { type: "changed", text: "The list just moved. Check this request and tap again." },
+    }));
+    return false;
+  };
 
   const sendDecision = async (approval: Approval, decision: "approve" | "reject") => {
     if (inFlightRef.current.has(approval.id)) return;
@@ -153,7 +184,7 @@ export function ApprovalsScreen({
   }, [confirmApproval]);
 
   const handleApproveClick = async (approval: Approval) => {
-    if (inFlightRef.current.has(approval.id) || justMoved(approval)) return;
+    if (!canDecide(approval)) return;
     if (approval.risk === "high") {
       if (canUseNativeConfirm()) {
         inFlightRef.current.add(approval.id);
@@ -178,7 +209,7 @@ export function ApprovalsScreen({
   };
 
   const handleRejectClick = async (approval: Approval) => {
-    if (inFlightRef.current.has(approval.id) || justMoved(approval)) return;
+    if (!canDecide(approval)) return;
     await sendDecision(approval, "reject");
   };
 
@@ -201,24 +232,7 @@ export function ApprovalsScreen({
             <p className="feedback-error">{shown.error}</p>
           ) : null}
           <div className="feedback-actions">
-            {shown.result?.taskId ? (
-              <button
-                type="button"
-                className="btn-link"
-                onClick={() => onOpenTask(shown.result!.taskId!)}
-              >
-                Open task
-              </button>
-            ) : null}
-            {shown.result?.runId ? (
-              <button
-                type="button"
-                className="btn-link"
-                onClick={() => onOpenRun(shown.result!.runId!)}
-              >
-                Open team run
-              </button>
-            ) : null}
+            <ResultLinks result={shown.result} onOpenTask={onOpenTask} onOpenRun={onOpenRun} onOpenSession={onOpenSession} />
             <button
               type="button"
               className="btn-ghost"
@@ -343,26 +357,9 @@ export function ApprovalsScreen({
                   <span>{formatShortTime(item.decidedAt ?? item.createdAt)}</span>
                 </div>
                 {item.error ? <p className="text-danger wrap-anywhere">{item.error}</p> : null}
-                {item.result?.taskId || item.result?.runId ? (
+                {item.result?.taskId || item.result?.runId || item.result?.sessionId ? (
                   <div className="history-links">
-                    {item.result.taskId ? (
-                      <button
-                        type="button"
-                        className="btn-link"
-                        onClick={() => onOpenTask(item.result!.taskId!)}
-                      >
-                        Open task
-                      </button>
-                    ) : null}
-                    {item.result.runId ? (
-                      <button
-                        type="button"
-                        className="btn-link"
-                        onClick={() => onOpenRun(item.result!.runId!)}
-                      >
-                        Open team run
-                      </button>
-                    ) : null}
+                    <ResultLinks result={item.result} onOpenTask={onOpenTask} onOpenRun={onOpenRun} onOpenSession={onOpenSession} />
                   </div>
                 ) : null}
               </li>

@@ -113,7 +113,11 @@ class SessionTerminal {
     this.screen = new Terminal({ cols, rows, scrollback: SCROLLBACK_LINES, allowProposedApi: true });
     this.serializer = new SerializeAddon();
     this.screen.loadAddon(this.serializer);
-    if (restore) this.screen.write(restore);
+    if (restore) {
+      this.screen.write(restore, () => {
+        this.ownStart = this.screen.registerMarker(0);
+      });
+    }
     if (!command) return;
     this.screen.parser.registerOscHandler(7501, (body) => {
       const status = parseProgramStatus(body);
@@ -226,11 +230,11 @@ class SessionTerminal {
     });
   }
 
-  async text(maxLines = 200) {
+  async text(maxLines = 200, { own = false } = {}) {
     await this.flush();
     const buffer = this.screen.buffer.active;
     const lines = [];
-    for (let i = 0; i < buffer.length; i++) {
+    for (let i = own && this.ownStart ? Math.max(this.ownStart.line, 0) : 0; i < buffer.length; i++) {
       const line = buffer.getLine(i);
       if (!line) continue;
       const value = line.translateToString(true);
@@ -245,7 +249,7 @@ class SessionTerminal {
     const flat = (text) => text.replace(/[\s│|]+/g, ' ').trim();
     const own = flat(cleanTyped(typed));
     const isOwn = (line) => own && own.includes(flat(line.replace(CURSOR_LINE, '')));
-    const lines = (await this.text(this.rows)).split('\n').filter((line) => line.trim()).slice(-CHOICE_LINES);
+    const lines = (await this.text(this.rows, { own: true })).split('\n').filter((line) => line.trim()).slice(-CHOICE_LINES);
     if (!lines.length) return false;
     const cursor = lines.findLastIndex((line) => CURSOR_LINE.test(line));
     const below = lines.slice(Math.max(cursor, 0)).filter((line) => !isOwn(line));

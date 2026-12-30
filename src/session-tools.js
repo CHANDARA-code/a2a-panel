@@ -1,4 +1,5 @@
 const client = require('./session-client');
+const { AUTONOMY, EFFORTS, labelOf } = require('./session-modes');
 
 const STATE_WORDS = { starting: 'starting', working: 'working', blocked: 'waiting for the user', idle: 'idle', done: 'finished', error: 'failed', stopped: 'stopped' };
 const DEFAULT_WAIT_SECONDS = 600;
@@ -66,7 +67,8 @@ const TOOLS = [
         account: { type: 'string', description: 'Optional account id (see a2a_list_accounts).' },
         workspace: { type: 'string', description: 'Full path of the folder. Default: your own folder.' },
         goal: { type: 'string', description: 'One line that tells the others what this session is for.' },
-        autonomy: { type: 'string', enum: ['plan', 'ask', 'auto'], description: 'plan: read only. ask (default): asks the user before it acts. auto: acts without asking.' },
+        autonomy: { type: 'string', enum: AUTONOMY, description: 'plan: read only. ask (default): asks the user before it acts. edits: changes files without asking. guarded: Claude Code or Antigravity decide which low-risk steps need no question. auto: acts without asking.' },
+        effort: { type: 'string', enum: EFFORTS, description: 'Optional reasoning effort. Default: what is set in the tool.' },
         model: { type: 'string', description: 'Optional model.' }
       },
       required: ['name', 'agent'],
@@ -100,6 +102,7 @@ function describe(info) {
     `  ${info.kind}${info.account ? ` on account ${info.account}` : ''}, ${STATE_WORDS[info.state] || info.state}${info.estimated ? ' (estimated)' : ''}${info.message ? `: ${info.message}` : ''}`,
     `  folder: ${info.workspace}${info.host ? ` on ${info.host}` : ''}`
   ];
+  if (info.kind !== 'shell' && info.autonomy) parts.push(`  mode: ${labelOf(info.kind, info.autonomy)}${info.effort ? `, effort ${info.effort}` : ''}`);
   if (info.goal) parts.push(`  goal: ${info.goal}`);
   if (info.queued) parts.push(`  tasks waiting: ${info.queued}`);
   if (!info.allowAgentInput) parts.push('  does not accept tasks from other sessions');
@@ -158,7 +161,7 @@ async function run(name, args = {}) {
   }
   if (name === 'a2a_session_start') {
     const { session: created } = await client.request('create', {
-      kind: args.agent, name: args.name, account: args.account, workspace: args.workspace || (self() ? '' : process.cwd()), goal: args.goal, autonomy: args.autonomy, model: args.model, from: self(), source: 'session'
+      kind: args.agent, name: args.name, account: args.account, workspace: args.workspace || (self() ? '' : process.cwd()), goal: args.goal, autonomy: args.autonomy, effort: args.effort, model: args.model, from: self(), source: 'session'
     });
     return `Started.\n${describe(created)}\nSend it work with a2a_session_send.`;
   }

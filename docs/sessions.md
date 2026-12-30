@@ -19,13 +19,19 @@ a2a-panel session open api          # use it here; Ctrl-] leaves it running
 a2a-panel session list
 ```
 
-**When the agent wants to act** decides how much it may do alone:
+**Mode** decides how much the agent may do alone:
 
-| Choice | Claude Code | Codex | Antigravity |
+| Word for `--autonomy` | Claude Code | Codex | Antigravity |
 |---|---|---|---|
-| Ask me first (default) | Asks before edits and commands | Edits the folder in its sandbox, asks for the rest | Edits files without asking. Whether it asks before a command depends on the permissions in its own settings |
-| Plan only | Plan mode | Read-only sandbox | Plan mode |
-| Do it without asking | No questions | No questions, no sandbox | No questions |
+| `ask` (default) | Manual: asks before edits and most commands | Edits the folder in its sandbox, asks for the rest | Starts like `edits`, because it cannot start in its manual mode |
+| `edits` | Accept edits: edits project files without asking | – | Edits files without asking. Whether it asks before a command depends on the permissions in its own settings |
+| `plan` | Plan mode | Read-only sandbox | Plan mode |
+| `guarded` | Auto: runs what it judges lower-risk, blocks the rest | – | Auto: edits and safe commands without asking |
+| `auto` | Everything without asking | Everything without asking, no sandbox | Everything without asking |
+
+**Effort** (`low`, `medium`, `high`, `xhigh`, `max`; Codex up to `xhigh`) applies to this session only.
+
+Change both later with `a2a-panel session mode api plan` or `a2a-panel session mode api --effort high`, or on your phone. Claude Code and Antigravity change the mode at once. A new effort, and any change in Codex, starts the agent again with the same conversation. Changes you make with Shift+Tab in the terminal are noticed.
 
 The rules in the agent's own settings always apply too. If you allowed every command there, it does not ask here either.
 
@@ -81,7 +87,7 @@ Press **SSH computers** in the panel and add a name and an SSH address: `user@ho
 
 ## From your phone
 
-See [Telegram remote control](telegram.md#terminal-sessions).
+With the bot: [Telegram remote control](telegram.md#terminal-sessions). With the control page, which can also go on with your own conversations from a terminal or VS Code: [Telegram mini app](mini-app.md#sessions-and-your-own-conversations).
 
 ## Limits and files
 

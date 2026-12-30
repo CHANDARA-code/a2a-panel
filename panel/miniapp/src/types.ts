@@ -1,3 +1,4 @@
+import type { SessionAutonomy, SessionEffort } from "../../src/agentModes";
 import type { LimitSource } from "../../src/limits";
 
 export interface ServerInfo {
@@ -76,10 +77,47 @@ export type SessionState =
 export interface Session {
   id: string;
   name: string;
-  kind: "shell" | "claude" | "codex" | "agy";
+  kind: SessionKind;
   host: string | null;
   state: SessionState;
+  resumable: boolean;
+  autonomy: Autonomy | null;
+  effort: Effort | null;
   message: string | null;
+  folder: string | null;
+}
+
+export type AgentTool = "claude" | "codex" | "agy";
+export type SessionKind = "shell" | AgentTool;
+export type Autonomy = SessionAutonomy;
+export type Effort = SessionEffort;
+
+export interface Conversation {
+  tool: AgentTool;
+  id: string;
+  account: string;
+  title: string;
+  toolName: string;
+  folder: string;
+  folderName: string;
+  updatedAt: string;
+  openIn: string | null;
+  working: boolean;
+  movable: boolean;
+  autonomy: Autonomy | null;
+  effort: Effort | null;
+}
+
+export interface ConversationListResponse {
+  revision: string;
+  conversations: Conversation[];
+}
+
+export interface ConversationResponse {
+  revision: string;
+  conversation: Conversation;
+  note: string | null;
+  text: string;
 }
 
 export type ApprovalKind =
@@ -89,7 +127,21 @@ export type ApprovalKind =
   | "cancel-task"
   | "cancel-run"
   | "session-send"
+  | "session-start"
+  | "session-continue"
+  | "session-mode"
+  | "session-keys"
+  | "conversation-remove"
+  | SessionActionKind
   | "agent-question";
+
+export type SessionActionKind =
+  | "session-interrupt"
+  | "session-stop"
+  | "session-resume"
+  | "session-remove";
+
+export type SessionKey = "up" | "down" | "left" | "right" | "tab" | "space" | "enter" | "escape";
 
 export type ApprovalState =
   | "pending"
@@ -119,7 +171,7 @@ export interface Approval {
   expiresAt: string;
   decidedBy: string | null;
   decidedAt: string | null;
-  result: { taskId?: string; runId?: string } | null;
+  result: { taskId?: string; runId?: string; sessionId?: string } | null;
   error: string | null;
   fingerprint: string;
 }
@@ -192,12 +244,37 @@ export interface SessionSendParams {
   text: string;
 }
 
+export interface SessionStartParams {
+  kind: SessionKind;
+  workspace: string;
+  name?: string;
+  account?: string;
+  autonomy?: Autonomy;
+  effort?: Effort;
+  prompt?: string;
+}
+
+export interface SessionContinueParams {
+  tool: AgentTool;
+  conversationId: string;
+  copy?: boolean;
+  autonomy?: Autonomy;
+  effort?: Effort;
+  prompt?: string;
+}
+
 export type RequestPayload =
   | { kind: "start-task"; params: StartTaskParams }
   | { kind: "start-team"; params: StartTeamParams }
   | { kind: "cancel-task"; params: CancelTaskParams }
   | { kind: "cancel-run"; params: CancelRunParams }
-  | { kind: "session-send"; params: SessionSendParams };
+  | { kind: "session-send"; params: SessionSendParams }
+  | { kind: "session-start"; params: SessionStartParams }
+  | { kind: "session-continue"; params: SessionContinueParams }
+  | { kind: "session-mode"; params: { sessionId: string; autonomy?: Autonomy; effort?: Effort | null } }
+  | { kind: "session-keys"; params: { sessionId: string; keys: SessionKey[] } }
+  | { kind: "conversation-remove"; params: { tool: AgentTool; conversationId: string } }
+  | { kind: SessionActionKind; params: { sessionId: string } };
 
 export interface TaskDetailResponse {
   revision: string;
@@ -217,4 +294,6 @@ export type TabId = "overview" | "approvals" | "new" | "sessions" | "usage";
 export type DetailView =
   | { type: "task"; id: string }
   | { type: "run"; id: string }
-  | { type: "session"; id: string };
+  | { type: "session"; id: string }
+  | { type: "conversation"; tool: AgentTool; id: string }
+  | { type: "new-session" };

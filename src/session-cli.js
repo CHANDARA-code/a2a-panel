@@ -6,11 +6,15 @@ a2a-panel session: terminals that keep running, for you and your agents
   session list                          Show all sessions
   session new <shell|claude|codex|agy> <name> [options]
       --folder <path>  --account <id>  --computer <name>  --goal "<text>"
-      --autonomy <ask|plan|auto>  --model <model>  --prompt "<first message>"
+      --autonomy <mode>  --effort <low|medium|high|xhigh|max>
+      --model <model>  --prompt "<first message>"
+      Modes: ask, edits, plan, guarded (runs low-risk steps by itself), auto (everything without asking)
   session open <name>                   Use a session in this terminal (Ctrl-] leaves it running)
   session send <name> "<text>"          Type a message; inside a session it is handed over as a task
       --no-wait                         Do not wait for the answer (inside a session)
   session read <name> [--lines N]       Show the latest answer and the end of the screen
+  session mode <name> [<mode>] [--effort <effort>]
+                                        Show or change what the agent may do
   session stop <name>                   Stop a session
   session resume <name>                 Continue a stopped session
   session delete <name>                 Delete a stopped session
@@ -96,7 +100,7 @@ async function command(name, args) {
   if (name === 'new') {
     const { session } = await client.request('create', {
       kind: needed(words[0], 'a type: shell, claude, codex or agy'), name: words[1], workspace: options.folder || (options.computer ? '~' : process.cwd()), account: options.account, host: options.computer,
-      goal: options.goal, autonomy: options.autonomy, model: options.model, prompt: options.prompt, from: inside, source: inside ? 'session' : 'cli'
+      goal: options.goal, autonomy: options.autonomy, effort: options.effort, model: options.model, prompt: options.prompt, from: inside, source: inside ? 'session' : 'cli'
     });
     return `Started.\n${tools.describe(session)}\n\nOpen it here with: a2a-panel session open "${session.name}"`;
   }
@@ -110,6 +114,11 @@ async function command(name, args) {
   }
   if (name === 'read') return tools.run('a2a_session_read', { session: needed(words[0], 'the name of a session'), lines: options.lines });
   if (name === 'notes') return tools.run('a2a_session_note', words[0] === 'add' ? { text: needed(words.slice(1).join(' '), 'the text of the note') } : {});
+  if (name === 'mode') {
+    const id = await idOf(words[0]);
+    if (words[1] || options.effort) await client.request('mode', { id, autonomy: words[1], effort: options.effort, source: inside ? 'session' : 'cli' });
+    return tools.describe((await client.request('read', { id, lines: 1 })).session);
+  }
   if (name === 'stop' || name === 'resume') {
     const { session } = await client.request(name, { id: await idOf(words[0]), source: 'cli' });
     return `${name === 'stop' ? 'Stopped' : 'Resumed'} "${session.name}".`;
