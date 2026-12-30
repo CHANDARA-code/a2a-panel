@@ -763,7 +763,7 @@ test('team from template, preset default, account creation with next step, budge
     const presetsText = (await mcp.callTool('a2a_config_read', { area: 'presets' })).text;
     assert.match(presetsText, /my-style \(default\)/);
     const accountsText = (await mcp.callTool('a2a_config_read', { area: 'accounts' })).text;
-    assert.match(accountsText, /claude-2 \("Work Claude"\).*500000 tokens\/day/);
+    assert.match(accountsText, /claude-2 \("Work Claude"\).*500,000 tokens a day, then stop/);
     assert.ok(!accountsText.includes(sb.accountsDir));
 
     const updateRes = await mcp.callTool('a2a_config_change', {
@@ -832,7 +832,7 @@ test('a limit that stops an account is only loosened after approval, making it s
       const call = mcp.startToolCall('a2a_config_change', change(looser));
       const card = await waitFor(async () => (await sb.pendingApprovals())[0]);
       assert.strictEqual(card.onlyInPanel, true);
-      assert.match(card.facts[0].value, /^400000 tokens\/day \(stop\) → /);
+      assert.match(card.facts[0].value, /^400,000 tokens a day, then stop → /);
       await sb.decideApproval(card, 'reject');
       assert.match((await call.promise).text, /^REJECTED/);
       assert.deepStrictEqual(await budgetNow(), day(400000, true));

@@ -12,6 +12,7 @@ const telegram = require('./telegram');
 const miniapp = require('./miniapp');
 const { getAgentCard } = require('./dispatcher');
 const { processExists } = require('./platform');
+const { formatBudget } = require('./config-tools');
 const { hideSecrets, HIDDEN } = require('./secret-filter');
 const { audit } = require('./session-audit');
 
@@ -122,11 +123,6 @@ function formatSettingValue(def, value) {
   if (def.type === 'bool') return value ? 'on' : 'off';
   if (value === '' || value === null || value === undefined) return '(empty)';
   return def.unit ? `${value} ${def.unit}` : String(value);
-}
-
-function formatBudget(budget) {
-  if (!budget) return 'none';
-  return `${budget.tokens} tokens/${budget.period}${budget.stop ? ' (stop)' : ' (warn)'}`;
 }
 
 function loosensLimit(before, after) {

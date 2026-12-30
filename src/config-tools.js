@@ -224,7 +224,7 @@ function formatRange(setting) {
 
 function formatBudget(budget) {
   if (!budget) return 'none';
-  return `${budget.tokens} tokens/${budget.period} (${budget.stop ? 'stop at limit' : 'warn only'})`;
+  return `${budget.tokens.toLocaleString('en-US')} tokens a ${budget.period}, then ${budget.stop ? 'stop' : 'only warn'}`;
 }
 
 function formatOverview(config) {
@@ -483,4 +483,4 @@ async function run(name, args = {}, helpers = {}) {
   throw new Error(`Unknown config tool: ${name}`);
 }
 
-module.exports = { TOOLS, handles, run, formatRead, formatApprovalOutcome };
+module.exports = { TOOLS, handles, run, formatBudget, formatRead, formatApprovalOutcome };
