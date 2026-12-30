@@ -329,7 +329,7 @@ describe("ApprovalsScreen", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Approve" }));
     await waitFor(() => {
-      expect(screen.getByText("This request was already decided.")).toBeInTheDocument();
+      expect(screen.getByText("Already decided. Rejected: Run engineer agent")).toBeInTheDocument();
     });
 
     fireEvent.click(screen.getByRole("button", { name: "Approve" }));

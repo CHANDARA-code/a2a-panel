@@ -316,11 +316,18 @@ test('at most 50 requests wait, and the history stays bounded', async () => {
   await assert.rejects(approvals.create({ kind: 'agent-question', params: { title: 'One more' }, source: 'agent', requestedBy: 'x' }), refusedWith('too-many', 429));
   approvals.withdraw(() => true, 'test over');
   assert.strictEqual(approvals.list().pending.length, 0);
-  for (let round = 0; round < 4; round++) {
+  const { approval: patient } = await approvals.create({ kind: 'agent-question', params: { title: 'Waits the longest' }, source: 'agent', requestedBy: 'x' });
+  for (let round = 0; round < 5; round++) {
     for (let i = 0; i < 45; i++) await approvals.create({ kind: 'agent-question', params: { title: `Old ${round} ${i}` }, source: 'agent', requestedBy: 'x' });
-    approvals.withdraw(() => true, 'test over');
+    approvals.withdraw(({ id }) => id !== patient.id, 'test over');
   }
+  assert.strictEqual(saved().length, 201);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await decide(patient, 'approve');
   assert.strictEqual(saved().length, 200);
+  const titles = approvals.list().history.map(({ title }) => title);
+  assert.ok(titles.includes('Waits the longest'));
+  assert.ok(titles.indexOf('Waits the longest') < titles.findIndex((title) => title.startsWith('Old')), 'the newest decision comes first');
 });
 
 test('after a restart nothing runs twice: interrupted work is marked, waiting requests stay', () => {

@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import type { MiniAppApi } from "../api/calls";
 import { ApiError } from "../api/resilience";
 import { useServerNow } from "../state/serverClock";
-import type { Approval, Task, TaskDetail } from "../types";
+import { useWatched } from "../state/useWatched";
+import type { Approval, Task, TaskDetailResponse } from "../types";
 import { formatDuration, statusLabel } from "./format";
+import { LiveText } from "./LiveText";
 
 export interface TaskDetailScreenProps {
   taskId: string;
@@ -14,6 +16,7 @@ export interface TaskDetailScreenProps {
 }
 
 const PROMPT_COLLAPSE_LIMIT = 240;
+const isRunning = ({ task }: TaskDetailResponse) => task.status === "running";
 
 export function TaskDetailScreen({
   taskId,
@@ -22,40 +25,20 @@ export function TaskDetailScreen({
   onBack,
   onApprovalCreated,
 }: TaskDetailScreenProps) {
-  const [detail, setDetail] = useState<TaskDetail | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [promptExpanded, setPromptExpanded] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [stopError, setStopError] = useState<string | null>(null);
 
-  const summaryKey = summary
-    ? `${summary.status}|${summary.finishedAt ?? ""}|${summary.preview}|${summary.error ?? ""}|${summary.cancellable}`
-    : "";
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setLoading((prev) => (detail === null ? true : prev));
-    setError(null);
-
-    api
-      .fetchTaskDetail(taskId, controller.signal)
-      .then((nextDetail) => {
-        if (!controller.signal.aborted) {
-          setDetail(nextDetail);
-          setLoading(false);
-        }
-      })
-      .catch((err: unknown) => {
-        if (controller.signal.aborted) return;
-        setLoading(false);
-        setError(err instanceof ApiError ? err.message : "Could not load task details.");
-      });
-
-    return () => {
-      controller.abort();
-    };
-  }, [api, taskId, summaryKey]);
+  const load = useCallback(
+    (after: string | undefined, signal: AbortSignal) => api.fetchTaskDetail(taskId, after, signal),
+    [api, taskId],
+  );
+  const { value, error, loading } = useWatched<TaskDetailResponse>({
+    load,
+    keepWatching: isRunning,
+    refreshKey: summary?.status,
+  });
+  const detail = value?.task ?? null;
 
   const currentStatus = detail?.status ?? summary?.status ?? "running";
 
@@ -98,7 +81,7 @@ export function TaskDetailScreen({
       {loading && !detail ? <p className="hint-text">Loading task...</p> : null}
       {error ? (
         <div className="banner banner-error" role="alert">
-          {error}
+          {error.message}
         </div>
       ) : null}
 
@@ -162,9 +145,7 @@ export function TaskDetailScreen({
       {detail ? (
         <section className="card">
           <h2 className="section-title">Log</h2>
-          <pre className="mono-box" aria-label="Task log">
-            {detail.log || "No log output yet."}
-          </pre>
+          <LiveText label="Task log" text={detail.log || "No log output yet."} />
         </section>
       ) : null}
 

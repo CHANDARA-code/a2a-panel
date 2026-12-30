@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createMiniAppApi, type MiniAppApi } from "./api/calls";
 import { MiniAppApiClient } from "./api/client";
 import { ApprovalsScreen } from "./components/ApprovalsScreen";
@@ -10,6 +10,7 @@ import { SessionsScreen } from "./components/SessionsScreen";
 import { TabBar } from "./components/TabBar";
 import { TaskDetailScreen } from "./components/TaskDetailScreen";
 import { UsageScreen } from "./components/UsageScreen";
+import { KeptValues, KeptValuesContext } from "./state/keptValues";
 import { useLiveState } from "./state/useLiveState";
 import { useSession } from "./state/useSession";
 import {
@@ -24,14 +25,14 @@ export interface AppProps {
   client?: MiniAppApiClient;
   api?: MiniAppApi;
   readInitData?: () => string;
-  minNoChangeDelayMs?: number;
+  minPauseMs?: number;
 }
 
 export default function App({
   client: providedClient,
   api: providedApi,
   readInitData = getInitData,
-  minNoChangeDelayMs,
+  minPauseMs,
 }: AppProps = {}) {
   const client = useMemo(
     () => providedClient ?? new MiniAppApiClient({ getInitData: readInitData }),
@@ -42,12 +43,14 @@ export default function App({
   const session = useSession(client, api, readInitData);
   const live = useLiveState(client, api, {
     enabled: session.phase === "ready",
-    minNoChangeDelayMs,
+    minPauseMs,
   });
 
   const [tab, setTab] = useState<TabId>("overview");
   const [detail, setDetail] = useState<DetailView | null>(null);
-  const [hasUnsentText, setHasUnsentText] = useState(false);
+  const [kept] = useState(() => new KeptValues());
+  const hasUnsentText = useSyncExternalStore(kept.subscribe, kept.hasUnsentText);
+  const listPositionRef = useRef(0);
 
   useEffect(() => {
     return initTelegramApp();
@@ -62,7 +65,12 @@ export default function App({
   }, [detail, handleBack]);
 
   useLayoutEffect(() => {
-    document.documentElement.scrollTop = 0;
+    if (detail) {
+      document.documentElement.scrollTop = 0;
+      return;
+    }
+    document.documentElement.scrollTop = listPositionRef.current;
+    listPositionRef.current = 0;
   }, [detail, tab]);
 
   useEffect(() => {
@@ -73,23 +81,24 @@ export default function App({
   const handleApprovalCreated = useCallback(
     (approval: Approval) => {
       live.upsertApproval(approval);
+      listPositionRef.current = 0;
       setDetail(null);
       setTab("approvals");
     },
     [live],
   );
 
-  const handleOpenTask = useCallback((taskId: string) => {
-    setDetail({ type: "task", id: taskId });
+  const openDetail = useCallback((view: DetailView) => {
+    listPositionRef.current = document.documentElement.scrollTop;
+    setDetail(view);
   }, []);
 
-  const handleOpenRun = useCallback((runId: string) => {
-    setDetail({ type: "run", id: runId });
-  }, []);
-
-  const handleOpenSession = useCallback((sessionId: string) => {
-    setDetail({ type: "session", id: sessionId });
-  }, []);
+  const handleOpenTask = useCallback((id: string) => openDetail({ type: "task", id }), [openDetail]);
+  const handleOpenRun = useCallback((id: string) => openDetail({ type: "run", id }), [openDetail]);
+  const handleOpenSession = useCallback(
+    (id: string) => openDetail({ type: "session", id }),
+    [openDetail],
+  );
 
   if (session.phase === "outside-telegram") {
     return (
@@ -155,98 +164,98 @@ export default function App({
     : 0;
 
   return (
-    <div className="app-shell">
-      <header className="top-bar">
-        <span className="brand-title">A2A Panel</span>
-        <span
-          className={`conn-indicator conn-${live.connection}`}
-          role="status"
-          aria-live="polite"
-        >
-          <span className="conn-dot" aria-hidden="true" />
-          {live.connection}
-        </span>
-      </header>
+    <KeptValuesContext.Provider value={kept}>
+      <div className="app-shell">
+        <header className="top-bar">
+          <span className="brand-title">A2A Panel</span>
+          <span
+            className={`conn-indicator conn-${live.connection}`}
+            role="status"
+            aria-live="polite"
+          >
+            <span className="conn-dot" aria-hidden="true" />
+            {live.connection}
+          </span>
+        </header>
 
-      {live.breakerOpen ? (
-        <div className="breaker-banner" role="alert" aria-live="polite">
-          <span>No connection to your computer. Trying again in {live.retryInSeconds} s.</span>
-          <button type="button" className="btn-secondary breaker-btn" onClick={live.tryNow}>
-            Try now
-          </button>
-        </div>
-      ) : null}
+        {live.breakerOpen ? (
+          <div className="breaker-banner" role="alert" aria-live="polite">
+            <span>No connection to your computer. Trying again in {live.retryInSeconds} s.</span>
+            <button type="button" className="btn-secondary breaker-btn" onClick={live.tryNow}>
+              Try now
+            </button>
+          </div>
+        ) : null}
 
-      <main className="app-main">
-        {!state ? (
-          <section className="card empty-state" aria-live="polite">
-            <p className="hint-text">Loading current state...</p>
-          </section>
-        ) : detail?.type === "task" ? (
-          <TaskDetailScreen
-            taskId={detail.id}
-            summary={state.tasks.find((t) => t.id === detail.id)}
-            api={api}
-            onBack={handleBack}
-            onApprovalCreated={handleApprovalCreated}
-          />
-        ) : detail?.type === "run" ? (
-          <RunDetailScreen
-            run={state.runs.find((r) => r.id === detail.id)}
-            api={api}
-            onBack={handleBack}
-            onApprovalCreated={handleApprovalCreated}
-          />
-        ) : detail?.type === "session" ? (
-          <SessionDetailScreen
-            sessionId={detail.id}
-            summary={state.sessions.find((s) => s.id === detail.id)}
-            permissions={state.permissions}
-            api={api}
-            onBack={handleBack}
-            onApprovalCreated={handleApprovalCreated}
-            onStateRefresh={live.forceRefresh}
-            onDirtyChange={setHasUnsentText}
-          />
-        ) : tab === "overview" ? (
-          <OverviewScreen
-            server={state.server}
-            tasks={state.tasks}
-            runs={state.runs}
-            onOpenTask={handleOpenTask}
-            onOpenRun={handleOpenRun}
-          />
-        ) : tab === "approvals" ? (
-          <ApprovalsScreen
-            approvals={state.approvals}
-            api={api}
-            onApprovalUpdated={live.upsertApproval}
-            onOpenTask={handleOpenTask}
-            onOpenRun={handleOpenRun}
-          />
-        ) : tab === "new" ? (
-          <NewScreen
-            permissions={state.permissions}
-            api={api}
-            onApprovalCreated={handleApprovalCreated}
-            onDirtyChange={setHasUnsentText}
-          />
-        ) : tab === "sessions" ? (
-          <SessionsScreen
-            permissions={state.permissions}
-            sessions={state.sessions}
-            api={api}
-            onOpenSession={handleOpenSession}
-            onStateRefresh={live.forceRefresh}
-          />
-        ) : (
-          <UsageScreen api={api} usageStamp={state.usageStamp} />
-        )}
-      </main>
+        <main className="app-main">
+          {!state ? (
+            <section className="card empty-state" aria-live="polite">
+              <p className="hint-text">Loading current state...</p>
+            </section>
+          ) : detail?.type === "task" ? (
+            <TaskDetailScreen
+              taskId={detail.id}
+              summary={state.tasks.find((t) => t.id === detail.id)}
+              api={api}
+              onBack={handleBack}
+              onApprovalCreated={handleApprovalCreated}
+            />
+          ) : detail?.type === "run" ? (
+            <RunDetailScreen
+              run={state.runs.find((r) => r.id === detail.id)}
+              api={api}
+              onBack={handleBack}
+              onApprovalCreated={handleApprovalCreated}
+            />
+          ) : detail?.type === "session" ? (
+            <SessionDetailScreen
+              sessionId={detail.id}
+              summary={state.sessions.find((s) => s.id === detail.id)}
+              permissions={state.permissions}
+              api={api}
+              onBack={handleBack}
+              onApprovalCreated={handleApprovalCreated}
+              onStateRefresh={live.forceRefresh}
+            />
+          ) : tab === "overview" ? (
+            <OverviewScreen
+              server={state.server}
+              tasks={state.tasks}
+              runs={state.runs}
+              onOpenTask={handleOpenTask}
+              onOpenRun={handleOpenRun}
+            />
+          ) : tab === "approvals" ? (
+            <ApprovalsScreen
+              approvals={state.approvals}
+              api={api}
+              onApprovalUpdated={live.upsertApproval}
+              onOpenTask={handleOpenTask}
+              onOpenRun={handleOpenRun}
+            />
+          ) : tab === "new" ? (
+            <NewScreen
+              permissions={state.permissions}
+              api={api}
+              onApprovalCreated={handleApprovalCreated}
+            />
+          ) : tab === "sessions" ? (
+            <SessionsScreen
+              permissions={state.permissions}
+              sessions={state.sessions}
+              api={api}
+              onOpenSession={handleOpenSession}
+              onStateRefresh={live.forceRefresh}
+            />
+          ) : (
+            <UsageScreen api={api} usageStamp={state.usageStamp} />
+          )}
+        </main>
 
-      {detail === null ? (
-        <TabBar active={tab} pendingCount={pendingCount} onSelect={setTab} />
-      ) : null}
-    </div>
+        {detail === null ? (
+          <TabBar active={tab} pendingCount={pendingCount} onSelect={setTab} />
+        ) : null}
+      </div>
+    </KeptValuesContext.Provider>
   );
 }

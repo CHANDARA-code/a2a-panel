@@ -74,7 +74,6 @@ describe("NewScreen", () => {
         }}
         api={api}
         onApprovalCreated={vi.fn()}
-        onDirtyChange={vi.fn()}
       />,
     );
 
@@ -86,14 +85,12 @@ describe("NewScreen", () => {
   it("creates start-task and start-team requests without starting directly, and sends leader messages", async () => {
     const api = makeMockApi();
     const onApprovalCreated = vi.fn();
-    const onDirtyChange = vi.fn();
 
     render(
       <NewScreen
         permissions={{ startWork: true, startWorkReason: null, terminals: "unlocked" }}
         api={api}
         onApprovalCreated={onApprovalCreated}
-        onDirtyChange={onDirtyChange}
       />,
     );
 
@@ -109,7 +106,6 @@ describe("NewScreen", () => {
       target: { value: "Check build output" },
     });
 
-    expect(onDirtyChange).toHaveBeenCalledWith(true);
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 
     await waitFor(() => {
@@ -144,7 +140,7 @@ describe("NewScreen", () => {
     fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Please pause soon" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     await waitFor(() => {
-      expect(api.sendMessage).toHaveBeenCalledWith("Please pause soon");
+      expect(api.sendMessage).toHaveBeenCalledWith("Please pause soon", expect.any(String));
       expect(screen.getByText("Message sent to your team leader.")).toBeInTheDocument();
     });
   });
@@ -162,7 +158,6 @@ describe("NewScreen", () => {
           permissions={{ startWork: true, startWorkReason: null, terminals: "off" }}
           api={makeMockApi()}
           onApprovalCreated={vi.fn()}
-          onDirtyChange={vi.fn()}
         />,
       );
       fireEvent.change(await screen.findByLabelText("Message"), { target: { value: "Check the footer" } });
@@ -253,7 +248,7 @@ describe("Overview, TaskDetail, and RunDetail screens", () => {
     expect(onOpenRun).toHaveBeenCalledWith("r-act");
   });
 
-  it("loads TaskDetail, collapses long prompt, refreshes on summary change, and requests cancel-task", async () => {
+  it("loads TaskDetail, collapses long prompt, loads again when the status changes, and requests cancel-task", async () => {
     const longPrompt = "A".repeat(300);
     const detail: TaskDetail = {
       id: "t-1",
@@ -271,7 +266,7 @@ describe("Overview, TaskDetail, and RunDetail screens", () => {
       log: "line 1\nline 2",
     };
 
-    const fetchTaskDetail = vi.fn().mockResolvedValue(detail);
+    const fetchTaskDetail = vi.fn().mockResolvedValueOnce({ revision: "r1", task: detail }).mockResolvedValue({ revision: "r2", task: { ...detail, status: "completed", log: "line 3" } });
     const createRequest = vi.fn().mockResolvedValue({ ...sampleApproval, kind: "cancel-task" });
     const api = makeMockApi({ fetchTaskDetail, createRequest });
     const onApprovalCreated = vi.fn();
@@ -377,7 +372,6 @@ describe("Overview, TaskDetail, and RunDetail screens", () => {
         permissions={{ startWork: true, startWorkReason: null, terminals: "off" }}
         api={api}
         onApprovalCreated={vi.fn()}
-        onDirtyChange={vi.fn()}
       />,
     );
     await waitFor(() => {
@@ -406,7 +400,6 @@ describe("Overview, TaskDetail, and RunDetail screens", () => {
         permissions={{ startWork: true, startWorkReason: null, terminals: "off" }}
         api={failApi}
         onApprovalCreated={vi.fn()}
-        onDirtyChange={vi.fn()}
       />,
     );
     await waitFor(() => {

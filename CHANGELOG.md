@@ -29,6 +29,7 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 ### Fixed
 
 - Old plan limits no longer look current. The Usage page, `a2a-panel usage` and `a2a_account_usage` show when a limit was last checked, and mark it as out of date after its reset time.
+- Approvals: the history starts with the newest decision. Before, an old request disappeared from the list right after you decided it.
 - An account no longer stays "limited" forever. The next successful task ends it.
 - A Claude account that only got a warning about its limit is no longer shown as limited.
 - An account no longer stays "Signed in" for weeks after its sign-in ended. A Claude task that fails because the sign-in reached its time limit now marks the account as signed out.

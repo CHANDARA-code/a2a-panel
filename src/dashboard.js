@@ -1168,6 +1168,7 @@ function watcherTick() {
   const currentTasksStamp = getTasksStamp();
   const hasRunning = lastTasksList.some((t) => t.status === 'running');
   if (currentTasksStamp !== lastTasksStamp || hasRunning) {
+    if (currentTasksStamp !== lastTasksStamp) miniapp.changed('task');
     lastTasksStamp = currentTasksStamp;
     const currentTasks = listTasks();
     const prints = taskPrints(currentTasks);

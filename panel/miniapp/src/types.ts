@@ -199,7 +199,13 @@ export type RequestPayload =
   | { kind: "cancel-run"; params: CancelRunParams }
   | { kind: "session-send"; params: SessionSendParams };
 
+export interface TaskDetailResponse {
+  revision: string;
+  task: TaskDetail;
+}
+
 export interface SessionScreenResponse {
+  revision: string;
   session: Session;
   text: string;
 }

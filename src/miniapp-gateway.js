@@ -16,8 +16,12 @@ const MAX_WAITING = 32;
 const MAX_PER_SESSION = 6;
 const MINUTE_MS = 60000;
 const REQUESTS_PER_MINUTE = 120;
+const UPDATES_PER_MINUTE = 240;
 const SIGN_INS_PER_MINUTE = 10;
 const MAX_COUNTERS = 5000;
+const MAX_SENT_MESSAGES = 500;
+const CLIENT_ID_PATTERN = /^[\w-]{8,64}$/;
+const UPDATE_PATHS = /^\/api\/(?:state|tasks\/[\w-]+|sessions\/\w+\/screen)$/;
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -74,9 +78,12 @@ function createCounter(limit) {
 
 function create({ source, instance, publicHost }) {
   const countRequest = createCounter(REQUESTS_PER_MINUTE);
+  const countUpdate = createCounter(UPDATES_PER_MINUTE);
   const countSignIn = createCounter(SIGN_INS_PER_MINUTE);
   const perSession = new Map();
   const waiting = new Map();
+  const due = new Set();
+  const sentMessages = new Map();
   let inFlight = 0;
   let settleTimer = null;
   let server = null;
@@ -152,53 +159,88 @@ function create({ source, instance, publicHost }) {
     res.end(req.method === 'HEAD' ? undefined : data);
   }
 
-  function stateFor(user) {
-    const state = source.state(user);
-    const revision = crypto.createHash('sha256').update(JSON.stringify(state)).digest('hex').slice(0, 24);
-    return { revision, ...state };
+  function withRevision(body) {
+    const revision = crypto.createHash('sha256').update(JSON.stringify(body)).digest('hex').slice(0, 24);
+    return { revision, ...body };
+  }
+
+  async function check(waiter) {
+    if (waiter.over) return;
+    if (waiter.checking) {
+      waiter.again = true;
+      return;
+    }
+    waiter.checking = true;
+    try {
+      do {
+        waiter.again = false;
+        const body = withRevision(await waiter.read());
+        if (body.revision !== waiter.after) waiter.end(200, body);
+      } while (waiter.again && !waiter.over);
+    } catch (err) {
+      waiter.fail(err);
+    }
+    waiter.checking = false;
   }
 
   function answerWaiting() {
     settleTimer = null;
-    for (const waiter of [...waiting.values()]) {
-      let state;
-      try {
-        state = stateFor(waiter.user);
-      } catch (err) {
-        waiter.end(204, null);
-        continue;
-      }
-      if (state.revision !== waiter.after) waiter.end(200, state);
-    }
+    const topics = new Set(due);
+    due.clear();
+    for (const waiter of [...waiting.values()]) if (topics.has('all') || topics.has(waiter.topic)) check(waiter);
   }
 
-  function changed() {
-    if (!settleTimer && waiting.size) settleTimer = setTimeout(answerWaiting, SETTLE_MS);
+  function changed(topic = 'all') {
+    if (!waiting.size) return;
+    due.add(topic);
+    if (!settleTimer) settleTimer = setTimeout(answerWaiting, SETTLE_MS);
   }
 
-  function holdState(res, session, after) {
-    const state = stateFor(session.user);
-    if (after === null || after !== state.revision) {
-      send(res, 200, state);
-      return null;
-    }
-    if (waiting.has(session.key)) waiting.get(session.key).end(204, null);
+  async function answerWhenNew(res, session, after, { topic, read, follow }) {
+    const current = withRevision(await read());
+    if (after !== current.revision) return send(res, 200, current);
+    if (res.destroyed) return undefined;
+    const key = `${session.key}:${topic}`;
+    if (waiting.has(key)) waiting.get(key).end(204, null);
     if (waiting.size >= MAX_WAITING) throw busy();
-    return new Promise((resolve) => {
-      const waiter = {
-        user: session.user,
-        after,
-        end: (status, body) => {
-          clearTimeout(waiter.timer);
-          if (waiting.get(session.key) === waiter) waiting.delete(session.key);
-          send(res, status, body);
-          resolve();
-        }
+    return new Promise((resolve, reject) => {
+      const waiter = { topic, after, read, over: false, stop: () => {} };
+      const leave = (settle) => {
+        if (waiter.over) return;
+        waiter.over = true;
+        clearTimeout(waiter.timer);
+        if (waiting.get(key) === waiter) waiting.delete(key);
+        waiter.stop();
+        settle();
       };
+      waiter.end = (status, body) => leave(() => {
+        send(res, status, body);
+        resolve();
+      });
+      waiter.fail = (err) => leave(() => reject(err));
       waiter.timer = setTimeout(() => waiter.end(204, null), HOLD_MS);
       res.on('close', () => waiter.end(204, null));
-      waiting.set(session.key, waiter);
+      waiting.set(key, waiter);
+      if (!follow) return;
+      follow(() => {
+        clearTimeout(waiter.outputTimer);
+        waiter.outputTimer = setTimeout(() => check(waiter), SETTLE_MS);
+      }).then((stop) => {
+        if (waiter.over) return void stop();
+        waiter.stop = stop;
+        check(waiter);
+      }, waiter.fail);
     });
+  }
+
+  function sendMessage({ text, clientId }, user) {
+    if (clientId !== undefined && (typeof clientId !== 'string' || !CLIENT_ID_PATTERN.test(clientId))) throw new GatewayError('clientId must be 8 to 64 letters, digits, "-" or "_".', 400, 'invalid');
+    const key = `${user.id}:${clientId}`;
+    if (clientId && sentMessages.has(key)) return sentMessages.get(key);
+    const answer = source.message(text, user);
+    if (clientId) sentMessages.set(key, answer);
+    if (sentMessages.size > MAX_SENT_MESSAGES) sentMessages.delete(sentMessages.keys().next().value);
+    return answer;
   }
 
   async function handleApi(req, res, url, session) {
@@ -206,8 +248,9 @@ function create({ source, instance, publicHost }) {
     const { pathname } = url;
     const { user } = session;
     const context = { via: 'mini-app', userId: user.id };
+    const after = url.searchParams.get('after');
 
-    if (method === 'GET' && pathname === '/api/state') return holdState(res, session, url.searchParams.get('after'));
+    if (method === 'GET' && pathname === '/api/state') return answerWhenNew(res, session, after, { topic: 'state', read: () => source.state(user) });
     if (method === 'GET' && pathname === '/api/options') return send(res, 200, source.options());
     if (method === 'GET' && pathname === '/api/usage') return send(res, 200, source.usage());
     if (method === 'DELETE' && pathname === '/api/session') {
@@ -216,9 +259,9 @@ function create({ source, instance, publicHost }) {
     }
 
     const task = method === 'GET' && pathname.match(/^\/api\/tasks\/(a2a_[\w-]{1,64})$/);
-    if (task) return send(res, 200, { task: source.task(task[1]) });
+    if (task) return answerWhenNew(res, session, after, { topic: 'task', read: () => ({ task: source.task(task[1]) }) });
     const screen = method === 'GET' && pathname.match(/^\/api\/sessions\/(s_[a-z0-9]{6,24})\/screen$/);
-    if (screen) return send(res, 200, await source.screen(screen[1], context));
+    if (screen) return answerWhenNew(res, session, after, { topic: 'screen', read: () => source.screen(screen[1], context, { touch: after === null }), follow: (onOutput) => source.followScreen(screen[1], onOutput) });
 
     if (method === 'POST' && pathname === '/api/requests') {
       const { kind, params, clientId } = await readJson(req);
@@ -232,7 +275,7 @@ function create({ source, instance, publicHost }) {
       const body = await readJson(req);
       return send(res, 200, { approval: await approvals.decide(decision[1], { decision: body.decision, fingerprint: body.fingerprint, by: user.name, byId: user.id, via: 'mini-app' }) });
     }
-    if (method === 'POST' && pathname === '/api/messages') return send(res, 202, source.message((await readJson(req)).text, user));
+    if (method === 'POST' && pathname === '/api/messages') return send(res, 202, sendMessage(await readJson(req), user));
     if (method === 'POST' && pathname === '/api/unlock') return send(res, 200, source.unlock((await readJson(req)).code, user));
     if (method === 'POST' && pathname === '/api/lock') {
       source.lock(user);
@@ -263,7 +306,8 @@ function create({ source, instance, publicHost }) {
       countSignIn(`failed:${address}`);
       throw err;
     }
-    countRequest(session.key);
+    if (req.method === 'GET' && UPDATE_PATHS.test(pathname)) countUpdate(session.key);
+    else countRequest(session.key);
     const open = perSession.get(session.key) || 0;
     if (open >= MAX_PER_SESSION) throw busy();
     perSession.set(session.key, open + 1);

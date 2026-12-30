@@ -57,9 +57,11 @@ function load() {
   return records;
 }
 
+const closedInOrder = () => records.filter((record) => !isOpen(record)).sort((a, b) => (a.decidedAt || a.createdAt).localeCompare(b.decidedAt || b.createdAt));
+
 function save() {
   const open = records.filter(isOpen);
-  const closed = records.filter((record) => !isOpen(record)).slice(-KEPT);
+  const closed = closedInOrder().slice(-KEPT);
   records = [...closed, ...open].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   fs.mkdirSync(path.dirname(APPROVALS_FILE), { recursive: true, mode: 0o700 });
   const temp = `${APPROVALS_FILE}.${process.pid}.tmp`;
@@ -217,10 +219,9 @@ function withdraw(matches, reason) {
 
 function list({ history = 20 } = {}) {
   expireOld();
-  const newestFirst = [...load()].reverse();
   return {
-    pending: newestFirst.filter(isOpen).map(view),
-    history: newestFirst.filter((record) => !isOpen(record)).slice(0, history).map(view)
+    pending: load().filter(isOpen).reverse().map(view),
+    history: closedInOrder().reverse().slice(0, history).map(view)
   };
 }
 

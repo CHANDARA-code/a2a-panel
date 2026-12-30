@@ -2,12 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { MiniAppApi } from "../api/calls";
 import type { MiniAppApiClient } from "../api/client";
 import { ApiError, computeBackoffMs, sleepWithSignal } from "../api/resilience";
-import { subscribeActivityEvents } from "../telegram";
 import type { Approval, ConnectionStatus, State } from "../types";
+import { useAwake } from "./useAwake";
 
 export interface UseLiveStateOptions {
   enabled: boolean;
-  minNoChangeDelayMs?: number;
+  minPauseMs?: number;
 }
 
 export interface UseLiveStateResult {
@@ -26,7 +26,7 @@ export function useLiveState(
   api: MiniAppApi,
   options: UseLiveStateOptions,
 ): UseLiveStateResult {
-  const { enabled, minNoChangeDelayMs = 500 } = options;
+  const { enabled, minPauseMs = 700 } = options;
   const [state, setState] = useState<State | null>(null);
   const [connection, setConnection] = useState<ConnectionStatus>("reconnecting");
   const [lastError, setLastError] = useState<string | null>(null);
@@ -39,10 +39,7 @@ export function useLiveState(
   const [wakeCounter, setWakeCounter] = useState(0);
 
   const revisionRef = useRef<string | undefined>(undefined);
-  const tgActiveRef = useRef<boolean>(true);
-  const [active, setActive] = useState<boolean>(() =>
-    typeof document === "undefined" ? true : !document.hidden,
-  );
+  const { active, wakes } = useAwake();
 
   useEffect(() => {
     const syncBreaker = () => {
@@ -76,71 +73,39 @@ export function useLiveState(
   }, [breakerOpen, client]);
 
   useEffect(() => {
-    const updateActive = () => {
-      const docVisible = typeof document === "undefined" ? true : !document.hidden;
-      setActive(docVisible && tgActiveRef.current);
-    };
-
-    const onVisibilityChange = () => updateActive();
-    const onActivated = () => {
-      tgActiveRef.current = true;
-      updateActive();
-    };
-    const onDeactivated = () => {
-      tgActiveRef.current = false;
-      updateActive();
-    };
-
-    if (typeof document !== "undefined") {
-      document.addEventListener("visibilitychange", onVisibilityChange);
-    }
-    const unsubTg = subscribeActivityEvents(onActivated, onDeactivated);
-
-    return () => {
-      if (typeof document !== "undefined") {
-        document.removeEventListener("visibilitychange", onVisibilityChange);
-      }
-      unsubTg();
-    };
-  }, []);
-
-  useEffect(() => {
     if (!enabled || !active) {
       return;
     }
 
+    if (client.breaker.getSnapshot().status === "open") client.tryNow();
     const controller = new AbortController();
     let consecutiveErrors = 0;
+    let confirmed = false;
 
     const runLoop = async () => {
       while (!controller.signal.aborted) {
         const startedAt = Date.now();
         try {
-          const nextState = await api.fetchState(revisionRef.current, controller.signal);
+          const after = confirmed ? revisionRef.current : undefined;
+          const nextState = await api.fetchState(after, controller.signal);
           if (controller.signal.aborted) break;
+          confirmed = true;
           consecutiveErrors = 0;
           setLastError(null);
           setConnection("live");
-          if (nextState) {
-            const unchanged = revisionRef.current === nextState.revision;
+          if (nextState && nextState.revision !== revisionRef.current) {
             revisionRef.current = nextState.revision;
             setState(nextState);
-            if (unchanged) {
-              const elapsed = Date.now() - startedAt;
-              if (elapsed < minNoChangeDelayMs) {
-                await sleepWithSignal(minNoChangeDelayMs - elapsed, controller.signal);
-              }
-            }
-          } else {
-            const elapsed = Date.now() - startedAt;
-            if (elapsed < minNoChangeDelayMs) {
-              await sleepWithSignal(minNoChangeDelayMs - elapsed, controller.signal);
-            }
+          }
+          const elapsed = Date.now() - startedAt;
+          if (elapsed < minPauseMs) {
+            await sleepWithSignal(minPauseMs - elapsed, controller.signal);
           }
         } catch (err: unknown) {
           if (controller.signal.aborted) break;
           const apiErr = err instanceof ApiError ? err : null;
           if (apiErr?.code === "cancelled") break;
+          confirmed = false;
           if (apiErr?.code === "session-expired" || apiErr?.status === 401) {
             setConnection("offline");
             break;
@@ -176,7 +141,7 @@ export function useLiveState(
     return () => {
       controller.abort();
     };
-  }, [active, api, client, enabled, minNoChangeDelayMs, wakeCounter]);
+  }, [active, api, client, enabled, minPauseMs, wakeCounter, wakes]);
 
   const tryNow = useCallback(() => {
     client.tryNow();

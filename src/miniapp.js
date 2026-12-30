@@ -103,14 +103,16 @@ const source = {
     return { ...taskView(detail), prompt: hideSecrets(detail.prompt), workspace: detail.workspace, log: hideSecrets(detail.log) };
   },
 
-  async screen(id, context) {
-    actions.requireTerminals(context);
+  async screen(id, context, { touch }) {
+    actions.requireTerminals(context, { touch });
     const { session, text } = await actions.readSession(id, SCREEN_LINES);
     return {
       session: { id: session.id, name: session.name, kind: session.kind, host: session.host || null, state: session.state, message: session.message ? hideSecrets(session.message) : null },
       text: hideSecrets(text).slice(-SCREEN_CHARS)
     };
   },
+
+  followScreen: (id, onOutput) => actions.followSession(id, onOutput),
 
   message(text, user) {
     if (typeof text !== 'string' || !text.trim()) throw new GatewayError('Write a message first.', 400, 'invalid');
@@ -156,8 +158,8 @@ function status() {
 
 const publish = () => hooks.onStatus(status());
 
-function changed() {
-  if (gateway) gateway.changed();
+function changed(topic) {
+  if (gateway) gateway.changed(topic);
 }
 
 function tunnelProblem() {
@@ -278,6 +280,6 @@ tunnel.onChange(() => {
   publish();
   updateButton().catch(() => {});
 });
-approvals.onChange(changed);
+approvals.onChange(() => changed());
 
 module.exports = { connect, reconfigure, reconnect, status, changed, stopNow, telegramReady, publicUrl: () => tunnelView().url, isListening: () => listening.listening };

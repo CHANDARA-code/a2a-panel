@@ -139,7 +139,6 @@ describe("SessionsScreen and SessionDetailScreen", () => {
       onBack: vi.fn(),
       onApprovalCreated: vi.fn(),
       onStateRefresh: vi.fn(),
-      onDirtyChange: vi.fn(),
     };
     const view = render(<SessionDetailScreen {...props} summary={{ ...sampleSession, state: "working" }} />);
     await screen.findByText("$ waiting");
@@ -192,7 +191,6 @@ describe("SessionsScreen and SessionDetailScreen", () => {
         onBack={vi.fn()}
         onApprovalCreated={onApprovalCreated}
         onStateRefresh={vi.fn()}
-        onDirtyChange={vi.fn()}
       />,
     );
 
@@ -239,7 +237,6 @@ describe("SessionsScreen and SessionDetailScreen", () => {
         onBack={vi.fn()}
         onApprovalCreated={vi.fn()}
         onStateRefresh={onRefreshAfterUnlock}
-        onDirtyChange={vi.fn()}
       />,
     );
     await waitFor(() => {
@@ -275,7 +272,6 @@ describe("SessionsScreen and SessionDetailScreen", () => {
         onBack={vi.fn()}
         onApprovalCreated={vi.fn()}
         onStateRefresh={vi.fn()}
-        onDirtyChange={vi.fn()}
       />,
     );
     await waitFor(() => {
@@ -298,7 +294,6 @@ describe("SessionsScreen and SessionDetailScreen", () => {
         onBack={vi.fn()}
         onApprovalCreated={vi.fn()}
         onStateRefresh={vi.fn()}
-        onDirtyChange={vi.fn()}
       />,
     );
     expect(screen.getByText(/panel under Settings/i)).toBeInTheDocument();

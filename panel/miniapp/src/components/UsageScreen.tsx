@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { budgetLabel, isLimited, isOutdated, levelOf, pressureOf } from "../../../src/limits";
 import type { MiniAppApi } from "../api/calls";
 import { ApiError } from "../api/resilience";
+import { useKept } from "../state/keptValues";
 import { useServerNow } from "../state/serverClock";
 import type { AccountUsage } from "../types";
 import { formatAge, formatTokens, formatUntil } from "./format";
@@ -66,7 +67,7 @@ function clampPercent(value: number): number {
 }
 
 export function UsageScreen({ api, usageStamp }: UsageScreenProps) {
-  const [accounts, setAccounts] = useState<AccountUsage[] | null>(null);
+  const [accounts, setAccounts] = useKept<AccountUsage[] | null>("usage", null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [retryCount, setRetryCount] = useState(0);
@@ -92,7 +93,7 @@ export function UsageScreen({ api, usageStamp }: UsageScreenProps) {
       });
 
     return () => controller.abort();
-  }, [api, usageStamp, retryCount]);
+  }, [api, retryCount, setAccounts, usageStamp]);
 
   const errorBanner = error ? (
     <div className="banner banner-error banner-row" role="alert">

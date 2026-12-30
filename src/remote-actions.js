@@ -249,12 +249,12 @@ function terminalAccess(userId) {
   return remoteLock.isUnlocked(userId) ? 'unlocked' : 'locked';
 }
 
-function requireTerminals(context) {
+function requireTerminals(context, { touch = true } = {}) {
   if (!isRemote(context)) return;
   const state = terminalAccess(context.userId);
   if (state === 'off') throw refused('Controlling terminals from Telegram is off. Turn it on in the panel under Settings.');
   if (state === 'locked') throw new ApprovalError('Terminal control is locked. Enter the code from your authenticator app.', 423, 'locked');
-  remoteLock.isUnlocked(context.userId, { touch: true });
+  remoteLock.isUnlocked(context.userId, { touch });
 }
 
 async function readSession(id, lines) {
@@ -263,6 +263,20 @@ async function readSession(id, lines) {
   } catch (err) {
     throw new ApprovalError(err.message, err.code === 404 ? 404 : 409, 'invalid');
   }
+}
+
+async function followSession(id, onOutput) {
+  const connection = await sessionClient.connect();
+  if (!connection) return () => {};
+  connection.on('data', onOutput);
+  connection.on('end', onOutput);
+  try {
+    await connection.request('attach', { id });
+  } catch (err) {
+    connection.close();
+    throw err;
+  }
+  return () => connection.close();
 }
 
 const lastLines = (text) => fingerprint(text.split('\n').filter((line) => line.trim()).slice(-2));
@@ -339,4 +353,4 @@ async function syncPlans() {
   }
 }
 
-module.exports = { connect, mayStartWork, workspaces, terminalAccess, requireTerminals, readSession, syncPlans, REMOTE_KINDS };
+module.exports = { connect, mayStartWork, workspaces, terminalAccess, requireTerminals, readSession, followSession, syncPlans, REMOTE_KINDS };

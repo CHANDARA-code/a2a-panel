@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { MiniAppApi } from "../api/calls";
 import { ApiError } from "../api/resilience";
-import type { Approval, Permissions, Session } from "../types";
+import { useDraft } from "../state/keptValues";
+import { useWatched } from "../state/useWatched";
+import type { Approval, Permissions, Session, SessionScreenResponse } from "../types";
 import { statusLabel } from "./format";
+import { LiveText } from "./LiveText";
 import { UnlockForm } from "./UnlockForm";
 
 export interface SessionDetailScreenProps {
@@ -13,8 +16,9 @@ export interface SessionDetailScreenProps {
   onBack: () => void;
   onApprovalCreated: (approval: Approval) => void;
   onStateRefresh: () => void;
-  onDirtyChange: (dirty: boolean) => void;
 }
+
+const isOpen = ({ session }: SessionScreenResponse) => session.state !== "stopped";
 
 export function SessionDetailScreen({
   sessionId,
@@ -24,65 +28,29 @@ export function SessionDetailScreen({
   onBack,
   onApprovalCreated,
   onStateRefresh,
-  onDirtyChange,
 }: SessionDetailScreenProps) {
-  const [session, setSession] = useState<Session | undefined>(summary);
-  const [screenText, setScreenText] = useState<string>("");
-  const [loading, setLoading] = useState(true);
   const [locked, setLocked] = useState(permissions.terminals === "locked");
-  const [error, setError] = useState<string | null>(null);
-  const [inputText, setInputText] = useState("");
+  const [inputText, setInputText] = useDraft(`session.${sessionId}`);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
 
-  useEffect(() => {
-    onDirtyChange(inputText.trim().length > 0);
-    return () => onDirtyChange(false);
-  }, [inputText, onDirtyChange]);
-
-  useEffect(() => {
-    if (permissions.terminals === "locked") {
-      setLocked(true);
-    }
-  }, [permissions.terminals]);
-
-  const loadScreen = useCallback(
-    async (signal?: AbortSignal) => {
-      if (permissions.terminals === "off") {
-        setLoading(false);
-        return;
-      }
-      setLoading(true);
-      setError(null);
-      try {
-        const res = await api.fetchSessionScreen(sessionId, signal);
-        if (signal?.aborted) return;
-        setSession(res.session);
-        setScreenText(res.text);
-        setLocked(false);
-        setLoading(false);
-      } catch (err: unknown) {
-        if (signal?.aborted) return;
-        setLoading(false);
-        if (err instanceof ApiError && (err.status === 423 || err.code === "locked")) {
-          setLocked(true);
-          return;
-        }
-        setError(err instanceof ApiError ? err.message : "Could not load session screen.");
-      }
-    },
-    [api, permissions.terminals, sessionId],
+  const load = useCallback(
+    (after: string | undefined, signal: AbortSignal) =>
+      api.fetchSessionScreen(sessionId, after, signal),
+    [api, sessionId],
   );
+  const { value, error, loading, reload } = useWatched<SessionScreenResponse>({
+    load,
+    keepWatching: isOpen,
+    enabled: permissions.terminals !== "off" && !locked,
+    refreshKey: summary?.state,
+  });
+  const screenText = value?.text ?? "";
+  const closedByServer = error?.status === 423 || error?.code === "locked";
 
   useEffect(() => {
-    if (locked) {
-      setLoading(false);
-      return;
-    }
-    const controller = new AbortController();
-    void loadScreen(controller.signal);
-    return () => controller.abort();
-  }, [loadScreen, locked, summary?.state, summary?.message]);
+    if (permissions.terminals === "locked" || closedByServer) setLocked(true);
+  }, [closedByServer, permissions.terminals]);
 
   const handleSend = async (e: FormEvent) => {
     e.preventDefault();
@@ -109,7 +77,7 @@ export function SessionDetailScreen({
     }
   };
 
-  const activeSession = session ?? summary;
+  const activeSession = value?.session ?? summary;
 
   return (
     <div className="screen detail-screen">
@@ -148,19 +116,20 @@ export function SessionDetailScreen({
                 type="button"
                 className="btn-secondary"
                 disabled={loading}
-                onClick={() => void loadScreen()}
+                onClick={reload}
               >
                 {loading ? "Refreshing..." : "Refresh"}
               </button>
             </div>
             {error ? (
               <div className="banner banner-error" role="alert">
-                {error}
+                {error.message}
               </div>
             ) : null}
-            <pre className="mono-box" aria-label="Session screen">
-              {loading && !screenText ? "Loading screen..." : screenText || "Screen is empty."}
-            </pre>
+            <LiveText
+              label="Session screen"
+              text={loading && !screenText ? "Loading screen..." : screenText || "Screen is empty."}
+            />
           </section>
 
           <section className="card">

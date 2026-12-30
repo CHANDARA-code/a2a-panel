@@ -760,6 +760,7 @@ button:disabled {
 .field select,
 .field textarea {
   width: 100%;
+  font-size: 16px;
   min-height: 44px;
   padding: 10px 12px;
   border-radius: 10px;

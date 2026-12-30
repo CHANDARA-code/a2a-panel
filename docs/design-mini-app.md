@@ -33,11 +33,11 @@ All answers are JSON. An error is `{ "error": "<sentence for the user>", "code":
 | `DELETE /api/session` | `204` |
 | `GET /api/state?after=<revision>` | `200 State`, or `204` when nothing changed for 25 seconds. Without `after` it answers at once |
 | `GET /api/options` | `200 Options` |
-| `GET /api/tasks/:id` | `200 { task: Task & { prompt, workspace, log } }`. `log` is the end of the log with secrets hidden |
-| `GET /api/sessions/:id/screen` | `200 { session, text }`. Needs unlocked terminals |
+| `GET /api/tasks/:id?after=<revision>` | Like the state: waits for new log lines when `after` is the newest revision. `200 { revision, task: Task & { prompt, workspace, log } }`. `log` is the end of the log with secrets hidden |
+| `GET /api/sessions/:id/screen?after=<revision>` | Like the state: waits for new output. `200 { revision, session, text }`. Needs unlocked terminals. Only a request without `after` counts as use and moves the time when they lock again |
 | `POST /api/requests` `{ clientId, kind, params }` | `201 { approval }`. The same `clientId` again answers `200` with the same approval |
 | `POST /api/approvals/:id/decision` `{ decision, fingerprint }` | `200 { approval }`. `decision` is `approve` or `reject` |
-| `POST /api/messages` `{ text }` | `202 { delivered }`. A message for the team leader |
+| `POST /api/messages` `{ text, clientId? }` | `202 { delivered }`. A message for the team leader. The same `clientId` is delivered once, so the page can send again when an answer got lost |
 | `POST /api/unlock` `{ code }` | `200 { minutes }` |
 | `POST /api/lock` | `204` |
 
@@ -155,7 +155,7 @@ interface MiniAppStatus {
 | Memory per task | `A2A_TASK_MAX_MEMORY_MB`, 8192. The task with everything it started is stopped above it |
 | Processor per task | `A2A_TASK_LOW_PRIORITY`, on. `A2A_TASK_MAX_CPU_PERCENT`, off, slows a task down above it (not on Windows) |
 | Agents at the same time | `A2A_MAX_CONCURRENT`, 6, over all processes. A team waits, a single task is refused |
-| Requests at the gateway | 64 at once, 6 at once per session, 120 per minute per session, 10 sign-ins per minute per address, 64 KB per request |
+| Requests at the gateway | 64 at once, 6 at once per session, 120 per minute per session and 240 more for updates (state, open task, open terminal), 10 sign-ins per minute per address, 64 KB per request |
 | Requests from the mini app | 4 at once, the rest wait in the app |
 | Tries of a team task | `A2A_TEAM_ATTEMPTS`, 3. Never the same try twice: see below |
 | Backoff | 1 s doubling to 5 min for the tunnel, 1 s to 60 s for Telegram, 5 s to 60 s for team tasks, each with up to 25 % random extra |

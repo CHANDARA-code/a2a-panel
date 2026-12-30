@@ -85,7 +85,15 @@ describe("useLiveState", () => {
       await Promise.resolve();
     });
 
+    expect(result.current.state?.revision).toBe("rev-1");
+    expect(urls).toEqual(["/api/state"]);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(700);
+    });
     expect(result.current.state?.revision).toBe("rev-2");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(700);
+    });
     expect(result.current.connection).toBe("live");
     expect(urls).toEqual(["/api/state", "/api/state?after=rev-1", "/api/state?after=rev-2"]);
 
@@ -132,6 +140,9 @@ describe("useLiveState", () => {
       await Promise.resolve();
       await Promise.resolve();
     });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(700);
+    });
     expect(urls).toEqual(["/api/state", "/api/state?after=r1"]);
 
     act(() => {
@@ -152,7 +163,7 @@ describe("useLiveState", () => {
     await act(async () => {
       await Promise.resolve();
     });
-    expect(urls).toEqual(["/api/state", "/api/state?after=r1", "/api/state?after=r1"]);
+    expect(urls).toEqual(["/api/state", "/api/state?after=r1", "/api/state"]);
 
     act(() => {
       handlers.deactivated?.();
@@ -210,7 +221,7 @@ describe("useLiveState", () => {
     const api = createMiniAppApi(client);
 
     const { result, unmount } = renderHook(() =>
-      useLiveState(client, api, { enabled: true, minNoChangeDelayMs: 500 }),
+      useLiveState(client, api, { enabled: true, minPauseMs: 500 }),
     );
 
     await act(async () => {
@@ -218,17 +229,17 @@ describe("useLiveState", () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(calls).toBe(2);
+    expect(calls).toBe(1);
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(200);
     });
-    expect(calls).toBe(2);
+    expect(calls).toBe(1);
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(300);
     });
-    expect(calls).toBe(3);
+    expect(calls).toBe(2);
 
     mode = "error";
     await act(async () => {

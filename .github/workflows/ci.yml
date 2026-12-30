@@ -127,6 +127,11 @@ jobs:
       - name: Run tests
         if: matrix.os != 'ubuntu-latest' || matrix.node != 22
         run: npm test
+      - name: Use the mini app in a real browser
+        if: matrix.os == 'ubuntu-latest' && matrix.node == 22
+        run: npm run test:journeys
+        env:
+          A2A_REQUIRE_BROWSER: 1
 
   desktop:
     needs: panel

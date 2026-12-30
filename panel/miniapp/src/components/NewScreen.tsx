@@ -1,44 +1,52 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { MiniAppApi } from "../api/calls";
+import { generateClientId, type MiniAppApi } from "../api/calls";
 import { ApiError } from "../api/resilience";
+import { useDraft, useKept } from "../state/keptValues";
 import type { Approval, Options, Permissions } from "../types";
 
 const KEYBOARD_CLOSE_MS = 1000;
+
+function stillOffered(chosen: string, offered: string[]): string {
+  return offered.includes(chosen) ? chosen : (offered[0] ?? "");
+}
 
 export interface NewScreenProps {
   permissions: Permissions;
   api: MiniAppApi;
   onApprovalCreated: (approval: Approval) => void;
-  onDirtyChange: (dirty: boolean) => void;
 }
+
+const NOTHING_OFFERED: Options = { roles: [], accounts: [], teams: [], workspaces: [], modes: [], efforts: [] };
 
 export function NewScreen({
   permissions,
   api,
   onApprovalCreated,
-  onDirtyChange,
 }: NewScreenProps) {
-  const [kind, setKind] = useState<"agent" | "team">("agent");
-  const [options, setOptions] = useState<Options | null>(null);
-  const [optionsLoading, setOptionsLoading] = useState(false);
+  const [kind, setKind] = useKept<"agent" | "team">("new.kind", "agent");
+  const [options, setOptions] = useKept<Options | null>("new.options", null);
   const [optionsError, setOptionsError] = useState<string | null>(null);
+  const [optionsTry, setOptionsTry] = useState(0);
+  const { roles, accounts, teams, workspaces, modes, efforts } = options ?? NOTHING_OFFERED;
+  const stillLoading = options ? null : <option value="">{optionsError ? "Not available" : "Loading..."}</option>;
 
-  const [role, setRole] = useState("");
-  const [account, setAccount] = useState("");
-  const [workspace, setWorkspace] = useState("");
-  const [prompt, setPrompt] = useState("");
-  const [showMore, setShowMore] = useState(false);
-  const [mode, setMode] = useState<"" | "accept-edits" | "plan">("");
-  const [effort, setEffort] = useState<"" | "low" | "medium" | "high">("");
+  const [role, setRole] = useKept("new.role", "");
+  const [account, setAccount] = useKept("new.account", "");
+  const [workspace, setWorkspace] = useKept("new.workspace", "");
+  const [prompt, setPrompt] = useDraft("prompt");
+  const [showMore, setShowMore] = useKept("new.more", false);
+  const [mode, setMode] = useKept<"" | "accept-edits" | "plan">("new.mode", "");
+  const [effort, setEffort] = useKept<"" | "low" | "medium" | "high">("new.effort", "");
 
-  const [teamId, setTeamId] = useState("");
-  const [goal, setGoal] = useState("");
-  const [teamWorkspace, setTeamWorkspace] = useState("");
+  const [teamId, setTeamId] = useKept("new.team", "");
+  const [goal, setGoal] = useDraft("goal");
+  const [teamWorkspace, setTeamWorkspace] = useKept("new.teamWorkspace", "");
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
-  const [leaderText, setLeaderText] = useState("");
+  const [leaderText, setLeaderText] = useDraft("leader");
+  const messageRef = useRef({ text: "", clientId: "" });
   const [sendingMsg, setSendingMsg] = useState(false);
   const [msgNotice, setMsgNotice] = useState<{ type: "ok" | "error"; text: string } | null>(null);
   const msgNoticeRef = useRef<HTMLDivElement>(null);
@@ -58,16 +66,8 @@ export function NewScreen({
   }, [msgNotice]);
 
   useEffect(() => {
-    const dirty =
-      prompt.trim().length > 0 || goal.trim().length > 0 || leaderText.trim().length > 0;
-    onDirtyChange(dirty);
-    return () => onDirtyChange(false);
-  }, [goal, leaderText, onDirtyChange, prompt]);
-
-  useEffect(() => {
     if (!permissions.startWork) return;
     const controller = new AbortController();
-    setOptionsLoading(true);
     setOptionsError(null);
 
     api
@@ -75,19 +75,20 @@ export function NewScreen({
       .then((data) => {
         if (controller.signal.aborted) return;
         setOptions(data);
-        setOptionsLoading(false);
-        if (data.roles.length > 0) setRole((prev) => prev || data.roles[0].id);
-        if (data.workspaces.length > 0) setWorkspace((prev) => prev || data.workspaces[0].path);
-        if (data.teams.length > 0) setTeamId((prev) => prev || data.teams[0].id);
+        const folders = data.workspaces.map(({ path }) => path);
+        setRole((prev) => stillOffered(prev, data.roles.map(({ id }) => id)));
+        setTeamId((prev) => stillOffered(prev, data.teams.map(({ id }) => id)));
+        setWorkspace((prev) => stillOffered(prev, folders));
+        setTeamWorkspace((prev) => stillOffered(prev, ["", ...folders]));
+        setAccount((prev) => stillOffered(prev, ["", ...data.accounts.map(({ id }) => id)]));
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
-        setOptionsLoading(false);
         setOptionsError(err instanceof ApiError ? err.message : "Could not load options.");
       });
 
     return () => controller.abort();
-  }, [api, permissions.startWork]);
+  }, [api, optionsTry, permissions.startWork, setAccount, setOptions, setRole, setTeamId, setTeamWorkspace, setWorkspace]);
 
   const handleAgentSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -155,8 +156,12 @@ export function NewScreen({
     if (!trimmed) return;
     setSendingMsg(true);
     setMsgNotice(null);
+    if (messageRef.current.text !== trimmed) {
+      messageRef.current = { text: trimmed, clientId: generateClientId() };
+    }
     try {
-      const res = await api.sendMessage(trimmed);
+      const res = await api.sendMessage(trimmed, messageRef.current.clientId);
+      messageRef.current = { text: "", clientId: "" };
       setLeaderText("");
       setMsgNotice({
         type: "ok",
@@ -211,24 +216,28 @@ export function NewScreen({
             </button>
           </div>
 
-          {optionsLoading && !options ? <p className="hint-text">Loading options...</p> : null}
           {optionsError ? (
             <div className="banner banner-error" role="alert">
               {optionsError}
+              <button type="button" className="btn-link" onClick={() => setOptionsTry((count) => count + 1)}>
+                Try again
+              </button>
             </div>
           ) : null}
 
-          {options && kind === "agent" ? (
+          {kind === "agent" ? (
             <form className="form-stack" onSubmit={(e) => void handleAgentSubmit(e)}>
               <div className="field">
                 <label htmlFor="new-role">Role</label>
                 <select
                   id="new-role"
+                  disabled={!options}
                   value={role}
                   onChange={(e) => setRole(e.target.value)}
                   required
                 >
-                  {options.roles.map((r) => (
+                  {stillLoading}
+                  {roles.map((r) => (
                     <option key={r.id} value={r.id}>
                       {r.name}
                     </option>
@@ -240,11 +249,12 @@ export function NewScreen({
                 <label htmlFor="new-account">Account</label>
                 <select
                   id="new-account"
+                  disabled={!options}
                   value={account}
                   onChange={(e) => setAccount(e.target.value)}
                 >
                   <option value="">Default</option>
-                  {options.accounts.map((acc) => (
+                  {accounts.map((acc) => (
                     <option key={acc.id} value={acc.id}>
                       {acc.label} ({acc.provider})
                     </option>
@@ -256,11 +266,13 @@ export function NewScreen({
                 <label htmlFor="new-workspace">Workspace</label>
                 <select
                   id="new-workspace"
+                  disabled={!options}
                   value={workspace}
                   onChange={(e) => setWorkspace(e.target.value)}
                   required
                 >
-                  {options.workspaces.map((ws) => (
+                  {stillLoading}
+                  {workspaces.map((ws) => (
                     <option key={ws.path} value={ws.path}>
                       {ws.name}
                     </option>
@@ -303,7 +315,7 @@ export function NewScreen({
                       }
                     >
                       <option value="">Default</option>
-                      {options.modes.map((m) => (
+                      {modes.map((m) => (
                         <option key={m} value={m}>
                           {m}
                         </option>
@@ -321,7 +333,7 @@ export function NewScreen({
                       }
                     >
                       <option value="">Default</option>
-                      {options.efforts.map((ef) => (
+                      {efforts.map((ef) => (
                         <option key={ef} value={ef}>
                           {ef}
                         </option>
@@ -340,24 +352,26 @@ export function NewScreen({
               <button
                 type="submit"
                 className="btn-primary btn-full"
-                disabled={submitting || !prompt.trim()}
+                disabled={submitting || !options || !prompt.trim()}
               >
                 {submitting ? "Creating request..." : "Continue"}
               </button>
             </form>
           ) : null}
 
-          {options && kind === "team" ? (
+          {kind === "team" ? (
             <form className="form-stack" onSubmit={(e) => void handleTeamSubmit(e)}>
               <div className="field">
                 <label htmlFor="new-team">Team</label>
                 <select
                   id="new-team"
+                  disabled={!options}
                   value={teamId}
                   onChange={(e) => setTeamId(e.target.value)}
                   required
                 >
-                  {options.teams.map((t) => (
+                  {stillLoading}
+                  {teams.map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.name}
                     </option>
@@ -381,11 +395,12 @@ export function NewScreen({
                 <label htmlFor="new-team-workspace">Workspace</label>
                 <select
                   id="new-team-workspace"
+                  disabled={!options}
                   value={teamWorkspace}
                   onChange={(e) => setTeamWorkspace(e.target.value)}
                 >
                   <option value="">Team default</option>
-                  {options.workspaces.map((ws) => (
+                  {workspaces.map((ws) => (
                     <option key={ws.path} value={ws.path}>
                       {ws.name}
                     </option>
@@ -402,7 +417,7 @@ export function NewScreen({
               <button
                 type="submit"
                 className="btn-primary btn-full"
-                disabled={submitting || !goal.trim()}
+                disabled={submitting || !options || !goal.trim()}
               >
                 {submitting ? "Creating request..." : "Continue"}
               </button>

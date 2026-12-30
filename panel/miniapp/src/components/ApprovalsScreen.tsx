@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { MiniAppApi } from "../api/calls";
 import { ApiError } from "../api/resilience";
 import {
@@ -18,18 +18,35 @@ export interface ApprovalsScreenProps {
   onOpenRun: (runId: string) => void;
 }
 
+const SETTLE_MS = 600;
+
+const OUTCOMES: Partial<Record<Approval["state"], string>> = {
+  executing: "Approved",
+  done: "Approved",
+  failed: "Approved, but it failed",
+  rejected: "Rejected",
+  expired: "Expired",
+  withdrawn: "No longer needed",
+};
+
 interface CardNotice {
-  type: "info" | "error" | "changed";
+  type: "error" | "changed";
   text: string;
 }
 
 interface DecisionFeedback {
   approval: Approval;
-  text: string;
+  decision: "approve" | "reject";
 }
 
-function sortNewestFirst(list: Approval[]): Approval[] {
-  return [...list].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+function describeOutcome({ state, title }: Approval, decision: "approve" | "reject"): string {
+  const approved = state === "executing" || state === "done" || state === "failed";
+  const asWanted = decision === "approve" ? approved : state === "rejected";
+  return `${asWanted ? "" : "Already decided. "}${OUTCOMES[state] ?? "Waiting"}: ${title}`;
+}
+
+function newestFirst(list: Approval[], when: (item: Approval) => string): Approval[] {
+  return [...list].sort((a, b) => Date.parse(when(b)) - Date.parse(when(a)));
 }
 
 export function ApprovalsScreen({
@@ -45,10 +62,34 @@ export function ApprovalsScreen({
   const [feedback, setFeedback] = useState<DecisionFeedback | null>(null);
   const [confirmApproval, setConfirmApproval] = useState<Approval | null>(null);
 
-  const pending = sortNewestFirst(approvals.filter((a) => a.state === "pending"));
-  const history = sortNewestFirst(approvals.filter((a) => a.state !== "pending"));
+  const pending = newestFirst(approvals.filter((a) => a.state === "pending"), (a) => a.createdAt);
+  const history = newestFirst(approvals.filter((a) => a.state !== "pending"), (a) => a.decidedAt ?? a.createdAt);
 
   const nowMs = useServerNow({ running: pending.length > 0 });
+
+  const shown = feedback
+    ? (history.find((item) => item.id === feedback.approval.id) ?? feedback.approval)
+    : null;
+
+  const cardsRef = useRef<HTMLDivElement>(null);
+  const placesRef = useRef<Map<string, { top: number; movedAt: number }> | null>(null);
+  const layoutKey = `${shown?.id ?? ""}|${shown?.state ?? ""}|${pending.map(({ id }) => id).join()}`;
+
+  useLayoutEffect(() => {
+    const known = placesRef.current;
+    const places = new Map<string, { top: number; movedAt: number }>();
+    for (const card of cardsRef.current?.querySelectorAll<HTMLElement>("[data-request]") ?? []) {
+      const id = card.dataset.request ?? "";
+      const before = known?.get(id);
+      const top = card.offsetTop;
+      const movedAt = known ? Date.now() : 0;
+      places.set(id, before && before.top === top ? before : { top, movedAt });
+    }
+    placesRef.current = places;
+  }, [layoutKey]);
+
+  const justMoved = ({ id }: Approval) =>
+    Date.now() - (placesRef.current?.get(id)?.movedAt ?? 0) < SETTLE_MS;
 
   const sendDecision = async (approval: Approval, decision: "approve" | "reject") => {
     if (inFlightRef.current.has(approval.id)) return;
@@ -65,8 +106,7 @@ export function ApprovalsScreen({
       onApprovalUpdated(updated);
       const failed = updated.state === "failed";
       triggerHapticNotification(failed ? "error" : decision === "approve" ? "success" : "warning");
-      const outcome = failed ? "Approved, but it failed" : decision === "approve" ? "Approved" : "Rejected";
-      setFeedback({ approval: updated, text: `${outcome}: ${updated.title}` });
+      setFeedback({ approval: updated, decision });
     } catch (err: unknown) {
       triggerHapticNotification("error");
       if (err instanceof ApiError && err.status === 409 && err.approval) {
@@ -80,13 +120,7 @@ export function ApprovalsScreen({
             },
           }));
         } else {
-          setNotices((prev) => ({
-            ...prev,
-            [err.approval!.id]: {
-              type: "info",
-              text: "This request was already decided.",
-            },
-          }));
+          setFeedback({ approval: err.approval, decision });
         }
       } else {
         setNotices((prev) => ({
@@ -119,7 +153,7 @@ export function ApprovalsScreen({
   }, [confirmApproval]);
 
   const handleApproveClick = async (approval: Approval) => {
-    if (inFlightRef.current.has(approval.id)) return;
+    if (inFlightRef.current.has(approval.id) || justMoved(approval)) return;
     if (approval.risk === "high") {
       if (canUseNativeConfirm()) {
         inFlightRef.current.add(approval.id);
@@ -144,7 +178,7 @@ export function ApprovalsScreen({
   };
 
   const handleRejectClick = async (approval: Approval) => {
-    if (inFlightRef.current.has(approval.id)) return;
+    if (inFlightRef.current.has(approval.id) || justMoved(approval)) return;
     await sendDecision(approval, "reject");
   };
 
@@ -157,30 +191,30 @@ export function ApprovalsScreen({
 
   return (
     <div className="screen">
-      {feedback ? (
+      {feedback && shown ? (
         <section
-          className={`card feedback-card ${feedback.approval.state === "failed" ? "feedback-card-failed" : ""}`}
+          className={`card feedback-card ${shown.state === "failed" ? "feedback-card-failed" : ""}`}
           aria-live="polite"
         >
-          <p className="feedback-text">{feedback.text}</p>
-          {feedback.approval.state === "failed" && feedback.approval.error ? (
-            <p className="feedback-error">{feedback.approval.error}</p>
+          <p className="feedback-text">{describeOutcome(shown, feedback.decision)}</p>
+          {shown.state === "failed" && shown.error ? (
+            <p className="feedback-error">{shown.error}</p>
           ) : null}
           <div className="feedback-actions">
-            {feedback.approval.result?.taskId ? (
+            {shown.result?.taskId ? (
               <button
                 type="button"
                 className="btn-link"
-                onClick={() => onOpenTask(feedback.approval.result!.taskId!)}
+                onClick={() => onOpenTask(shown.result!.taskId!)}
               >
                 Open task
               </button>
             ) : null}
-            {feedback.approval.result?.runId ? (
+            {shown.result?.runId ? (
               <button
                 type="button"
                 className="btn-link"
-                onClick={() => onOpenRun(feedback.approval.result!.runId!)}
+                onClick={() => onOpenRun(shown.result!.runId!)}
               >
                 Open team run
               </button>
@@ -203,7 +237,7 @@ export function ApprovalsScreen({
             <p className="hint-text">No requests waiting for approval.</p>
           </section>
         ) : (
-          <div className="card-stack">
+          <div className="card-stack" ref={cardsRef}>
             {pending.map((approval) => {
               const countdown = formatCountdown(approval.expiresAt, nowMs);
               const activeBusy = busyAction[approval.id];
@@ -212,6 +246,7 @@ export function ApprovalsScreen({
               return (
                 <article
                   key={approval.id}
+                  data-request={approval.id}
                   className={`card approval-card ${approval.risk === "high" ? "approval-high-risk" : ""}`}
                   aria-label={approval.title}
                 >

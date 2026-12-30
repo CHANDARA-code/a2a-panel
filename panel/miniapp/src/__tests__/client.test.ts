@@ -405,7 +405,7 @@ describe("MiniAppApiClient and calls", () => {
     });
   });
 
-  it("never retries other writes (messages, unlock, lock, signOut)", async () => {
+  it("never retries other writes (unlock, lock, signOut)", async () => {
     let attempts = 0;
     const adapter: AxiosAdapter = async (config) => {
       attempts += 1;
@@ -414,11 +414,33 @@ describe("MiniAppApiClient and calls", () => {
     const client = new MiniAppApiClient({ adapter, failureThreshold: 20 });
     const api = createMiniAppApi(client);
 
-    await expect(api.sendMessage("hello")).rejects.toBeInstanceOf(ApiError);
     await expect(api.unlockTerminals("123456")).rejects.toBeInstanceOf(ApiError);
     await expect(api.lockTerminals()).rejects.toBeInstanceOf(ApiError);
     await expect(api.signOut()).rejects.toBeInstanceOf(ApiError);
-    expect(attempts).toBe(4);
+    expect(attempts).toBe(3);
+  });
+
+  it("sends a message again after a lost answer with the same id, but not after a refusal", async () => {
+    vi.useFakeTimers();
+    const sent: { text: string; clientId: string }[] = [];
+    let refuse = false;
+    const adapter: AxiosAdapter = async (config) => {
+      sent.push(JSON.parse(String(config.data)));
+      if (refuse) throw makeHttpError(config, 400, { error: "Too long.", code: "invalid" });
+      if (sent.length === 1) throw makeNetworkError(config);
+      return makeResponse(config, 202, { delivered: true });
+    };
+    const api = createMiniAppApi(new MiniAppApiClient({ adapter }));
+    const answer = api.sendMessage("Hello");
+    await vi.advanceTimersByTimeAsync(2000);
+    await expect(answer).resolves.toEqual({ delivered: true });
+    expect(sent).toHaveLength(2);
+    expect(sent[0].clientId).toMatch(/^[\w-]{8,64}$/);
+    expect(sent[1]).toEqual(sent[0]);
+
+    refuse = true;
+    await expect(api.sendMessage("Again", "my-own-id")).rejects.toMatchObject({ message: "Too long." });
+    expect(sent.slice(2)).toEqual([{ text: "Again", clientId: "my-own-id" }]);
   });
 
   it("asks for the state without waiting after an outage, and a cancelled try does not block the next one", async () => {
@@ -467,7 +489,7 @@ describe("MiniAppApiClient and calls", () => {
       if (shouldFail) {
         throw makeNetworkError(config);
       }
-      return makeResponse(config, 200, { delivered: true });
+      return makeResponse(config, 200, { minutes: 5 });
     };
 
     const client = new MiniAppApiClient({
@@ -479,18 +501,18 @@ describe("MiniAppApiClient and calls", () => {
     const api = createMiniAppApi(client);
 
     for (let i = 0; i < 5; i += 1) {
-      await expect(api.sendMessage("hi")).rejects.toMatchObject({ code: "network-error" });
+      await expect(api.unlockTerminals("111111")).rejects.toMatchObject({ code: "network-error" });
     }
     expect(calls).toBe(5);
     expect(client.breaker.getSnapshot().status).toBe("open");
 
-    await expect(api.sendMessage("blocked")).rejects.toMatchObject({ code: "circuit-open" });
+    await expect(api.unlockTerminals("222222")).rejects.toMatchObject({ code: "circuit-open" });
     expect(calls).toBe(5);
 
     shouldFail = false;
     await vi.advanceTimersByTimeAsync(30_000);
-    const res = await api.sendMessage("probe");
-    expect(res.delivered).toBe(true);
+    const res = await api.unlockTerminals("333333");
+    expect(res.minutes).toBe(5);
     expect(calls).toBe(6);
     expect(client.breaker.getSnapshot().status).toBe("closed");
   });
@@ -505,17 +527,17 @@ describe("MiniAppApiClient and calls", () => {
         return makeResponse(config, 204, undefined);
       }
       await new Promise<void>((resolve) => resolvers.push(resolve));
-      return makeResponse(config, 200, { task: { id: "t1" } });
+      return makeResponse(config, 200, { roles: [] });
     };
 
     const client = new MiniAppApiClient({ adapter, maxConcurrent: 4 });
     const api = createMiniAppApi(client);
 
-    const p1 = api.fetchTaskDetail("1");
-    const p2 = api.fetchTaskDetail("2");
-    const p3 = api.fetchTaskDetail("3");
-    const p4 = api.fetchTaskDetail("4");
-    const p5 = api.fetchTaskDetail("5");
+    const p1 = api.fetchOptions();
+    const p2 = api.fetchOptions();
+    const p3 = api.fetchOptions();
+    const p4 = api.fetchOptions();
+    const p5 = api.fetchOptions();
 
     expect(client.limiter.activeCount).toBe(4);
     expect(client.limiter.waitingCount).toBe(1);
@@ -589,7 +611,7 @@ describe("MiniAppApiClient and calls", () => {
     await api.signIn();
     expect(client.getUser()?.name).toBe("Eve");
     const scr = await api.fetchSessionScreen("s1");
-    expect(scr.text).toBe("$ ls");
+    expect(scr?.text).toBe("$ ls");
 
     const expiredSpy = vi.fn();
     client.onSessionExpired(expiredSpy);

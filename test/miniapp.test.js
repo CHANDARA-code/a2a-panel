@@ -99,6 +99,14 @@ async function startInstance({ settings = {}, env: extra = {} } = {}) {
   fs.writeFileSync(path.join(dist, 'secret.txt'), 'secret');
   fs.writeFileSync(path.join(dist, 'notes.js'), 'secret');
   const modeFile = path.join(sandbox, 'cloudflared-mode');
+  const minutesFile = path.join(sandbox, 'minutes-later');
+  const clock = path.join(sandbox, 'clock.js');
+  fs.writeFileSync(clock, `const fs = require('fs');
+const now = Date.now;
+let later = 0;
+setInterval(() => { try { later = Number(fs.readFileSync(${JSON.stringify(minutesFile)}, 'utf-8')) * 60000 || 0; } catch (err) {} }, 20).unref();
+Date.now = () => now() + later;
+`);
   const record = path.join(sandbox, 'cloudflared-starts');
   const env = {
     ...process.env,
@@ -138,11 +146,15 @@ async function startInstance({ settings = {}, env: extra = {} } = {}) {
   }));
   const instance = { base: `http://127.0.0.1:${port}`, port, appPort, sandbox, workspace, env, modeFile, output: '' };
   instance.start = async () => {
-    instance.proc = spawn(process.execPath, [path.join(ROOT, 'server.js')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    instance.proc = spawn(process.execPath, ['-r', clock, path.join(ROOT, 'server.js')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
     for (const stream of [instance.proc.stdout, instance.proc.stderr]) stream.on('data', (chunk) => (instance.output += chunk));
     await waitFor(() => fetch(`${instance.base}/health`).then((res) => res.ok, () => false), 'server');
   };
   instance.mode = (mode) => fs.writeFileSync(modeFile, mode);
+  instance.minutesLater = async (minutes) => {
+    fs.writeFileSync(minutesFile, String(minutes));
+    await sleep(120);
+  };
   instance.starts = () => (fs.existsSync(record) ? fs.readFileSync(record, 'utf-8').trim().split('\n').map((line) => JSON.parse(line)) : []);
   instance.panel = async (method, url, body) => {
     const res = await fetch(instance.base + url, { method, headers: { 'X-A2A-Token': TOKEN, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
@@ -395,7 +407,61 @@ test('from request to result: the card, the held state request, the approval, th
   assert.deepStrictEqual(inbox.body.messages.map((entry) => [entry.text, entry.from]), [['Please hurry', 'Tester']]);
 });
 
-test('limits: only the newest held request per session waits, and 120 requests per minute are the maximum', async () => {
+test('an open task page hears about new log lines at once, and only then', async () => {
+  const token = await main.signIn();
+  const modeOfAgent = path.join(main.sandbox, 'home', '.agy-mode');
+  fs.writeFileSync(modeOfAgent, 'busy');
+  let id;
+  try {
+    ({ id } = (await main.panel('POST', '/api/tasks', { role: 'web-engineer', prompt: 'Count', workspace: main.workspace, assignee: 'agy' })).body.task || {});
+    if (!id) id = (await main.panel('GET', '/api/tasks')).body.tasks.find((task) => task.status === 'running').id;
+    const look = (after) => main.app('GET', `/api/tasks/${id}${after === undefined ? '' : `?after=${after}`}`, { token });
+    let known = (await look()).body;
+    assert.match(known.revision, /^[0-9a-f]{24}$/);
+    let news = 0;
+    for (let i = 0; i < 6 && news < 2; i++) {
+      const answer = await look(known.revision);
+      if (answer.status === 204) continue;
+      assert.strictEqual(answer.status, 200);
+      assert.notStrictEqual(answer.body.revision, known.revision);
+      assert.notStrictEqual(answer.body.task.log, known.task.log);
+      known = answer.body;
+      news++;
+    }
+    assert.strictEqual(news, 2);
+    await main.panel('POST', `/api/tasks/${id}/cancel`);
+    const ended = await waitFor(async () => {
+      const answer = await look(known.revision);
+      if (answer.status === 200) known = answer.body;
+      return known.task.status !== 'running' && known;
+    }, 'the end of the task');
+    const startedAt = Date.now();
+    const state = main.app('GET', `/api/state?after=${(await main.app('GET', '/api/state', { token })).body.revision}`, { token });
+    await waitFor(async () => (await look(ended.revision)).status === 204, 'a quiet task page');
+    assert.ok(Date.now() - startedAt > 1200);
+    await state;
+  } finally {
+    if (id) await main.panel('POST', `/api/tasks/${id}/cancel`);
+    fs.rmSync(modeOfAgent, { force: true });
+  }
+});
+
+test('a message that is sent again with the same id arrives once', async () => {
+  const token = await main.signIn();
+  const say = (text, clientId, as = token) => main.app('POST', '/api/messages', { token: as, body: { text, clientId } });
+  const first = await say('Only once', 'message-0001');
+  assert.strictEqual(first.status, 202);
+  assert.deepStrictEqual((await say('Only once', 'message-0001')).body, first.body);
+  assert.strictEqual((await say('Only once', 'message-0002')).status, 202);
+  assert.strictEqual((await say('From someone else', 'message-0001', await main.signIn(SECOND))).status, 202);
+  assert.strictEqual((await say('', 'message-0003')).status, 400);
+  assert.strictEqual((await say('Now with text', 'message-0003')).status, 202);
+  for (const bad of ['short', 'has spaces in it', 7]) assert.strictEqual((await say('No', bad)).status, 400);
+  const inbox = await main.panel('POST', '/api/telegram/inbox/wait', { timeoutSeconds: 1 });
+  assert.deepStrictEqual(inbox.body.messages.map(({ text }) => text), ['Only once', 'Only once', 'From someone else', 'Now with text']);
+});
+
+test('limits: only the newest held request per session waits, and 120 requests and 240 updates per minute are the maximum', async () => {
   const token = await main.signIn(SECOND);
   const { revision } = (await main.app('GET', '/api/state', { token })).body;
   const older = main.app('GET', `/api/state?after=${revision}`, { token });
@@ -409,6 +475,10 @@ test('limits: only the newest held request per session waits, and 120 requests p
   for (let i = 0; i < 125; i++) statuses.push((await main.app('GET', '/api/options', { token })).status);
   assert.ok(statuses.slice(0, 110).every((status) => status === 200));
   assert.strictEqual(statuses[124], 429);
+  const updates = [];
+  for (let i = 0; i < 245; i++) updates.push((await main.app('GET', '/api/state', { token })).status);
+  assert.ok(updates.slice(0, 230).every((status) => status === 200), 'updates have their own limit');
+  assert.strictEqual(updates[244], 429);
   assert.strictEqual((await main.app('GET', '/api/state', { token: await main.signIn() })).status, 200);
 });
 
@@ -622,6 +692,30 @@ test('terminals: hidden until set up, locked until the code is right, and wrong 
     const refused = (await approve(stale)).body.approval;
     assert.strictEqual(refused.state, 'failed');
     assert.match(refused.error, /screen changed/);
+
+    const look = (after) => main.app('GET', `/api/sessions/${id}/screen${after === undefined ? '' : `?after=${after}`}`, { token });
+    const quiet = await waitFor(async () => {
+      const { revision } = (await look()).body;
+      return (await look(revision)).status === 204 && revision;
+    }, 'a quiet screen');
+    const held = look(quiet);
+    await sleep(300);
+    const askedAt = Date.now();
+    assert.strictEqual((await approve((await send('echo held-$((6*7))', 'client-term-4')).body.approval)).body.approval.state, 'done');
+    const woken = await held;
+    assert.strictEqual(woken.status, 200);
+    assert.ok(Date.now() - askedAt < 1300, 'the output itself wakes the page');
+    await waitFor(async () => /held-42/.test((await look()).body.text), 'the new output');
+
+    await main.minutesLater(20);
+    assert.strictEqual((await look()).status, 200);
+    await main.minutesLater(40);
+    assert.strictEqual((await look('')).status, 200, 'a person who opens the page keeps the terminals open');
+    assert.strictEqual((await look(quiet)).status, 200);
+    await main.minutesLater(51);
+    assert.strictEqual((await look('')).status, 423, 'a page that only updates itself does not');
+    assert.strictEqual((await main.app('POST', '/api/unlock', { token, body: { code: code(102) } })).status, 200);
+    await main.minutesLater(0);
 
     const locked = (await send('echo locked', 'client-term-3')).body.approval;
     assert.strictEqual((await main.app('POST', '/api/lock', { token })).status, 204);

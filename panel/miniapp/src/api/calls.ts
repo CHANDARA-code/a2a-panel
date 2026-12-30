@@ -6,9 +6,11 @@ import type {
   RequestPayload,
   SessionScreenResponse,
   State,
-  TaskDetail,
+  TaskDetailResponse,
 } from "../types";
 import { MiniAppApiClient } from "./client";
+
+const HOLD_TIMEOUT_MS = 40_000;
 
 export function generateClientId(): string {
   return crypto.randomUUID();
@@ -20,17 +22,35 @@ export interface MiniAppApi {
   fetchState: (after?: string, signal?: AbortSignal) => Promise<State | null>;
   fetchOptions: (signal?: AbortSignal) => Promise<Options>;
   fetchUsage: (signal?: AbortSignal) => Promise<AccountUsage[]>;
-  fetchTaskDetail: (id: string, signal?: AbortSignal) => Promise<TaskDetail>;
-  fetchSessionScreen: (id: string, signal?: AbortSignal) => Promise<SessionScreenResponse>;
+  fetchTaskDetail: (id: string, after?: string, signal?: AbortSignal) => Promise<TaskDetailResponse | null>;
+  fetchSessionScreen: (id: string, after?: string, signal?: AbortSignal) => Promise<SessionScreenResponse | null>;
   createRequest: (payload: RequestPayload, clientId?: string) => Promise<Approval>;
   decideApproval: (
     id: string,
     decision: "approve" | "reject",
     fingerprint: string,
   ) => Promise<Approval>;
-  sendMessage: (text: string) => Promise<{ delivered: boolean }>;
+  sendMessage: (text: string, clientId?: string) => Promise<{ delivered: boolean }>;
   unlockTerminals: (code: string) => Promise<{ minutes: number }>;
   lockTerminals: () => Promise<void>;
+}
+
+async function fetchWhenNew<T>(
+  client: MiniAppApiClient,
+  path: string,
+  after?: string,
+  signal?: AbortSignal,
+): Promise<T | null> {
+  const response = await client.request<T>({
+    method: "GET",
+    url: after === undefined ? path : `${path}?after=${encodeURIComponent(after)}`,
+    timeout: HOLD_TIMEOUT_MS,
+    bypassLimiter: true,
+    skipBreaker: true,
+    retryMode: "none",
+    signal,
+  });
+  return response.status === 204 || !response.data ? null : response.data;
 }
 
 export function createMiniAppApi(client: MiniAppApiClient): MiniAppApi {
@@ -57,7 +77,7 @@ export function createMiniAppApi(client: MiniAppApiClient): MiniAppApi {
       const response = await client.request<State>({
         method: "GET",
         url,
-        timeout: 40_000,
+        timeout: HOLD_TIMEOUT_MS,
         bypassLimiter: true,
         retryMode: "none",
         signal,
@@ -88,24 +108,12 @@ export function createMiniAppApi(client: MiniAppApiClient): MiniAppApi {
       return response.data.accounts;
     },
 
-    async fetchTaskDetail(id: string, signal?: AbortSignal): Promise<TaskDetail> {
-      const response = await client.request<{ task: TaskDetail }>({
-        method: "GET",
-        url: `/api/tasks/${encodeURIComponent(id)}`,
-        retryMode: "get",
-        signal,
-      });
-      return response.data.task;
+    fetchTaskDetail(id: string, after?: string, signal?: AbortSignal) {
+      return fetchWhenNew<TaskDetailResponse>(client, `/api/tasks/${encodeURIComponent(id)}`, after, signal);
     },
 
-    async fetchSessionScreen(id: string, signal?: AbortSignal): Promise<SessionScreenResponse> {
-      const response = await client.request<SessionScreenResponse>({
-        method: "GET",
-        url: `/api/sessions/${encodeURIComponent(id)}/screen`,
-        retryMode: "get",
-        signal,
-      });
-      return response.data;
+    fetchSessionScreen(id: string, after?: string, signal?: AbortSignal) {
+      return fetchWhenNew<SessionScreenResponse>(client, `/api/sessions/${encodeURIComponent(id)}/screen`, after, signal);
     },
 
     async createRequest(payload: RequestPayload, clientId?: string): Promise<Approval> {
@@ -140,12 +148,12 @@ export function createMiniAppApi(client: MiniAppApiClient): MiniAppApi {
       return response.data.approval;
     },
 
-    async sendMessage(text: string): Promise<{ delivered: boolean }> {
+    async sendMessage(text: string, clientId?: string): Promise<{ delivered: boolean }> {
       const response = await client.request<{ delivered: boolean }>({
         method: "POST",
         url: "/api/messages",
-        data: { text },
-        retryMode: "none",
+        data: { text, clientId: clientId ?? generateClientId() },
+        retryMode: "network-only",
       });
       return response.data;
     },
