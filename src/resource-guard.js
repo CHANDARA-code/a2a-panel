@@ -1,9 +1,11 @@
+const fs = require('fs');
 const os = require('os');
 const { execFile } = require('child_process');
 const { isWindows } = require('./platform');
 
 const PS_ENV = { ...process.env, LC_ALL: 'C' };
 const MAX_PAUSE_MS = 1000;
+const LINUX_TICK_MS = 10;
 
 function sampleIntervalMs() {
   const override = process.env.A2A_RESOURCE_SAMPLE_MS;
@@ -43,6 +45,24 @@ function parseCpuTimeMs(text) {
     return 0;
   }
   return Math.round(totalSeconds * 1000);
+}
+
+function parseProcStatCpuMs(text) {
+  const fields = String(text).slice(String(text).lastIndexOf(')') + 2).split(' ');
+  const ticks = Number(fields[11]) + Number(fields[12]);
+  return Number.isFinite(ticks) ? ticks * LINUX_TICK_MS : null;
+}
+
+function exactCpuMs(pids, rows, procDir = '/proc') {
+  let total = 0;
+  for (const pid of pids) {
+    let exact = null;
+    try {
+      exact = parseProcStatCpuMs(fs.readFileSync(`${procDir}/${pid}/stat`, 'utf-8'));
+    } catch (err) {}
+    total += exact === null ? rows.get(pid).cpuMs : exact;
+  }
+  return total;
 }
 
 function parsePsOutput(text) {
@@ -298,9 +318,10 @@ function runTick() {
       }
 
       if (!isWindows && entry.maxCpuPercent > 0 && !entry.memoryTriggered) {
+        const cpuMs = process.platform === 'linux' ? exactCpuMs(summary.pids, rows) : summary.cpuMs;
         if (entry.prevSampleAt !== null) {
           const elapsedMs = now - entry.prevSampleAt;
-          const cpuPercent = computeCpuPercent(entry.prevCpuMs, summary.cpuMs, elapsedMs);
+          const cpuPercent = computeCpuPercent(entry.prevCpuMs, cpuMs, elapsedMs);
           const slice = computeThrottleSlice(cpuPercent, entry.maxCpuPercent, entry.pauseRatio, Math.min(MAX_PAUSE_MS, interval));
           entry.pauseRatio = slice.pauseRatio;
           if (slice.pauseMs > 0) {
@@ -310,7 +331,7 @@ function runTick() {
           }
         }
         entry.prevSampleAt = now;
-        entry.prevCpuMs = summary.cpuMs;
+        entry.prevCpuMs = cpuMs;
       }
     }
   });
@@ -432,6 +453,8 @@ module.exports = {
   resumeLeftovers,
   isSamplerRunning,
   parseCpuTimeMs,
+  parseProcStatCpuMs,
+  exactCpuMs,
   parsePsOutput,
   parseWindowsOutput,
   collectTreePids,

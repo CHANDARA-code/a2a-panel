@@ -243,6 +243,18 @@ test('verification command exceeding memory limit fails with memory limit error'
   assert.strictEqual(data.verification.passed, false);
 });
 
+test('processor time on Linux is read to a hundredth of a second, also for programs with odd names', () => {
+  const proc = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-proc-'));
+  const line = (name, user, system) => `41 (${name}) R 1 41 41 0 -1 4194304 100 0 0 0 ${user} ${system} 0 0 20 0 7 0 5000 0 0\n`;
+  fs.mkdirSync(path.join(proc, '41'));
+  fs.writeFileSync(path.join(proc, '41', 'stat'), line('my (odd) tool', 123, 4));
+  assert.strictEqual(resourceGuard.parseProcStatCpuMs(line('node', 7, 2)), 90);
+  assert.strictEqual(resourceGuard.parseProcStatCpuMs('nothing useful'), null);
+  const rows = new Map([[41, { cpuMs: 1000 }], [42, { cpuMs: 2000 }]]);
+  assert.strictEqual(resourceGuard.exactCpuMs([41, 42], rows, proc), 1270 + 2000);
+  fs.rmSync(proc, { recursive: true, force: true });
+});
+
 test('processor limit lowers CPU usage of a busy loop and leaves nothing paused after release', { skip: isWindows }, async () => {
   const prevSample = process.env.A2A_RESOURCE_SAMPLE_MS;
   process.env.A2A_RESOURCE_SAMPLE_MS = '300';
@@ -253,7 +265,8 @@ test('processor limit lowers CPU usage of a busy loop and leaves nothing paused 
   const readStateAndCpu = (pid) => {
     const out = execFileSync('ps', ['-p', String(pid), '-o', 'stat=,time='], { encoding: 'utf-8', env: { ...process.env, LC_ALL: 'C' } }).trim();
     const parts = out.split(/\s+/);
-    return { stat: parts[0] || '', cpuMs: resourceGuard.parseCpuTimeMs(parts[1] || '0:00.00') };
+    const rows = new Map([[pid, { cpuMs: resourceGuard.parseCpuTimeMs(parts[1] || '0:00.00') }]]);
+    return { stat: parts[0] || '', cpuMs: resourceGuard.exactCpuMs([pid], rows) };
   };
 
   try {
