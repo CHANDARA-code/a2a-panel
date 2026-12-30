@@ -320,6 +320,7 @@ function sampleSettingValue(setting, sb) {
   if (setting.key === 'A2A_TELEGRAM_ALLOWED_USER_IDS') return '7770001,7770002';
   if (setting.key === 'A2A_TUNNEL_HOSTNAME') return 'panel.example.com';
   if (setting.key === 'A2A_NPM_REGISTRY') return 'https://registry.example.com';
+  if (setting.key === 'A2A_PLUGIN_MARKET') return 'https://plugins.example.com/market.json';
   if (setting.type === 'path') return sb.workspace;
   if (setting.type === 'bool') return !setting.default;
   if (setting.type === 'int') {

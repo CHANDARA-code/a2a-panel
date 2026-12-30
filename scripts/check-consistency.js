@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 const fs = require('fs');
 const path = require('path');
+const { buildMarketData } = require('./build-market');
 const { execFileSync } = require('child_process');
 
 const root = path.resolve(process.argv[2] || path.join(__dirname, '..'));
@@ -145,9 +146,19 @@ if (fs.existsSync(path.join(root, 'team-templates'))) {
   }
 }
 
+let marketPlugins = 0;
+try {
+  const market = buildMarketData(path.join(root, 'plugins'));
+  marketPlugins = market.plugins.length;
+  const listed = fs.readFileSync(path.join(root, 'plugins', 'market.json'), 'utf-8');
+  if (listed !== `${JSON.stringify(market, null, 2)}\n`) fail('plugins/market.json is out of date; run: node scripts/build-market.js');
+} catch (err) {
+  fail(`plugins: ${err.message}`);
+}
+
 if (problems.length) {
   console.error(`Consistency check failed (${problems.length}):`);
   for (const problem of problems) console.error(`  - ${problem}`);
   process.exit(1);
 }
-console.log(`Consistency check passed (${cardRoles.length} roles, ${teamTemplates} team templates).`);
+console.log(`Consistency check passed (${cardRoles.length} roles, ${teamTemplates} team templates, ${marketPlugins} plugins).`);

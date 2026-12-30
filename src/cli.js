@@ -107,6 +107,15 @@ const HELP_SECTIONS = [
     ]
   },
   {
+    title: 'Plugins',
+    commands: [
+      ['a2a-panel plugin list', 'Show installed plugins and market offers'],
+      ['a2a-panel plugin install <id>', 'Install or update a plugin from the market'],
+      ['a2a-panel plugin add <folder>', 'Install a plugin from a local folder'],
+      ['a2a-panel plugin remove <id>', 'Remove an installed plugin']
+    ]
+  },
+  {
     title: 'Server',
     commands: [
       ['a2a-panel server start', 'Start the server in the background'],
@@ -1821,6 +1830,11 @@ async function main() {
 
   if (cmd === 'presets' || cmd === 'preset') {
     handlePresets(args.slice(1));
+    return;
+  }
+
+  if (cmd === 'plugin' || cmd === 'plugins') {
+    await require('./plugin-cli').main(args.slice(1));
     return;
   }
 

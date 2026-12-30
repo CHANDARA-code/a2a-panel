@@ -20,6 +20,7 @@ const miniapp = require('./miniapp');
 const security = require('./security');
 const configChanges = require('./config-changes');
 const setupGuide = require('./setup-guide');
+const plugins = require('./plugins');
 const { usageStamp } = require('./usage');
 
 const BASE_PATH = '/dashboard';
@@ -1412,15 +1413,123 @@ function handleEvents(req, res) {
   res.on('error', cleanup);
 }
 
+function servePluginPage(res, pathname) {
+  const prefix = `${BASE_PATH}/plugins/`;
+  if (!pathname.startsWith(prefix) || pathname === prefix) return false;
+  const rest = pathname.slice(prefix.length);
+  const slashMatch = rest.match(/^([a-z][a-z0-9-]{2,39})(\/)?$/);
+  if (!slashMatch) {
+    sendText(res, 404, 'Not found');
+    return true;
+  }
+  const [, id, trailing] = slashMatch;
+  if (!trailing) {
+    res.writeHead(308, { Location: `${prefix}${id}/`, 'Cache-Control': 'no-store' });
+    res.end();
+    return true;
+  }
+  const page = plugins.page(id);
+  if (!page) {
+    sendText(res, 404, 'Not found');
+    return true;
+  }
+  res.writeHead(200, { ...page.headers, 'Content-Length': page.html.length });
+  res.end(page.html);
+  return true;
+}
+
+async function handlePlugins(req, res, method, pathname) {
+  if (pathname === '/api/plugins') {
+    if (method !== 'GET') {
+      sendJson(res, 405, { error: 'Method not allowed' });
+      return true;
+    }
+    const query = new URL(req.url, 'http://127.0.0.1').searchParams;
+    const installed = plugins.list();
+    if (query.get('installed') === '1') {
+      sendJson(res, 200, { installed });
+      return true;
+    }
+    const marketData = await plugins.market({ refresh: query.get('refresh') === '1' });
+    const byId = new Map(installed.map((item) => [item.id, item]));
+    const offered = marketData.plugins.map((item) => {
+      const current = byId.get(item.id) || null;
+      const updateAvailable = Boolean(
+        current && current.source === 'market' && updates.compareVersions(item.version, current.version) > 0
+      );
+      return {
+        ...item,
+        installedVersion: current ? current.version : null,
+        updateAvailable
+      };
+    });
+    sendJson(res, 200, {
+      installed,
+      market: {
+        url: marketData.url,
+        state: marketData.state,
+        error: marketData.error,
+        fetchedAt: marketData.fetchedAt,
+        plugins: offered
+      }
+    });
+    return true;
+  }
+
+  const installMatch = pathname.match(/^\/api\/plugins\/(.*)\/install$/);
+  if (installMatch) {
+    if (method !== 'POST') {
+      sendJson(res, 405, { error: 'Method not allowed' });
+      return true;
+    }
+    try {
+      const id = decodeURIComponent(installMatch[1]);
+      const plugin = await plugins.install(id);
+      broadcastEvent('plugins', {});
+      sendJson(res, 200, { plugin });
+    } catch (err) {
+      const code = err instanceof plugins.PluginError ? err.code : err instanceof URIError ? 400 : 500;
+      sendJson(res, code, { error: err instanceof URIError ? 'Invalid plugin id' : err.message });
+    }
+    return true;
+  }
+
+  const itemMatch = pathname.match(/^\/api\/plugins\/(.*)$/);
+  if (itemMatch) {
+    if (method !== 'DELETE') {
+      sendJson(res, 405, { error: 'Method not allowed' });
+      return true;
+    }
+    try {
+      const id = decodeURIComponent(itemMatch[1]);
+      plugins.remove(id);
+      broadcastEvent('plugins', {});
+      sendJson(res, 200, { removed: true });
+    } catch (err) {
+      const code = err instanceof plugins.PluginError ? err.code : err instanceof URIError ? 400 : 500;
+      sendJson(res, code, { error: err instanceof URIError ? 'Invalid plugin id' : err.message });
+    }
+    return true;
+  }
+
+  sendJson(res, 404, { error: 'Not found' });
+  return true;
+}
+
 async function handle(req, res, pathname, { token }) {
   const method = req.method;
 
   if (method === 'GET' && (pathname === BASE_PATH || pathname.startsWith(`${BASE_PATH}/`))) {
+    if (servePluginPage(res, pathname)) return true;
     serveStatic(res, pathname, token);
     return true;
   }
 
   if (!pathname.startsWith('/api/')) return false;
+
+  if (pathname === '/api/plugins' || pathname.startsWith('/api/plugins/')) {
+    return handlePlugins(req, res, method, pathname);
+  }
 
   if (sessionApi.handles(pathname)) {
     await sessionApi.handle(req, res, pathname, { token, sendJson, readJson });

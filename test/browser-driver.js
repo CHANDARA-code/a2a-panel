@@ -32,11 +32,11 @@ const TELEGRAM_SCRIPT = `
     BackButton: { show() { own.backVisible = true; }, hide() { own.backVisible = false; }, onClick: (run) => own.back.add(run), offClick: (run) => own.back.delete(run) }
   } };`;
 
-async function openBrowser() {
+async function openBrowser({ args = [] } = {}) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-browser-'));
   const proc = spawn(findBrowser(), [
     '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check',
-    '--disable-extensions', '--disable-background-networking', '--use-mock-keychain', ...(process.env.CI ? ['--no-sandbox'] : []), 'about:blank'
+    '--disable-extensions', '--disable-background-networking', '--use-mock-keychain', ...(process.env.CI ? ['--no-sandbox'] : []), ...args, 'about:blank'
   ], { stdio: ['ignore', 'ignore', 'pipe'] });
   const address = await new Promise((resolve, reject) => {
     let output = '';
@@ -73,8 +73,8 @@ async function openBrowser() {
     socket.send(JSON.stringify({ id: next, method, params, sessionId }));
   });
 
-  async function openPage(url, { width = 390, height = 844 } = {}) {
-    const { browserContextId } = await call('Target.createBrowserContext');
+  async function openPage(url, { width = 390, height = 844, privateWindow = true } = {}) {
+    const { browserContextId } = privateWindow ? await call('Target.createBrowserContext') : {};
     const { targetId } = await call('Target.createTarget', { url: 'about:blank', browserContextId });
     const { sessionId } = await call('Target.attachToTarget', { targetId, flatten: true });
     const send = (method, params) => call(method, params, sessionId);

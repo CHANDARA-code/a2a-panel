@@ -23,6 +23,7 @@ const DEFINITIONS = [
   { key: 'A2A_UPDATE_CHECK', group: 'updates', type: 'bool', default: true, label: 'Check for updates', help: 'Asks the npm registry for a newer version at most every 6 hours and shows the Update button.' },
   { key: 'A2A_NPM_REGISTRY', group: 'updates', type: 'url', default: 'https://registry.npmjs.org', label: 'npm registry', help: 'Registry the update check asks.' },
   { key: 'A2A_NPM_BIN', group: 'updates', type: 'path', default: '', label: 'npm command', help: 'npm used to install an update. Empty uses the npm next to Node.js.' },
+  { key: 'A2A_PLUGIN_MARKET', group: 'updates', type: 'url', default: 'https://raw.githubusercontent.com/CHANDARA-code/a2a-panel/main/plugins/market.json', label: 'Plugin market', help: 'Address of the market.json list that offers plugins.' },
   { key: 'A2A_TELEGRAM_ENABLED', group: 'telegram', type: 'bool', default: false, label: 'Telegram remote control', help: 'Listen for commands from your Telegram chat and send notifications there.' },
   { key: 'A2A_TELEGRAM_BOT_TOKEN', group: 'telegram', type: 'secret', default: '', pattern: /^\d{5,16}:[\w-]{30,64}$/, hint: 'a Telegram bot token (digits, a colon, then letters)', label: 'Bot token', help: 'From @BotFather. Stored only in settings.json in your data folder, readable only by you.' },
   { key: 'A2A_TELEGRAM_CHAT_ID', group: 'telegram', type: 'chat', default: '', label: 'Chat id', help: 'The only chat the bot listens to and writes to.' },

@@ -590,6 +590,7 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
           <div style={grid}>
             {field("A2A_UPDATE_CHECK")}
             {field("A2A_NPM_REGISTRY")}
+            {field("A2A_PLUGIN_MARKET")}
             {field("A2A_NPM_BIN")}
           </div>
           {groupFooter("updates")}

@@ -48,6 +48,7 @@ import { SessionTerminal } from "./SessionTerminal";
 export interface SessionsViewProps {
   isMobile: boolean;
   onSessionsChange?: (sessions: Session[]) => void;
+  initialSessionId?: string | null;
 }
 
 type SessionFilter = "all" | "waiting" | "working" | "stopped";
@@ -109,7 +110,7 @@ function SessionKindIcon({ kind, size = 18 }: { kind: Session["kind"]; size?: nu
   return <ProviderIcon provider={kind} size={size} />;
 }
 
-export function SessionsView({ isMobile, onSessionsChange }: SessionsViewProps) {
+export function SessionsView({ isMobile, onSessionsChange, initialSessionId }: SessionsViewProps) {
   const { token } = theme.useToken();
   const { message } = AntApp.useApp();
 
@@ -122,7 +123,11 @@ export function SessionsView({ isMobile, onSessionsChange }: SessionsViewProps) 
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [filter, setFilter] = useState<SessionFilter>("all");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialSessionId ?? null);
+
+  useEffect(() => {
+    if (initialSessionId) setSelectedId(initialSessionId);
+  }, [initialSessionId]);
 
   const [newModalOpen, setNewModalOpen] = useState(false);
   const [hostsModalOpen, setHostsModalOpen] = useState(false);

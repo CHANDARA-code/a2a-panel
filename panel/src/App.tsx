@@ -20,7 +20,7 @@ import {
 } from "antd";
 import { BellOutlined, CloudDownloadOutlined, DesktopOutlined, MoonOutlined, PlusOutlined, ReloadOutlined, SettingOutlined, SunOutlined } from "@ant-design/icons";
 import { api } from "./api";
-import type { Approval, DispatchInput, Session, Task, VersionInfo } from "./api";
+import type { Approval, DispatchInput, Plugin, Session, Task, VersionInfo } from "./api";
 import { isDesktopApp } from "./desktop";
 import { formatUptime } from "./format";
 import { useServerConnection, useServerEvent } from "./events";
@@ -37,7 +37,7 @@ import { VersionLabel } from "./components/VersionLabel";
 const VISUALLY_HIDDEN = { position: "absolute", width: 1, height: 1, margin: 0, overflow: "hidden", clipPath: "inset(50%)" } as const;
 
 type Filter = "all" | "running" | "completed" | "failed" | "cancelled" | "stale";
-type View = "tasks" | "sessions" | "teams" | "accounts" | "usage" | "presets" | "settings";
+type View = "tasks" | "sessions" | "teams" | "accounts" | "usage" | "presets" | "plugins" | "settings";
 
 const SessionsView = lazy(() => import("./components/SessionsView").then((m) => ({ default: m.SessionsView })));
 const PresetsView = lazy(() => import("./components/PresetsView").then((m) => ({ default: m.PresetsView })));
@@ -45,15 +45,26 @@ const AccountsView = lazy(() => import("./components/AccountsView").then((m) => 
 const TeamsView = lazy(() => import("./components/TeamsView").then((m) => ({ default: m.TeamsView })));
 const UsageView = lazy(() => import("./components/UsageView").then((m) => ({ default: m.UsageView })));
 const SettingsView = lazy(() => import("./components/SettingsView").then((m) => ({ default: m.SettingsView })));
+const PluginsView = lazy(() => import("./components/PluginsView").then((m) => ({ default: m.PluginsView })));
+const PluginFrame = lazy(() => import("./components/PluginFrame").then((m) => ({ default: m.PluginFrame })));
 
-const viewFromHash = (): View => {
-  if (window.location.hash === "#sessions") return "sessions";
-  if (window.location.hash === "#teams") return "teams";
-  if (window.location.hash === "#accounts") return "accounts";
-  if (window.location.hash === "#usage") return "usage";
-  if (window.location.hash === "#presets") return "presets";
-  if (window.location.hash === "#settings") return "settings";
-  return "tasks";
+const routeFromHash = (): { view: View; pluginId: string | null } => {
+  const hash = window.location.hash;
+  if (hash === "#sessions") return { view: "sessions", pluginId: null };
+  if (hash === "#teams") return { view: "teams", pluginId: null };
+  if (hash === "#accounts") return { view: "accounts", pluginId: null };
+  if (hash === "#usage") return { view: "usage", pluginId: null };
+  if (hash === "#presets") return { view: "presets", pluginId: null };
+  if (hash === "#settings") return { view: "settings", pluginId: null };
+  if (hash === "#plugins") return { view: "plugins", pluginId: null };
+  if (hash.startsWith("#plugins/")) {
+    try {
+      const id = decodeURIComponent(hash.slice(9));
+      if (id) return { view: "plugins", pluginId: id };
+    } catch {}
+    return { view: "plugins", pluginId: null };
+  }
+  return { view: "tasks", pluginId: null };
 };
 
 const FILTERS: { value: Filter; label: string }[] = [
@@ -155,18 +166,52 @@ function Panel() {
   const [composerOpen, setComposerOpen] = useState(false);
   const [composerInitial, setComposerInitial] = useState<Partial<DispatchInput> | undefined>(undefined);
   const [cancelling, setCancelling] = useState<Set<string>>(new Set());
-  const [view, setView] = useState<View>(viewFromHash);
+  const [route, setRoute] = useState(routeFromHash);
+  const [openPlugin, setOpenPlugin] = useState<Plugin | null>(null);
+  const [targetSessionId, setTargetSessionId] = useState<string | null>(null);
+  const view = route.view;
+  const activePluginId = route.pluginId;
+  const pluginPageOpen = view === "plugins" && activePluginId !== null;
 
   useEffect(() => {
-    const onHash = () => setView(viewFromHash());
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
+    const syncRoute = () => setRoute(routeFromHash());
+    window.addEventListener("hashchange", syncRoute);
+    window.addEventListener("popstate", syncRoute);
+    return () => {
+      window.removeEventListener("hashchange", syncRoute);
+      window.removeEventListener("popstate", syncRoute);
+    };
   }, []);
 
   const changeView = (next: View) => {
-    setView(next);
+    setOpenPlugin(null);
+    if (next !== "sessions") setTargetSessionId(null);
+    setRoute({ view: next, pluginId: null });
     const targetHash = next === "tasks" ? "" : `#${next}`;
     window.history.replaceState(null, "", targetHash || window.location.pathname + window.location.search);
+  };
+
+  const handleOpenPlugin = (plugin: Plugin) => {
+    setOpenPlugin(plugin);
+    setRoute({ view: "plugins", pluginId: plugin.id });
+    window.history.pushState({ fromPlugins: true }, "", `#plugins/${encodeURIComponent(plugin.id)}`);
+  };
+
+  const handleClosePlugin = () => {
+    if (window.history.state?.fromPlugins) {
+      window.history.back();
+      return;
+    }
+    setOpenPlugin(null);
+    setRoute({ view: "plugins", pluginId: null });
+    window.history.replaceState(null, "", "#plugins");
+  };
+
+  const handleOpenSession = (sessionId?: string) => {
+    setTargetSessionId(sessionId ?? null);
+    setOpenPlugin(null);
+    setRoute({ view: "sessions", pluginId: null });
+    window.history.replaceState(null, "", "#sessions");
   };
 
   const waitingSessionsCount = useMemo(
@@ -174,8 +219,13 @@ function Panel() {
     [sessions],
   );
 
+  useEffect(() => {
+    document.querySelector(".view-switch .ant-segmented-item-selected")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [view, isMobile]);
+
   const viewSwitch = (
     <Segmented<View>
+      className="view-switch"
       value={view}
       onChange={changeView}
       options={[
@@ -193,6 +243,7 @@ function Panel() {
         { value: "accounts", label: "Accounts" },
         { value: "usage", label: "Usage" },
         { value: "presets", label: "Presets" },
+        { value: "plugins", label: "Plugins" },
       ]}
     />
   );
@@ -373,7 +424,14 @@ function Panel() {
         </Flex>
       </Layout.Header>
 
-      <Layout.Content style={{ width: "100%", maxWidth: 1200, margin: "0 auto", padding: isMobile ? 12 : 24 }}>
+      <Layout.Content
+        style={{
+          width: "100%",
+          maxWidth: pluginPageOpen ? "none" : 1200,
+          margin: "0 auto",
+          padding: isMobile ? 12 : pluginPageOpen ? "12px 16px" : 24,
+        }}
+      >
         <Flex vertical gap={isMobile ? 12 : 16}>
           {offline && (
             <Alert
@@ -388,8 +446,33 @@ function Panel() {
 
           {view === "sessions" && (
             <Suspense fallback={<Skeleton active />}>
-              <SessionsView isMobile={isMobile} onSessionsChange={setSessions} />
+              <SessionsView isMobile={isMobile} onSessionsChange={setSessions} initialSessionId={targetSessionId} />
             </Suspense>
+          )}
+
+          {view === "plugins" && !pluginPageOpen && (
+            <Suspense fallback={<Skeleton active />}>
+              <PluginsView isMobile={isMobile} onOpenPlugin={handleOpenPlugin} />
+            </Suspense>
+          )}
+
+          {pluginPageOpen && (
+            <div className="plugin-page" style={{ viewTransitionName: `plugin-art-${activePluginId.replace(/[^a-zA-Z0-9_-]/g, "-")}` }}>
+              <Suspense fallback={<Skeleton active />}>
+                <PluginFrame
+                  pluginId={activePluginId}
+                  plugin={openPlugin?.id === activePluginId ? openPlugin : null}
+                  isMobile={isMobile}
+                  tasks={all}
+                  sessions={sessions}
+                  approvals={pendingApprovals}
+                  onBack={handleClosePlugin}
+                  onOpenTask={(taskId) => setSelectedId(taskId)}
+                  onOpenSession={handleOpenSession}
+                  onOpenApprovals={() => setApprovalsOpen(true)}
+                />
+              </Suspense>
+            </div>
           )}
 
           {view === "presets" && (

@@ -37,6 +37,7 @@ Change these in the panel under Settings: they are saved in `settings.json` in t
 | `A2A_KEEP_SIGN_INS` | on | Set to `0` to stop the daily check that [keeps sign-ins alive](accounts.md#keeping-sign-ins-alive). |
 | `A2A_UPDATE_CHECK` | on | Set to `0` to stop asking the npm registry for a newer version (no Update button). |
 | `A2A_NPM_REGISTRY` | `https://registry.npmjs.org` | Registry the update check asks. |
+| `A2A_PLUGIN_MARKET` | `market.json` of this repository | List of [plugins](plugins.md) the panel offers. |
 | `A2A_NPM_BIN` | the `npm` next to Node.js | npm used to install an update. |
 
 A stopped task shows `failed` with the reason (`Timed out after …` or `No output for …`).

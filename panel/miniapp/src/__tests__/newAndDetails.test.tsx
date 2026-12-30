@@ -168,7 +168,7 @@ describe("NewScreen", () => {
       expect(revealed).toEqual([]);
       fireEvent.click(screen.getByRole("button", { name: "Send message" }));
       await screen.findByText("Message sent to your team leader.");
-      expect(revealed).toEqual(["Message sent to your team leader."]);
+      await waitFor(() => expect(revealed).toEqual(["Message sent to your team leader."]));
       viewport.dispatchEvent(new Event("resize"));
       expect(revealed).toHaveLength(2);
       cleanup();
