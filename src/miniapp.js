@@ -27,6 +27,7 @@ let listening = { listening: false, port: 0, error: null };
 let instance = '';
 let button = { state: 'off', error: null };
 let buttonKey = '';
+let buttonCall = Promise.resolve();
 let portTimer = null;
 let starting = 0;
 
@@ -212,7 +213,9 @@ async function updateButton() {
   if (key === buttonKey) return;
   if (!target && !buttonKey) return;
   buttonKey = key;
-  const next = await hooks.setButton({ url: target, users: ids }).catch((err) => ({ state: 'failed', error: err.message }));
+  const call = hooks.setButton({ url: target, users: ids }).catch((err) => ({ state: 'failed', error: err.message }));
+  buttonCall = call;
+  const next = await call;
   if (key !== buttonKey) return;
   button = next;
   if (next.state === 'failed') buttonKey = 'failed';
@@ -299,9 +302,11 @@ function reconnect() {
 }
 
 function telegramReady() {
-  if (button.state === 'set') return;
-  buttonKey = buttonKey && 'changed';
-  updateButton().catch(() => {});
+  buttonCall.then(() => {
+    if (button.state === 'set') return;
+    buttonKey = buttonKey && 'changed';
+    return updateButton();
+  }).catch(() => {});
 }
 
 function stopNow() {

@@ -65,13 +65,20 @@ function startTelegram() {
         return;
       }
       state.calls.push({ method, body });
-      if (method === 'getMe') return void reply({ id: 4242, is_bot: true, username: 'a2a_test_bot' });
+      if (method === 'getMe') {
+        const readyDuringTheFirstButton = (left) => {
+          if (left && !state.calls.some((call) => call.method === 'setChatMenuButton')) return void setTimeout(readyDuringTheFirstButton, 20, left - 1);
+          reply({ id: 4242, is_bot: true, username: 'a2a_test_bot' });
+        };
+        return void readyDuringTheFirstButton(150);
+      }
       if (method === 'getWebhookInfo') return void reply({ url: '' });
       if (method === 'setChatMenuButton' && state.unreachable.has(body.chat_id)) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, description: 'Bad Request: chat not found' }));
         return;
       }
+      if (method === 'setChatMenuButton') return void setTimeout(reply, 120, true);
       if (method === 'sendMessage') return void reply({ message_id: state.next + 1000, chat: { id: body.chat_id } });
       reply(true);
     });
@@ -294,6 +301,7 @@ test('through the tunnel nobody reaches the panel, its token, other files or ano
       cut.write(`POST /api/session HTTP/1.1\r\nHost: 127.0.0.1:${main.appPort}\r\nContent-Type: application/json\r\nContent-Length: 50\r\nCF-Connecting-IP: 5.5.5.5\r\n\r\n{`);
       setTimeout(() => cut.destroy(), 100);
     });
+    cut.on('error', () => {});
     cut.on('close', () => setTimeout(resolve, 100));
   });
   assert.doesNotMatch(main.output.slice(quiet), /\[A2A Mini App\]/, 'strangers cannot fill the log');
