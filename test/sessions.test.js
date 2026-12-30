@@ -1005,6 +1005,10 @@ test('Teamwork: idle queueing, sender label, answer, 3-step limit, circle check,
   const { session: s3 } = await conn.request('create', { kind: 'claude', name: 'agent-3', workspace: sandbox.workspace, autonomy: 'ask', source: 'panel' });
   const { session: s4 } = await conn.request('create', { kind: 'claude', name: 'agent-4', workspace: sandbox.workspace, autonomy: 'ask', source: 'panel' });
   const { session: s5 } = await conn.request('create', { kind: 'claude', name: 'agent-5', workspace: sandbox.workspace, autonomy: 'ask', source: 'panel' });
+  assert.strictEqual(s5.state, 'starting');
+  for (const autonomy of ['plan', 'ask']) {
+    assert.strictEqual((await conn.request('mode', { id: s5.id, autonomy, source: 'panel' })).session.autonomy, autonomy, 'a change right after the start waits until the session is ready');
+  }
 
   const reported = async (payload) => {
     await conn.request('report', { id: s5.id, event: 'PostToolUse', payload });

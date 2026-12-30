@@ -38,6 +38,7 @@ const MODE_WAIT_MS = 2000;
 const MODE_ROUNDS = 2;
 const MODE_LOOK_MS = 40;
 const MODE_LATE_MS = 1500;
+const MODE_START_MS = 8000;
 const SAVE_SCREENS_MS = 30000;
 const IDLE_EXIT_MS = Number(process.env.A2A_SESSION_IDLE_EXIT_MS) || 5 * 60 * 1000;
 const ESTIMATE_LINES = 60;
@@ -450,6 +451,7 @@ class SessionHost {
     if (source === 'session') throw new HostError('Only the user can change this', 403);
     const session = this.get(id);
     const { info } = session;
+    for (const end = Date.now() + MODE_START_MS; session.terminal && info.state === 'starting' && Date.now() < end;) await new Promise((resolve) => setTimeout(resolve, MODE_LOOK_MS));
     await this.noteShownMode(session);
     if (session.switching) throw new HostError(`The mode of "${info.name}" is being changed right now`, 409);
     const change = this.modeChange(session, { autonomy, effort });

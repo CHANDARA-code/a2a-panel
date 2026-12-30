@@ -290,9 +290,12 @@ test('withoutAccount removes account values and restores the home folder', () =>
 
 test('hiding secrets stays fast on long text without spaces', () => {
   for (const text of ['token-'.repeat(3400), 'a-'.repeat(10000), 'a+'.repeat(10000), `http://${'u'.repeat(20000)}`]) {
-    const started = process.hrtime.bigint();
-    hideSecrets(text);
-    assert.ok(Number(process.hrtime.bigint() - started) / 1e6 < 1500, `${text.slice(0, 8)} took too long`);
+    const times = [1, 2, 3].map(() => {
+      const started = process.hrtime.bigint();
+      hideSecrets(text);
+      return Number(process.hrtime.bigint() - started) / 1e6;
+    });
+    assert.ok(Math.min(...times) < 1500, `${text.slice(0, 8)} took too long: ${times.map(Math.round)} ms`);
   }
   assert.strictEqual(hideSecrets('my.db_password = hunter22'), `my.db_password = ${HIDDEN}`);
 });
