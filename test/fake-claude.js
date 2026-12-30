@@ -129,7 +129,7 @@ if (args[0] === '--help') {
       process.exit(0);
       break;
     case 'quota':
-      console.log('{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1793278800,"rateLimitType":"five_hour","overageStatus":"rejected","isUsingOverage":false,"unifiedWindows":{"five_hour":{"utilization":0.22,"resetsAt":1793278800},"seven_day":{"utilization":0.26,"resetsAt":1793520000}}}}');
+      console.log('{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":4102444800,"rateLimitType":"five_hour","overageStatus":"rejected","isUsingOverage":false,"unifiedWindows":{"five_hour":{"utilization":0.22,"resetsAt":4102444800},"seven_day":{"utilization":0.26,"resetsAt":4102531200}}}}');
       console.log('{"type":"system","subtype":"init","session_id":"claude-session-quota"}');
       console.log('{"type":"assistant","message":{"content":[{"type":"text","text":"Quota run complete."}]}}');
       console.log('{"type":"result","subtype":"success","is_error":false,"result":"Quota run complete.","session_id":"claude-session-quota","duration_ms":1000,"total_cost_usd":0.155,"permission_denials":[],"usage":{"input_tokens":10,"cache_creation_input_tokens":5,"cache_read_input_tokens":20,"output_tokens":15},"modelUsage":{"claude-opus-5-5":{"inputTokens":4,"outputTokens":299,"cacheReadInputTokens":59935,"cacheCreationInputTokens":17132,"costUSD":0.155039}}}');

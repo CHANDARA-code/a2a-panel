@@ -313,6 +313,27 @@ test('sign-in: strangers, forged data, wrong formats and too many tries are refu
   assert.strictEqual(gone.body.code, 'session-expired');
 });
 
+test('usage is shown without private account data, and the page is told when it changes', async () => {
+  assert.strictEqual((await main.app('GET', '/api/usage')).status, 401);
+  const token = await main.signIn();
+  const { status, body } = await main.app('GET', '/api/usage', { token });
+  assert.strictEqual(status, 200);
+  const agy = body.accounts.find((account) => account.id === 'agy');
+  assert.deepStrictEqual(Object.keys(agy).sort(), ['budget', 'budgetUsed', 'id', 'label', 'last7d', 'limits', 'provider', 'sharesSignInWith', 'today']);
+  assert.strictEqual(agy.budget, null);
+
+  const { revision, usageStamp } = (await main.app('GET', '/api/state', { token })).body;
+  const held = main.app('GET', `/api/state?after=${revision}`, { token });
+  await sleep(100);
+  assert.strictEqual((await main.panel('PUT', '/api/accounts/agy/budget', { period: 'day', tokens: 5000, stop: false })).status, 200);
+  const woken = await held;
+  assert.strictEqual(woken.status, 200);
+  assert.notStrictEqual(woken.body.usageStamp, usageStamp);
+  const after = (await main.app('GET', '/api/usage', { token })).body.accounts.find((account) => account.id === 'agy');
+  assert.deepStrictEqual([after.budget.tokens, after.budgetUsed.percent], [5000, 0]);
+  await main.panel('DELETE', '/api/accounts/agy/budget');
+});
+
 test('from request to result: the card, the held state request, the approval, the task and its log', async () => {
   const token = await main.signIn();
   const options = (await main.app('GET', '/api/options', { token })).body;

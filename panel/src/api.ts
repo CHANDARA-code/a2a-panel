@@ -1,3 +1,7 @@
+import type { AccountBudget, AccountLimits, BudgetUsed } from "./limits";
+
+export type { AccountBudget, AccountLimits, BudgetUsed, WindowLimit } from "./limits";
+
 export type TaskStatus = "running" | "completed" | "failed" | "cancelled" | "stale";
 
 export interface Task {
@@ -124,32 +128,6 @@ export interface AccountStatus {
 export interface AccountUsage {
   tasks: number;
   total_tokens: number;
-}
-
-export interface WindowLimit {
-  name: string;
-  label: string;
-  usedPercent: number | null;
-  resetsAt: string | null;
-}
-
-export interface AccountLimits {
-  checkedAt: string;
-  status: "ok" | "limited" | "unknown";
-  detail: string | null;
-  windows: WindowLimit[];
-}
-
-export interface AccountBudget {
-  period: "day" | "week" | "month";
-  tokens: number;
-  stop: boolean;
-}
-
-export interface BudgetUsed {
-  tokens: number;
-  percent: number;
-  periodStart: string;
 }
 
 export interface AccountUsageEntry {

@@ -856,8 +856,8 @@ function runAgyTask({ role, prompt, workspace, mode = 'accept-edits', effort = '
       taskRecord.changes = describeChanges(targetCwd, workspaceBefore);
       recordUsage(taskRecord);
       try {
-        const { parseClaudeQuota, parseCodexQuota, findCodexRolloutRateLimits, checkAgyQuotaExhaustion } = require('./usage');
-        const { updateAccountLimits } = require('./accounts');
+        const { parseClaudeQuota, parseCodexQuota, findCodexRolloutRateLimits, checkAgyQuotaExhaustion, limitsAfterSuccess } = require('./usage');
+        const { updateAccountLimits, getAccount } = require('./accounts');
         let newLimits = null;
         if (provider === 'claude') {
           newLimits = parseClaudeQuota(taskRecord.rateLimitInfo, taskRecord);
@@ -872,6 +872,7 @@ function runAgyTask({ role, prompt, workspace, mode = 'accept-edits', effort = '
         } else if (provider === 'agy') {
           newLimits = checkAgyQuotaExhaustion(taskRecord, stderrTail);
         }
+        newLimits = newLimits || limitsAfterSuccess((getAccount(resolvedAcc.id) || {}).limits, taskRecord);
         if (newLimits) {
           updateAccountLimits(resolvedAcc.id, newLimits);
         }

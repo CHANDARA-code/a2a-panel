@@ -209,6 +209,7 @@ function create({ source, instance, publicHost }) {
 
     if (method === 'GET' && pathname === '/api/state') return holdState(res, session, url.searchParams.get('after'));
     if (method === 'GET' && pathname === '/api/options') return send(res, 200, source.options());
+    if (method === 'GET' && pathname === '/api/usage') return send(res, 200, source.usage());
     if (method === 'DELETE' && pathname === '/api/session') {
       auth.signOut(session.key);
       return send(res, 204, null);

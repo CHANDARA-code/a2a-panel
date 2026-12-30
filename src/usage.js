@@ -2,6 +2,10 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
+const LIMIT_MEMORY_MS = 7 * 86400000;
+const UNIT_MS = { d: 86400000, h: 3600000, m: 60000, s: 1000 };
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
 function getPeriodStart(period, now = new Date()) {
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
   if (period === 'day') {
@@ -278,7 +282,7 @@ function getAccountsUsageReport(days = 30, now = new Date()) {
       byRole,
       byModel,
       lastUsedAt,
-      limits: acc.limits || null,
+      limits: limitsView(acc.limits),
       budget: acc.budget || null,
       budgetUsed
     };
@@ -336,12 +340,13 @@ function parseClaudeQuota(rateLimitInfo, taskRecord) {
       resetsAt
     });
   }
-  const isLimited = (rateLimitInfo.status && rateLimitInfo.status !== 'allowed') ||
-    Boolean(taskRecord && taskRecord.status === 'failed' && /usage limit|hit your limit|rate limit/i.test(taskRecord.agentError || ''));
+  const refused = Boolean(rateLimitInfo.status) && !String(rateLimitInfo.status).startsWith('allowed');
+  const failedOnLimit = Boolean(taskRecord && taskRecord.status === 'failed' && /usage limit|hit your limit|rate limit/i.test(taskRecord.agentError || ''));
+  const isLimited = failedOnLimit || (refused && !(taskRecord && taskRecord.status === 'completed'));
   return {
     checkedAt: new Date().toISOString(),
     status: isLimited ? 'limited' : 'ok',
-    detail: isLimited ? (taskRecord && taskRecord.agentError) || (rateLimitInfo.status !== 'allowed' ? rateLimitInfo.status : null) : null,
+    detail: isLimited ? (taskRecord && taskRecord.agentError) || (refused ? rateLimitInfo.status : null) : null,
     windows
   };
 }
@@ -433,17 +438,78 @@ function checkAgyQuotaExhaustion(taskRecord, stderrTail = '') {
       checkedAt: new Date().toISOString(),
       status: 'limited',
       detail: match ? match[0] : 'Quota or rate limit reached',
+      resetsAt: resetTimeIn(failureText),
       windows: []
     };
   }
   return null;
 }
 
+function resetTimeIn(text, now = Date.now()) {
+  const [, duration] = text.match(/resets?\s+in\s+((?:\d+\s*[dhms][a-z]*[\s,]*)+)/i) || [];
+  if (!duration) return null;
+  const ms = [...duration.matchAll(/(\d+)\s*([dhms])/gi)].reduce((sum, [, amount, unit]) => sum + Number(amount) * UNIT_MS[unit.toLowerCase()], 0);
+  return ms > 0 && ms <= 31 * UNIT_MS.d ? new Date(now + ms).toISOString() : null;
+}
+
+function limitsAfterSuccess(limits, taskRecord) {
+  if (!limits || limits.status !== 'limited' || !taskRecord || taskRecord.status !== 'completed') return null;
+  if (Date.parse(taskRecord.startedAt) < Date.parse(limits.checkedAt)) return null;
+  return { checkedAt: new Date().toISOString(), status: 'ok', detail: null, windows: [] };
+}
+
+function limitsView(limits) {
+  if (!limits) return null;
+  const forgottenAt = new Date((Date.parse(limits.checkedAt) || 0) + LIMIT_MEMORY_MS).toISOString();
+  const windows = (limits.windows || []).map((win) => ({ ...win, validUntil: win.resetsAt || forgottenAt }));
+  const highest = Math.max(0, ...windows.map((win) => win.usedPercent || 0));
+  const blocking = windows.filter((win) => (win.usedPercent || 0) >= Math.min(100, highest)).map((win) => win.validUntil).sort();
+  return { ...limits, windows, validUntil: limits.resetsAt || blocking.pop() || forgottenAt };
+}
+
+const isOutdated = (validUntil, now = new Date()) => Date.parse(validUntil) <= now.getTime();
+
+function formatMoment(iso, now = new Date()) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return 'at an unknown time';
+  const time = `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+  return date.toDateString() === now.toDateString() ? time : `${MONTHS[date.getMonth()]} ${date.getDate()} ${time}`;
+}
+
+function describeLimits(limits, now = new Date()) {
+  const view = limitsView(limits);
+  if (!view || (view.status !== 'limited' && !view.windows.length)) return [];
+  const parts = [];
+  if (view.status === 'limited') {
+    parts.push(isOutdated(view.validUntil, now)
+      ? 'an earlier limit is out of date, try this account again'
+      : `LIMITED${view.detail ? `: ${view.detail}` : ''}${view.resetsAt ? ` (resets ${formatMoment(view.resetsAt, now)})` : ''}`);
+  }
+  for (const win of view.windows) {
+    if (isOutdated(win.validUntil, now)) parts.push(`${win.label} out of date (was ${win.usedPercent}%)`);
+    else parts.push(`${win.label} ${win.usedPercent}%${win.resetsAt ? ` (resets ${formatMoment(win.resetsAt, now)})` : ''}`);
+  }
+  parts.push(`checked ${formatMoment(view.checkedAt, now)}`);
+  return parts;
+}
+
+function fileStamp(file) {
+  try {
+    const { mtimeMs, size } = fs.statSync(file);
+    return `${mtimeMs}:${size}`;
+  } catch (err) {
+    return 'none';
+  }
+}
+
+function usageStamp() {
+  return `${fileStamp(require('./dispatcher').USAGE_LOG)}|${fileStamp(path.join(require('./accounts').getAccountsDir(), 'accounts.json'))}`;
+}
+
 function formatAccountUsageForMcp(now = new Date()) {
   const { listAccounts } = require('./accounts');
   const accountsList = listAccounts();
   const allRecords = readUsageRecords();
-  const pad = (n) => String(n).padStart(2, '0');
   const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
   const last7dStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6, 0, 0, 0, 0);
 
@@ -465,18 +531,7 @@ function formatAccountUsageForMcp(now = new Date()) {
       `7 days ${last7dTokens.toLocaleString('en-US')} tokens`
     ];
 
-    if (acc.limits && Array.isArray(acc.limits.windows) && acc.limits.windows.length > 0) {
-      for (const w of acc.limits.windows) {
-        let winStr = `${w.label} ${w.usedPercent}%`;
-        if (w.resetsAt) {
-          const d = new Date(w.resetsAt);
-          winStr += ` (resets ${pad(d.getHours())}:${pad(d.getMinutes())})`;
-        }
-        parts.push(winStr);
-      }
-    } else if (acc.limits && acc.limits.status === 'limited') {
-      parts.push(`limited${acc.limits.detail ? ': ' + acc.limits.detail : ''}`);
-    }
+    parts.push(...describeLimits(acc.limits, now));
 
     if (acc.budget) {
       const bUsed = getBudgetUsed(acc, allRecords, now);
@@ -506,5 +561,10 @@ module.exports = {
   parseCodexQuota,
   findCodexRolloutRateLimits,
   checkAgyQuotaExhaustion,
+  resetTimeIn,
+  limitsAfterSuccess,
+  limitsView,
+  describeLimits,
+  usageStamp,
   formatAccountUsageForMcp
 };

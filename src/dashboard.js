@@ -17,6 +17,7 @@ const sessionApi = require('./session-api');
 const approvals = require('./approvals');
 const actions = require('./remote-actions');
 const miniapp = require('./miniapp');
+const { usageStamp } = require('./usage');
 
 const BASE_PATH = '/dashboard';
 const DIST_DIR = path.join(PACKAGE_ROOT, 'panel', 'dist');
@@ -536,7 +537,7 @@ async function handlePresets(req, res, method, pathname) {
 }
 
 function decorateAccount(acc) {
-  const { getBudgetUsed, accountUsageTotals } = require('./usage');
+  const { getBudgetUsed, accountUsageTotals, limitsView } = require('./usage');
   const u = accountUsageTotals(acc);
   return {
     ...acc,
@@ -547,7 +548,7 @@ function decorateAccount(acc) {
     yearToken: acc.yearToken || null,
     usage: { tasks: u.tasks, total_tokens: u.total_tokens },
     budget: acc.budget || null,
-    limits: acc.limits || null,
+    limits: limitsView(acc.limits),
     budgetUsed: acc.budget ? getBudgetUsed(acc) : null,
     avatarUrl: acc.avatarUrl || null,
     apiKey: acc.apiKey ? { ...acc.apiKey, serviceName: (apiServices.getService(acc.apiKey.service) || { name: acc.apiKey.service }).name } : null
@@ -1134,16 +1135,6 @@ function handleLogStream(req, res, id, query) {
   res.on('error', cleanup);
 }
 
-function getUsageStamp() {
-  const usageFile = path.join(LOGS_DIR, 'usage.jsonl');
-  try {
-    const s = fs.statSync(usageFile);
-    return `${s.mtimeMs}:${s.size}`;
-  } catch (err) {
-    return 'none';
-  }
-}
-
 function dirJsonStamp(dir) {
   if (!fs.existsSync(dir)) return '';
   try {
@@ -1204,10 +1195,11 @@ function watcherTick() {
 
   for (const client of [...logClients]) sendLogChunk(client);
 
-  const currentUsageStamp = getUsageStamp();
+  const currentUsageStamp = usageStamp();
   if (currentUsageStamp !== lastUsageStamp) {
     lastUsageStamp = currentUsageStamp;
     broadcastEvent('usage', {});
+    miniapp.changed();
   }
 
   const currentTeamsStamp = getTeamsStamp();
@@ -1230,7 +1222,7 @@ function startWatcher() {
   lastTasksStamp = getTasksStamp();
   lastTasksList = listTasks();
   lastTaskPrints = taskPrints(lastTasksList);
-  lastUsageStamp = getUsageStamp();
+  lastUsageStamp = usageStamp();
   lastTeamsStamp = getTeamsStamp();
   pingTicks = 0;
   watcherTimer = setInterval(watcherTick, 1500);

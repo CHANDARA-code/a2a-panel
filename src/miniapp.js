@@ -7,12 +7,14 @@ const remoteLock = require('./remote-lock');
 const tunnel = require('./tunnel');
 const { create: createGateway, GatewayError } = require('./miniapp-gateway');
 const { hideSecrets } = require('./secret-filter');
+const usage = require('./usage');
 
 const VERSION = require('../package.json').version;
 const STARTED_AT = new Date().toISOString();
 const STATE_TASKS = 50;
 const STATE_RUNS = 20;
 const STATE_DECIDED = 20;
+const USAGE_DAYS = 7;
 const MAX_MESSAGE = 4000;
 const SCREEN_LINES = 120;
 const SCREEN_CHARS = 20000;
@@ -41,6 +43,10 @@ function taskView({ id, role, account, provider, status, startedAt, finishedAt, 
   return { id, role, account: account || 'agy', provider: provider || 'agy', status, startedAt, finishedAt, preview: hideSecrets(promptPreview), cancellable, error: error ? hideSecrets(error) : null };
 }
 
+function usageView({ id, label, provider, sharesSignInWith, today, last7d, limits, budget, budgetUsed }) {
+  return { id, label, provider, sharesSignInWith, today, last7d, limits: limits && { ...limits, detail: limits.detail ? hideSecrets(limits.detail) : null }, budget, budgetUsed };
+}
+
 function runView(run) {
   return {
     id: run.id,
@@ -63,6 +69,7 @@ const source = {
     const tasks = hooks.listTasks();
     const { pending, history } = approvals.list({ history: STATE_DECIDED });
     return {
+      usageStamp: usage.usageStamp(),
       server: { version: VERSION, startedAt: STARTED_AT, running: tasks.filter((task) => task.status === 'running').length, limit: settings.get('A2A_MAX_CONCURRENT') },
       permissions: { startWork: work.allowed, startWorkReason: work.reason, terminals },
       tasks: tasks.slice(0, STATE_TASKS).map(taskView),
@@ -84,6 +91,10 @@ const source = {
       modes: ['accept-edits', 'plan'],
       efforts: ['low', 'medium', 'high']
     };
+  },
+
+  usage() {
+    return { accounts: usage.getAccountsUsageReport(USAGE_DAYS).accounts.map(usageView) };
   },
 
   task(id) {

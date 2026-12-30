@@ -1635,7 +1635,7 @@ function handleUsage(args = []) {
       console.log(`  ${role.padEnd(26)} ${String(info.tasks).padStart(4)} task(s)  ${fmt(info.total_tokens)} tokens`);
     }
   }
-  const { getAccountsUsageReport } = require('./usage');
+  const { getAccountsUsageReport, describeLimits } = require('./usage');
   const report = getAccountsUsageReport(days);
   if (report.accounts && report.accounts.length) {
     console.log(`\nBy account (${days} days: ${report.from} to ${report.to})`);
@@ -1643,21 +1643,8 @@ function handleUsage(args = []) {
       const pName = (providers.PROVIDERS[a.provider] && providers.PROVIDERS[a.provider].name) || a.provider;
       console.log(`  ${a.id.padEnd(16)} (${pName}, ${a.label})`);
       console.log(`    today: ${fmt(a.today.total_tokens)} tokens · 7 days: ${fmt(a.last7d.total_tokens)} tokens · ${days} days: ${fmt(a.totals.total_tokens)} tokens`);
-      if (a.limits && a.limits.windows && a.limits.windows.length) {
-        const winStrs = a.limits.windows.map((w) => {
-          let s = `${w.label}: ${w.usedPercent}%`;
-          if (w.resetsAt) {
-            const d = new Date(w.resetsAt);
-            const hh = String(d.getHours()).padStart(2, '0');
-            const mm = String(d.getMinutes()).padStart(2, '0');
-            s += ` (resets ${hh}:${mm})`;
-          }
-          return s;
-        });
-        console.log(`    quota:   ${winStrs.join(', ')}`);
-      } else if (a.limits && a.limits.status === 'limited') {
-        console.log(`    quota:   LIMITED (${a.limits.detail || 'limit reached'})`);
-      }
+      const limits = describeLimits(a.limits);
+      if (limits.length) console.log(`    quota:   ${limits.join(' · ')}`);
       if (a.budget) {
         const bUsed = a.budgetUsed ? `${a.budgetUsed.percent}% (${fmt(a.budgetUsed.tokens)} / ${fmt(a.budget.tokens)})` : `0% (0 / ${fmt(a.budget.tokens)})`;
         console.log(`    budget:  ${bUsed} per ${a.budget.period}${a.budget.stop ? ' [enforced: stop on limit]' : ''}`);

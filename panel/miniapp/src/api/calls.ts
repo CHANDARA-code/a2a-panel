@@ -1,4 +1,5 @@
 import type {
+  AccountUsage,
   Approval,
   AuthSession,
   Options,
@@ -18,6 +19,7 @@ export interface MiniAppApi {
   signOut: () => Promise<void>;
   fetchState: (after?: string, signal?: AbortSignal) => Promise<State | null>;
   fetchOptions: (signal?: AbortSignal) => Promise<Options>;
+  fetchUsage: (signal?: AbortSignal) => Promise<AccountUsage[]>;
   fetchTaskDetail: (id: string, signal?: AbortSignal) => Promise<TaskDetail>;
   fetchSessionScreen: (id: string, signal?: AbortSignal) => Promise<SessionScreenResponse>;
   createRequest: (payload: RequestPayload, clientId?: string) => Promise<Approval>;
@@ -74,6 +76,16 @@ export function createMiniAppApi(client: MiniAppApiClient): MiniAppApi {
         signal,
       });
       return response.data;
+    },
+
+    async fetchUsage(signal?: AbortSignal): Promise<AccountUsage[]> {
+      const response = await client.request<{ accounts: AccountUsage[] }>({
+        method: "GET",
+        url: "/api/usage",
+        retryMode: "get",
+        signal,
+      });
+      return response.data.accounts;
     },
 
     async fetchTaskDetail(id: string, signal?: AbortSignal): Promise<TaskDetail> {

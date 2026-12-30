@@ -1,3 +1,5 @@
+import type { LimitSource } from "../../src/limits";
+
 export interface ServerInfo {
   version: string;
   startedAt: string;
@@ -122,8 +124,18 @@ export interface Approval {
   fingerprint: string;
 }
 
+export interface AccountUsage extends LimitSource {
+  id: string;
+  label: string;
+  provider: "agy" | "claude" | "codex";
+  sharesSignInWith: string | null;
+  today: { tasks: number; total_tokens: number };
+  last7d: { tasks: number; total_tokens: number };
+}
+
 export interface State {
   revision: string;
+  usageStamp: string;
   server: ServerInfo;
   permissions: Permissions;
   tasks: Task[];
@@ -194,7 +206,7 @@ export interface SessionScreenResponse {
 
 export type ConnectionStatus = "live" | "reconnecting" | "offline";
 
-export type TabId = "overview" | "approvals" | "new" | "sessions";
+export type TabId = "overview" | "approvals" | "new" | "sessions" | "usage";
 
 export type DetailView =
   | { type: "task"; id: string }
