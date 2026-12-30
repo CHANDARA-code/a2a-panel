@@ -17,7 +17,7 @@ export function UnlockForm({ api, onUnlocked }: UnlockFormProps) {
     if (submitting) return;
     const digits = code.replace(/\D/g, "");
     if (digits.length !== 6) {
-      setError("Enter the 6-digit unlock code.");
+      setError("Enter the 6 digits from your authenticator app.");
       return;
     }
     setSubmitting(true);
@@ -36,7 +36,7 @@ export function UnlockForm({ api, onUnlocked }: UnlockFormProps) {
   return (
     <section className="card">
       <h2 className="section-title">Terminals are locked</h2>
-      <p className="hint-text">Enter the 6-digit unlock code from your panel to view sessions.</p>
+      <p className="hint-text">Enter the 6-digit code from your authenticator app to see your sessions.</p>
       <form className="form-stack" onSubmit={(e) => void handleSubmit(e)}>
         <div className="field">
           <label htmlFor="unlock-code">6-digit code</label>

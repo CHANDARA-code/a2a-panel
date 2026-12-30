@@ -82,7 +82,7 @@ export function SessionDetailScreen({
     const controller = new AbortController();
     void loadScreen(controller.signal);
     return () => controller.abort();
-  }, [loadScreen, locked]);
+  }, [loadScreen, locked, summary?.state, summary?.message]);
 
   const handleSend = async (e: FormEvent) => {
     e.preventDefault();

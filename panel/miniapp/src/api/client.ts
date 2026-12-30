@@ -59,7 +59,7 @@ function defaultMessageForStatus(status: number, code: string): string {
   if (status === 403) return "You are not allowed to do this.";
   if (status === 404) return "This item was not found.";
   if (status === 409) return "This request already changed.";
-  if (status === 423) return "Terminal access is locked. Enter the unlock code.";
+  if (status === 423) return "Terminals are locked. Enter the code from your authenticator app.";
   if (status === 429) return "Too many requests. Wait a moment and try again.";
   if (status === 503) return "The server is busy. Try again in a moment.";
   if (status >= 500) return "Your computer had a problem handling this request.";

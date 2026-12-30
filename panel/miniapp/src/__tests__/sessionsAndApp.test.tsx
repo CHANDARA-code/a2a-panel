@@ -113,7 +113,7 @@ describe("SessionsScreen and SessionDetailScreen", () => {
 
     fireEvent.change(input, { target: { value: "12" } });
     fireEvent.submit(input.closest("form")!);
-    expect(screen.getByText("Enter the 6-digit unlock code.")).toBeInTheDocument();
+    expect(screen.getByText("Enter the 6 digits from your authenticator app.")).toBeInTheDocument();
 
     fireEvent.change(input, { target: { value: "111111" } });
     fireEvent.click(screen.getByRole("button", { name: "Unlock" }));
@@ -127,6 +127,26 @@ describe("SessionsScreen and SessionDetailScreen", () => {
       expect(unlockTerminals).toHaveBeenLastCalledWith("654321");
       expect(onStateRefresh).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it("loads the screen again when the session changes, and not when nothing changed", async () => {
+    const fetchSessionScreen = vi.fn().mockResolvedValueOnce({ session: sampleSession, text: "$ waiting" }).mockResolvedValue({ session: sampleSession, text: "$ finished" });
+    const props = {
+      sessionId: "sess-1",
+      permissions: { startWork: true, startWorkReason: null, terminals: "unlocked" as const },
+      api: makeMockApi({ fetchSessionScreen }),
+      onBack: vi.fn(),
+      onApprovalCreated: vi.fn(),
+      onStateRefresh: vi.fn(),
+      onDirtyChange: vi.fn(),
+    };
+    const view = render(<SessionDetailScreen {...props} summary={{ ...sampleSession, state: "working" }} />);
+    await screen.findByText("$ waiting");
+    view.rerender(<SessionDetailScreen {...props} permissions={{ ...props.permissions }} summary={{ ...sampleSession, state: "working" }} />);
+    expect(fetchSessionScreen).toHaveBeenCalledTimes(1);
+    view.rerender(<SessionDetailScreen {...props} summary={sampleSession} />);
+    await screen.findByText("$ finished");
+    expect(fetchSessionScreen).toHaveBeenCalledTimes(2);
   });
 
   it("lists unlocked sessions, supports Lock, views screen, refreshes, handles 423, and creates session-send request", async () => {
