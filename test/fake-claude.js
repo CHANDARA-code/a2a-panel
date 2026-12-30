@@ -93,11 +93,26 @@ if (args[0] === '--help') {
 
   let mode = process.env.FAKE_CLAUDE_MODE || 'stream';
   const replayFile = path.join(configDir, '.claude-replay');
+  const queueFile = path.join(configDir, '.claude-replay-queue');
   const modeFile = path.join(configDir, '.claude-mode');
-  if (fs.existsSync(replayFile)) mode = 'replay';
+  if (fs.existsSync(queueFile)) mode = 'replay-queue';
+  else if (fs.existsSync(replayFile)) mode = 'replay';
   else if (fs.existsSync(modeFile)) mode = fs.readFileSync(modeFile, 'utf-8').trim();
 
   switch (mode) {
+    case 'replay-queue': {
+      const items = JSON.parse(fs.readFileSync(queueFile, 'utf-8'));
+      const item = items.shift();
+      if (items.length) fs.writeFileSync(queueFile, JSON.stringify(items));
+      else fs.rmSync(queueFile, { force: true });
+      if (!item) process.exit(1);
+      if (item.delayMs) await new Promise((r) => setTimeout(r, item.delayMs));
+      if (item.stderr) process.stderr.write(item.stderr);
+      if (item.lines) process.stdout.write(item.lines.join('\n') + '\n');
+      else if (item.stdout) process.stdout.write(item.stdout);
+      process.exit(item.exitCode !== undefined ? item.exitCode : 0);
+      break;
+    }
     case 'replay':
       if (fs.existsSync(replayFile)) {
         process.stdout.write(fs.readFileSync(replayFile, 'utf-8'));
@@ -156,6 +171,19 @@ if (args[0] === '--help') {
         windowsHide: true
       }).on('exit', () => process.exit(0));
       break;
+    case 'connection-once': {
+      const resumeIdx = args.indexOf('--resume');
+      if (resumeIdx === -1) {
+        console.log('{"type":"system","subtype":"init","session_id":"claude-conn-1234"}');
+        console.log('{"type":"result","subtype":"error","is_error":true,"result":"read ECONNRESET","error":"read ECONNRESET","session_id":"claude-conn-1234","usage":{"input_tokens":15,"output_tokens":5}}');
+        process.exit(1);
+      } else {
+        const sid = args[resumeIdx + 1];
+        console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'Claude recovered', session_id: sid, usage: { input_tokens: 20, output_tokens: 10 } }));
+        process.exit(0);
+      }
+      break;
+    }
     default:
       setTimeout(() => process.exit(0), 300000);
       break;
