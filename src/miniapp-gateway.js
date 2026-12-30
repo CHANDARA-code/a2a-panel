@@ -121,6 +121,14 @@ function create({ source, instance, publicHost }) {
     });
   }
 
+  function readAddress(req) {
+    try {
+      return new URL(req.url, 'http://gateway');
+    } catch (err) {
+      throw notFound();
+    }
+  }
+
   function checkOrigin(req) {
     const host = String(req.headers.host || '').toLowerCase();
     const local = host === `127.0.0.1:${port}` || host === `localhost:${port}`;
@@ -234,7 +242,7 @@ function create({ source, instance, publicHost }) {
 
   async function handle(req, res) {
     checkOrigin(req);
-    const url = new URL(req.url, 'http://gateway');
+    const url = readAddress(req);
     const { pathname } = url;
     const reading = req.method === 'GET' || req.method === 'HEAD';
     if (reading && pathname === '/healthz') return send(res, 200, { ok: true, instance });
@@ -268,6 +276,7 @@ function create({ source, instance, publicHost }) {
   }
 
   function fail(res, err) {
+    if (res.destroyed) return undefined;
     if (Number.isInteger(err.status)) return send(res, err.status, { error: err.message, code: err.code, ...(err.approval ? { approval: err.approval } : {}) }, err.headers || {});
     console.error('[A2A Mini App]', err.message);
     return send(res, 500, { error: 'Something went wrong on your computer. Look at the panel there.', code: 'failed' });

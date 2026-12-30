@@ -290,8 +290,12 @@ test('a process that is told to stop resumes the agent it holds back, and still 
   `], { env: { ...process.env, A2A_RESOURCE_SAMPLE_MS: '1000' }, stdio: 'ignore' });
   cleanupPids.push(holder.pid);
   const deadline = Date.now() + 10000;
-  while (!stat().startsWith('T') && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
-  assert.ok(stat().startsWith('T'), 'the busy process is held back');
+  let held = false;
+  while (!held && Date.now() < deadline) {
+    held = stat().startsWith('T');
+    if (!held) await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.ok(held, 'the busy process is held back');
   const ended = new Promise((resolve) => holder.on('exit', (code, signal) => resolve(signal)));
   holder.kill('SIGTERM');
   assert.strictEqual(await ended, 'SIGTERM');

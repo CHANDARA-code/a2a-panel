@@ -758,6 +758,111 @@ test('a failed task that a fix round repairs and the leader accepts ends the run
   assert.match(notRepaired.error, /2 of 3 tasks did not complete/);
 });
 
+const ended = (runId, timeoutMs) => waitFor(() => {
+  const run = teams.getRun(runId);
+  return ['completed', 'failed', 'cancelled'].includes(run.status) ? run : null;
+}, timeoutMs);
+
+test('a batch with wrong input is refused before anything starts', () => {
+  const file = path.join(workspace, 'a-file');
+  fs.writeFileSync(file, 'x');
+  const tasks = [{ role: 'web-engineer', prompt: 'x' }];
+  for (const [input, message] of [
+    [{ title: 'x'.repeat(81) }, /title/],
+    [{ title: 7 }, /title/],
+    [{ workspace: 'relative/folder' }, /absolute path/],
+    [{ workspace: path.join(workspace, 'missing') }, /does not exist/],
+    [{ workspace: file }, /not a directory/],
+    [{ workspace: ROOT }, /bridge folder/],
+    [{ maxParallel: 0 }, /between 1 and 4/],
+    [{ maxParallel: 5 }, /between 1 and 4/],
+    [{ mode: 'auto' }, /Invalid mode/],
+    [{ tasks: [] }, /1 to 12/],
+    [{ tasks: Array(13).fill(tasks[0]) }, /1 to 12/],
+    [{ tasks: [null] }, /index 0 must be an object/],
+    [{ tasks: [{ role: 'web-engineer', prompt: ' ' }] }, /Invalid prompt/],
+    [{ tasks: [{ id: 'flag', role: 'web-engineer', prompt: '--dangerous' }] }, /Invalid prompt in task "flag"/]
+  ]) {
+    assert.throws(() => teams.startBatch({ workspace, tasks, ...input }), (err) => err instanceof teams.TeamError && err.code === 400 && message.test(err.message), JSON.stringify(input).slice(0, 80));
+  }
+  assert.strictEqual(teams.listRuns({ teamId: 'batch' }).some((run) => run.status === 'running'), false);
+});
+
+test('when all agent slots are busy, a task and the final review wait for a free one and no try is lost', async () => {
+  accounts.createAccount({ id: 'slot-lead', provider: 'claude', label: 'Slot Lead' });
+  accounts.createAccount({ id: 'slot-dev', provider: 'agy', label: 'Slot Dev' });
+  accounts.createAccount({ id: 'slot-hang', provider: 'claude', label: 'Slot Hang' });
+  setClaudeMode('slot-hang', 'hang');
+  setAgyMode('slot-dev', 'stream');
+  writeClaudeQueue('slot-lead', [
+    planEntry({ summary: 'Slots', tasks: [{ id: 't1', title: 'Work', assignee: 'slot-dev', role: 'web-engineer', prompt: 'Work', depends_on: [] }] }),
+    claudeTextEntry('Verdict: ACCEPTED', 'sess-slot-review', 10)
+  ]);
+  teams.createTeam({ id: 'team-slot', name: 'Slot Team', review: true, leader: { account: 'slot-lead' }, members: [{ account: 'slot-dev', roles: [] }] });
+  const occupy = () => dispatcher.runTask({ account: 'slot-hang', role: 'web-engineer', prompt: 'Hang', workspace, onDone: () => {} });
+  const previous = process.env.A2A_MAX_CONCURRENT;
+  let blocker = null;
+  try {
+    blocker = occupy();
+    process.env.A2A_MAX_CONCURRENT = '1';
+    const batch = teams.startBatch({ workspace, tasks: [{ id: 'w', role: 'web-engineer', account: 'slot-dev', prompt: 'Wait for me' }] });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const waiting = teams.getRun(batch.id);
+    assert.deepStrictEqual([waiting.status, waiting.tasks[0].status, waiting.tasks[0].tries], ['running', 'pending', 0]);
+    dispatcher.cancelTask(blocker.taskId);
+    const batchDone = await ended(batch.id);
+    assert.deepStrictEqual([batchDone.status, batchDone.tasks[0].tries], ['completed', 1]);
+
+    process.env.A2A_MAX_CONCURRENT = '0';
+    process.env.FAKE_AGY_STREAM_DELAY = '0.6';
+    const run = teams.startRun({ teamId: 'team-slot', goal: 'Review waits', workspace, mode: 'accept-edits' });
+    await waitFor(() => teams.getRun(run.id).tasks[0]?.taskId);
+    blocker = occupy();
+    process.env.A2A_MAX_CONCURRENT = '1';
+    await waitFor(() => teams.getRun(run.id).tasks[0].status === 'completed');
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const unreviewed = teams.getRun(run.id);
+    assert.deepStrictEqual([unreviewed.status, unreviewed.reviews], ['running', []]);
+    dispatcher.cancelTask(blocker.taskId);
+    const done = await ended(run.id);
+    assert.deepStrictEqual([done.status, done.reviewVerdict, done.reviews.length], ['completed', 'accepted', 1]);
+  } finally {
+    if (previous === undefined) delete process.env.A2A_MAX_CONCURRENT;
+    else process.env.A2A_MAX_CONCURRENT = previous;
+    delete process.env.FAKE_AGY_STREAM_DELAY;
+    if (blocker) dispatcher.cancelTask(blocker.taskId);
+  }
+});
+
+test('a program that cannot be started ends a task and a review with the reason, and the run still finishes', { skip: isWindows }, async () => {
+  accounts.createAccount({ id: 'gone-lead', provider: 'claude', label: 'Gone Lead' });
+  accounts.createAccount({ id: 'gone-dev', provider: 'agy', label: 'Gone Dev' });
+  setAgyMode('gone-dev', 'stream');
+  const previous = { AGY_BIN: process.env.AGY_BIN, CLAUDE_BIN: process.env.CLAUDE_BIN };
+  try {
+    process.env.AGY_BIN = path.join(sandbox, 'no-such-program');
+    const failed = await ended(teams.startBatch({ workspace, tasks: [{ id: 'a', role: 'web-engineer', account: 'gone-dev', prompt: 'A' }, { id: 'b', role: 'web-engineer', account: 'gone-dev', prompt: 'B', depends_on: ['a'] }] }).id);
+    assert.deepStrictEqual([failed.status, failed.tasks[0].status, failed.tasks[1].status, failed.tasks[0].tries], ['failed', 'failed', 'skipped', 1]);
+    assert.match(failed.tasks[0].error, /no-such-program|ENOENT|not found/i);
+    assert.strictEqual(failed.tasks[0].attempts.length, 1);
+
+    process.env.AGY_BIN = previous.AGY_BIN;
+    const once = path.join(sandbox, 'claude-once');
+    fs.writeFileSync(once, `#!/bin/sh\nrm -- "$0"\nexec "${FAKE_CLAUDE}" "$@"\n`, { mode: 0o755 });
+    process.env.CLAUDE_BIN = once;
+    writeClaudeQueue('gone-lead', [planEntry({ summary: 'Gone', tasks: [{ id: 't1', title: 'Work', assignee: 'gone-dev', role: 'web-engineer', prompt: 'Work', depends_on: [] }] })]);
+    teams.createTeam({ id: 'team-gone', name: 'Gone Team', review: true, leader: { account: 'gone-lead' }, members: [{ account: 'gone-dev', roles: [] }] });
+    const unreviewed = await ended(teams.startRun({ teamId: 'team-gone', goal: 'Leader disappears', workspace, mode: 'accept-edits' }).id);
+    assert.strictEqual(unreviewed.tasks[0].status, 'completed');
+    assert.strictEqual(unreviewed.reviewVerdict, null);
+    assert.strictEqual(unreviewed.review.status, 'failed');
+    assert.ok(unreviewed.review.output);
+    assert.strictEqual(unreviewed.reviews.length, 1);
+  } finally {
+    Object.assign(process.env, previous);
+  }
+});
+
 test('MCP a2a_run_batch works over stdio for blocking calls, task handles, status and cancel', async () => {
   const mcpEnv = {
     ...process.env,

@@ -553,6 +553,7 @@ function teamRetryBaseMs() {
   return 5000;
 }
 
+const allSlotsBusy = (err) => String(err.message).includes('Concurrency limit reached');
 const signInOf = (accountId) => accounts.getAccount(accountId)?.sharesSignInWith || accountId;
 
 function nextAttempt({ task, team, record, maxAttempts, limitedAccounts, isSignedIn } = {}) {
@@ -1376,13 +1377,13 @@ function startTaskExecution(runId, task) {
     task.taskId = proc.taskId;
     atomicWriteJson(runFile(runId), currentRun);
   } catch (err) {
-    if (err.message && err.message.includes('Concurrency limit reached')) {
+    if (allSlotsBusy(err)) {
       task.status = 'pending';
       task.startedAt = null;
       task.tries = Math.max(0, (task.tries || 1) - 1);
       if (retryPrompt) task.retryPrompt = retryPrompt;
       if (retryConversationId) task.retryConversationId = retryConversationId;
-      task.notBefore = new Date(Date.now() + 5000).toISOString();
+      task.notBefore = new Date(Date.now() + teamRetryBaseMs()).toISOString();
       atomicWriteJson(runFile(runId), currentRun);
       return;
     }
@@ -1675,6 +1676,12 @@ function checkReviewOrFinish(runId) {
       atomicWriteJson(runFile(runId), run);
       return;
     } catch (err) {
+      if (allSlotsBusy(err)) {
+        run.status = 'running';
+        atomicWriteJson(runFile(runId), run);
+        ensureRunTimer(runId, Date.now() + teamRetryBaseMs());
+        return;
+      }
       const roundNum = run.fixRoundsUsed || 0;
       const reviewEntry = {
         round: roundNum,

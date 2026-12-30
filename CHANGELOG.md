@@ -22,6 +22,7 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 ### Changed
 
 - When Telegram is busy, messages wait as long as Telegram asks and are sent again. Before, they failed.
+- When all agent slots are busy, the final review of a team waits for a free one. Before, the run ended without a review.
 
 ### Fixed
 

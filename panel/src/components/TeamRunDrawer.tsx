@@ -298,7 +298,7 @@ export function TeamRunDrawer({ runId, open, isMobile, onClose, onOpenTask }: Te
     {
       title: "ID",
       dataIndex: "id",
-      width: 64,
+      width: 88,
       render: (id: string) => <Typography.Text code>{id}</Typography.Text>,
     },
     {

@@ -220,6 +220,10 @@ after(async () => {
   if (!IS_WIN) await stopSessionHost(main.sandbox);
   for (const instance of instances) {
     for (const { pid } of instance.starts()) if (alive(pid)) process.kill(pid, 'SIGKILL');
+    if (!IS_WIN && instance.proc.exitCode === null && instance.proc.signalCode === null) {
+      instance.proc.kill('SIGTERM');
+      await waitFor(() => instance.proc.exitCode !== null || instance.proc.signalCode !== null, 'the end of the server', 5000).catch(() => {});
+    }
     instance.proc.kill('SIGKILL');
     fs.rmSync(instance.sandbox, { recursive: true, force: true, maxRetries: 5 });
   }
@@ -261,6 +265,16 @@ test('through the tunnel nobody reaches the panel, its token, other files or ano
     const answer = await main.app(method, url, { token, body: method === 'GET' ? undefined : {} });
     assert.ok([404, 405].includes(answer.status), `${method} ${url} ${answer.status}`);
   }
+  const quiet = main.output.length;
+  for (const url of ['//', '//:x', 'http://[']) assert.strictEqual((await main.app('GET', url)).status, 404, url);
+  await new Promise((resolve) => {
+    const cut = net.connect(main.appPort, '127.0.0.1', () => {
+      cut.write(`POST /api/session HTTP/1.1\r\nHost: 127.0.0.1:${main.appPort}\r\nContent-Type: application/json\r\nContent-Length: 50\r\nCF-Connecting-IP: 5.5.5.5\r\n\r\n{`);
+      setTimeout(() => cut.destroy(), 100);
+    });
+    cut.on('close', () => setTimeout(resolve, 100));
+  });
+  assert.doesNotMatch(main.output.slice(quiet), /\[A2A Mini App\]/, 'strangers cannot fill the log');
   assert.strictEqual((await main.app('GET', '/api/state', { headers: { 'X-A2A-Token': TOKEN, Authorization: `Bearer ${TOKEN}` } })).status, 401);
   assert.strictEqual((await main.app('GET', '/', { host: 'evil.example.com' })).status, 403);
   assert.strictEqual((await main.app('GET', '/api/state', { token, headers: { Origin: 'https://evil.example.com' } })).status, 403);
@@ -446,9 +460,76 @@ test('the approval tool: approved, rejected, no answer, and withdrawn when the a
       assert.ok(refused.error || refused.result.isError, JSON.stringify(refused));
     }
     assert.deepStrictEqual((await main.panel('GET', '/api/approvals')).body.pending, []);
+    ask(7, { title: 'Nobody is there?', timeout_minutes: 1 });
+    const late = await card('Nobody is there?');
+    assert.ok(Date.parse(late.expiresAt) - Date.now() <= 60000);
+    mcp.stdin.end();
+    await waitFor(async () => (await main.panel('GET', '/api/approvals')).body.history.find((entry) => entry.id === late.id)?.state === 'withdrawn', 'the card of the closed agent');
+    await waitFor(() => mcp.exitCode !== null, 'the end of the tool server');
   } finally {
     mcp.kill();
   }
+});
+
+test('a team from the phone: the leader plans, the plan is a card of its own, a run can be stopped', async () => {
+  const plan = {
+    summary: 'One step',
+    tasks: [{ id: 't1', title: 'Build the page', assignee: 'agy', role: 'web-engineer', prompt: 'Build the page', acceptance_criteria: ['page ok'], verification_command: 'exit 0', depends_on: [] }]
+  };
+  const text = '```json\n' + JSON.stringify(plan) + '\n```';
+  const leader = path.join(main.sandbox, 'home', '.claude');
+  fs.mkdirSync(leader, { recursive: true });
+  fs.writeFileSync(path.join(leader, '.claude-replay'), `${[
+    { type: 'system', subtype: 'init', session_id: 'sess-phone' },
+    { type: 'assistant', message: { content: [{ type: 'text', text }] } },
+    { type: 'result', subtype: 'success', is_error: false, result: text, usage: { input_tokens: 5, output_tokens: 5 } }
+  ].map((line) => JSON.stringify(line)).join('\n')}\n`);
+  assert.strictEqual((await main.panel('POST', '/api/teams', { id: 'shop', name: 'Shop team', leader: { account: 'claude' }, members: [{ account: 'agy', roles: ['web-engineer'] }] })).status, 201);
+
+  const token = await main.signIn();
+  let requests = 0;
+  const request = (kind, params) => main.app('POST', '/api/requests', { token, body: { clientId: `team-client-${++requests}`, kind, params } });
+  const approve = async ({ id, fingerprint }) => (await main.app('POST', `/api/approvals/${id}/decision`, { token, body: { decision: 'approve', fingerprint } })).body.approval;
+  const runOf = async (id) => (await main.panel('GET', `/api/team-runs/${id}`)).body.run;
+  const planCard = () => waitFor(async () => (await main.app('GET', '/api/state', { token })).body.approvals.find((entry) => entry.kind === 'build-plan' && entry.state === 'pending'), 'the plan card');
+
+  for (const [params, status] of [
+    [{ goal: 'x' }, 400],
+    [{ teamId: 'missing', goal: 'x' }, 400],
+    [{ teamId: 'shop', goal: ' ' }, 400],
+    [{ teamId: 'shop', goal: '--dangerous' }, 400],
+    [{ teamId: 'shop', goal: 'x', workspace: os.homedir() }, 403]
+  ]) assert.strictEqual((await request('start-team', params)).status, status, JSON.stringify(params));
+  for (const kind of ['cancel-run', 'build-plan']) assert.strictEqual((await request(kind, { runId: 'run_1_missing' })).status, 400, kind);
+
+  const goal = await request('start-team', { teamId: 'shop', goal: 'Make a shop' });
+  assert.strictEqual(goal.status, 201, goal.text);
+  assert.strictEqual(goal.body.approval.title, 'Let Shop team plan');
+  assert.deepStrictEqual((await main.panel('GET', '/api/team-runs?team=shop')).body.runs, []);
+  const { runId } = (await approve(goal.body.approval)).result;
+  const card = await planCard();
+  assert.strictEqual(card.risk, 'high');
+  assert.match(card.details, /Command that runs on your computer: exit 0/);
+  const waiting = await runOf(runId);
+  assert.deepStrictEqual([waiting.status, waiting.tasks[0].status], ['planned', 'pending']);
+  assert.strictEqual((await approve(card)).state, 'done');
+  const built = await waitFor(async () => {
+    const run = await runOf(runId);
+    return run.status === 'completed' && run;
+  }, 'the built plan');
+  assert.strictEqual(built.tasks[0].status, 'completed');
+  assert.strictEqual((await request('cancel-run', { runId })).status, 400);
+
+  const again = await approve((await request('start-team', { teamId: 'shop', goal: 'Make a second shop' })).body.approval);
+  const open = again.result.runId;
+  const unused = await planCard();
+  const stop = (await request('cancel-run', { runId: open })).body.approval;
+  assert.strictEqual(stop.title, 'Stop the run of Shop team');
+  assert.strictEqual((await runOf(open)).status, 'planned');
+  assert.strictEqual((await approve(stop)).state, 'done');
+  assert.strictEqual((await runOf(open)).status, 'cancelled');
+  const history = await waitFor(async () => (await main.panel('GET', '/api/approvals')).body.history.find((entry) => entry.id === unused.id), 'the void plan card');
+  assert.strictEqual(history.state, 'withdrawn');
 });
 
 test('a batch starts through the panel, never through the tunnel', async () => {

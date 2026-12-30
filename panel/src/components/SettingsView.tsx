@@ -736,9 +736,10 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
             description={
               <Flex vertical gap={6}>
                 <span>
-                  Claude Code (after <Typography.Text code>a2a-panel init</Typography.Text>) and any other MCP client that runs <Typography.Text code>a2a-panel mcp</Typography.Text>, Antigravity included, get two tools:
-                  <Typography.Text code>a2a_notify_user</Typography.Text> sends you a message, with answer buttons if it asks a question, and{" "}
-                  <Typography.Text code>a2a_wait_for_user</Typography.Text> waits for your reply, a <Typography.Text code>/do</Typography.Text> message or a button tap.
+                  Claude Code (after <Typography.Text code>a2a-panel init</Typography.Text>) and any other MCP client that runs <Typography.Text code>a2a-panel mcp</Typography.Text>, Antigravity included, get three tools:
+                  <Typography.Text code>a2a_notify_user</Typography.Text> sends you a message, with answer buttons if it asks a question,{" "}
+                  <Typography.Text code>a2a_wait_for_user</Typography.Text> waits for your reply, a <Typography.Text code>/do</Typography.Text> message or a button tap, and{" "}
+                  <Typography.Text code>a2a_request_approval</Typography.Text> asks you to approve one risky step.
                 </span>
                 <span>
                   Tell your leader, for example: "When you finish a step or need a decision, message me with a2a_notify_user and wait for my answer with a2a_wait_for_user."
