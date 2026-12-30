@@ -15,11 +15,16 @@ const DEFINITIONS = [
   { key: 'A2A_LOG_RETENTION_DAYS', group: 'limits', type: 'int', default: 14, min: 0, max: 3650, label: 'Keep task logs (days)', help: 'Task logs older than this are deleted when a new task starts. 0 keeps them forever.' },
   { key: 'A2A_MAX_SESSIONS', group: 'limits', type: 'int', default: 20, min: 1, max: 100, label: 'Open sessions', help: 'Refuses a new terminal session while this many are open.' },
   { key: 'A2A_KEEP_SIGN_INS', group: 'limits', type: 'bool', default: true, label: 'Keep sign-ins alive', help: 'Checks every sign-in once a day while the panel runs. That renews Codex and Antigravity before they get too old, and finds sign-ins that ended.' },
+  { key: 'A2A_TASK_MAX_MEMORY_MB', group: 'limits', type: 'int', default: 8192, min: 0, max: 1048576, unit: 'MB', label: 'Memory limit per task', help: 'Stops a task when it and everything it started use more memory than this. 0 turns it off.' },
+  { key: 'A2A_TASK_MAX_CPU_PERCENT', group: 'limits', type: 'int', default: 0, min: 0, max: 6400, unit: '%', label: 'Processor limit per task', help: 'Slows a task down when it and everything it started use more than this. 100 is one processor core. 0 turns it off. Not available on Windows.' },
+  { key: 'A2A_TASK_LOW_PRIORITY', group: 'limits', type: 'bool', default: true, label: 'Let other programs go first', help: 'Runs agents with a lower processor priority, so your computer stays responsive while they work.' },
+  { key: 'A2A_TEAM_ATTEMPTS', group: 'limits', type: 'int', default: 3, min: 1, max: 5, label: 'Tries per team task', help: 'How often a team tries a task that failed: again after a connection problem, on another member after a limit, and with the output of the failed check. 1 never tries again.' },
+  { key: 'A2A_TEAM_FIX_ROUNDS', group: 'limits', type: 'int', default: 2, min: 0, max: 3, label: 'Fix rounds after a review', help: 'How often a team fixes what its leader found in the review and is reviewed again. 0 only reports the findings.' },
   { key: 'A2A_UPDATE_CHECK', group: 'updates', type: 'bool', default: true, label: 'Check for updates', help: 'Asks the npm registry for a newer version at most every 6 hours and shows the Update button.' },
   { key: 'A2A_NPM_REGISTRY', group: 'updates', type: 'url', default: 'https://registry.npmjs.org', label: 'npm registry', help: 'Registry the update check asks.' },
   { key: 'A2A_NPM_BIN', group: 'updates', type: 'path', default: '', label: 'npm command', help: 'npm used to install an update. Empty uses the npm next to Node.js.' },
   { key: 'A2A_TELEGRAM_ENABLED', group: 'telegram', type: 'bool', default: false, label: 'Telegram remote control', help: 'Listen for commands from your Telegram chat and send notifications there.' },
-  { key: 'A2A_TELEGRAM_BOT_TOKEN', group: 'telegram', type: 'secret', default: '', label: 'Bot token', help: 'From @BotFather. Stored only in settings.json in your data folder, readable only by you.' },
+  { key: 'A2A_TELEGRAM_BOT_TOKEN', group: 'telegram', type: 'secret', default: '', pattern: /^\d{5,16}:[\w-]{30,64}$/, hint: 'a Telegram bot token (digits, a colon, then letters)', label: 'Bot token', help: 'From @BotFather. Stored only in settings.json in your data folder, readable only by you.' },
   { key: 'A2A_TELEGRAM_CHAT_ID', group: 'telegram', type: 'chat', default: '', label: 'Chat id', help: 'The only chat the bot listens to and writes to.' },
   { key: 'A2A_TELEGRAM_ALLOWED_USER_IDS', group: 'telegram', type: 'idlist', default: '', label: 'Allowed user ids', help: 'Comma-separated Telegram user ids allowed to send commands and messages. Empty works only for a private chat with the bot; a group chat needs the ids.' },
   { key: 'A2A_TELEGRAM_ALLOW_RUN', group: 'telegram', type: 'bool', default: false, label: 'Allow starting work from Telegram', help: 'Lets /run, /team and the Build button start agents. Messages for your team leader are delivered either way, and the leader decides what to do with them.' },
@@ -30,9 +35,16 @@ const DEFINITIONS = [
   { key: 'A2A_TELEGRAM_UNLOCK_MINUTES', group: 'telegram', type: 'int', default: 30, min: 1, max: 480, label: 'Lock terminals again after (minutes)', help: 'Terminal control locks when it was not used for this long.' },
   { key: 'A2A_TELEGRAM_NOTIFY_SESSIONS', group: 'telegram', type: 'bool', default: true, label: 'Tell me about sessions', help: 'A message when a session finishes, fails or waits for you.' },
   { key: 'A2A_TELEGRAM_NOTIFY_ACCOUNTS', group: 'telegram', type: 'bool', default: true, label: 'Tell me about sign-ins', help: 'A message when a sign-in ends within 10 days or stopped working.' },
+  { key: 'A2A_MINIAPP_ENABLED', group: 'miniapp', type: 'bool', default: false, label: 'Telegram mini app', help: 'Opens a small control page inside Telegram through a Cloudflare tunnel. Only the people allowed to use your bot can open it, and it cannot reach the rest of the panel.' },
+  { key: 'A2A_TUNNEL_HOSTNAME', group: 'miniapp', type: 'host', default: '', label: 'Your own address', help: 'Hostname of your Cloudflare tunnel, for example panel.example.com. Empty uses a free temporary address that changes at every start.' },
+  { key: 'A2A_TUNNEL_TOKEN', group: 'miniapp', type: 'secret', default: '', pattern: /^[A-Za-z0-9+/_=-]{40,2000}$/, hint: 'a Cloudflare tunnel token', label: 'Tunnel token', help: 'Token of your Cloudflare tunnel. Only needed with your own address. Stored only in settings.json in your data folder, readable only by you.' },
+  { key: 'A2A_MINIAPP_PORT', group: 'miniapp', type: 'int', default: 5189, min: 1024, max: 65535, label: 'Local port of the mini app', help: 'Your own tunnel has to send its traffic to http://localhost and this port. Nothing else on your network can reach it.' },
+  { key: 'A2A_APPROVAL_MINUTES', group: 'miniapp', type: 'int', default: 10, min: 1, max: 1440, label: 'Approvals expire after (minutes)', help: 'A request nobody approved in this time is closed and nothing is done.' },
+  { key: 'A2A_CLOUDFLARED_BIN', group: 'miniapp', type: 'path', default: '', label: 'cloudflared command', help: 'Program that opens the tunnel. Empty looks for cloudflared on this computer.' },
   { key: 'A2A_TELEGRAM_API', group: 'hidden', type: 'url', default: 'https://api.telegram.org', label: 'Telegram API', help: 'Telegram Bot API base URL.' }
 ];
 
+const HOST_PATTERN = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
 const BY_KEY = new Map(DEFINITIONS.map((definition) => [definition.key, definition]));
 
 class SettingsError extends Error {
@@ -83,10 +95,12 @@ function parseValue(definition, raw) {
   const text = String(raw === null || raw === undefined ? '' : raw).trim();
   if (definition.type === 'url' && text && !/^https?:\/\/[^\s]+$/.test(text)) throw new SettingsError(`${definition.label} must be an http(s) URL`);
   if (definition.type === 'path' && text && !path.isAbsolute(text)) throw new SettingsError(`${definition.label} must be an absolute path`);
-  if (definition.type === 'secret' && text && !/^\d{5,16}:[\w-]{30,64}$/.test(text)) throw new SettingsError(`${definition.label} does not look like a Telegram bot token (digits, a colon, then letters)`);
+  if (definition.type === 'secret' && text && !definition.pattern.test(text)) throw new SettingsError(`${definition.label} does not look like ${definition.hint}`);
+  if (definition.type === 'host' && text && !HOST_PATTERN.test(text)) throw new SettingsError(`${definition.label} must be a hostname like panel.example.com, without https://`);
   if (definition.type === 'chat' && text && !/^-?\d{1,20}$/.test(text)) throw new SettingsError(`${definition.label} must be a number (group chat ids start with -)`);
   if (definition.type === 'idlist' && text && !/^\d{1,20}(\s*,\s*\d{1,20})*$/.test(text)) throw new SettingsError(`${definition.label} must be numbers separated by commas`);
-  if (text.length > 1000) throw new SettingsError(`${definition.label} is too long`);
+  if (text.length > (definition.type === 'secret' ? 2000 : 1000)) throw new SettingsError(`${definition.label} is too long`);
+  if (definition.type === 'host') return text.toLowerCase();
   return definition.type === 'idlist' ? text.split(',').map((id) => id.trim()).join(',') : text;
 }
 
