@@ -199,7 +199,7 @@ export function UsageChip({ isMobile, compact, onOpenUsage }: UsageChipProps) {
       trigger="click"
       open={open}
       onOpenChange={setOpen}
-      placement="bottomRight"
+      placement={isMobile ? "bottom" : "bottomRight"}
     >
       {button}
     </Popover>
