@@ -31,7 +31,10 @@ import { TaskDrawer } from "./components/TaskDrawer";
 import { TaskList } from "./components/TaskList";
 import { TeamRunDrawer } from "./components/TeamRunDrawer";
 import { UpdateModal } from "./components/UpdateModal";
+import { UsageChip } from "./components/UsageChip";
 import { VersionLabel } from "./components/VersionLabel";
+
+const VISUALLY_HIDDEN = { position: "absolute", width: 1, height: 1, margin: 0, overflow: "hidden", clipPath: "inset(50%)" } as const;
 
 type Filter = "all" | "running" | "completed" | "failed" | "cancelled" | "stale";
 type View = "tasks" | "sessions" | "teams" | "accounts" | "usage" | "presets" | "settings";
@@ -310,7 +313,7 @@ function Panel() {
             <circle cx="185" cy="284" r="35" fill="#FAF9F5" />
             <circle cx="327" cy="284" r="35" fill="#FAF9F5" />
           </svg>
-          <Typography.Title level={4} style={{ margin: 0, whiteSpace: "nowrap" }}>
+          <Typography.Title level={4} style={screens.sm ? { margin: 0, whiteSpace: "nowrap" } : VISUALLY_HIDDEN}>
             {isMobile ? "A2A" : "A2A Task Panel"}
           </Typography.Title>
           {!isMobile && versionLabel}
@@ -327,7 +330,7 @@ function Panel() {
           {menuInHeader && <div style={{ marginInlineStart: 12, minWidth: 0, overflowX: "auto" }}>{viewSwitch}</div>}
         </Flex>
         <Flex align="center" gap={8}>
-          {isMobile && <Tag color={offline ? "error" : "success"} style={{ marginInlineEnd: 0 }}>{offline ? "Offline" : "Online"}</Tag>}
+          {isMobile && screens.sm && <Tag color={offline ? "error" : "success"} style={{ marginInlineEnd: 0 }}>{offline ? "Offline" : "Online"}</Tag>}
           {showUpdate && versionInfo && (
             <Button
               type="primary"
@@ -340,6 +343,7 @@ function Panel() {
               {isMobile ? null : updating ? "Updating…" : `Update to ${versionInfo.update.version ?? versionInfo.latest}`}
             </Button>
           )}
+          <UsageChip isMobile={isMobile} compact={menuInHeader ? !screens.xxl : !screens.lg} onOpenUsage={() => changeView("usage")} />
           <Badge count={pendingApprovals.length} size="small">
             <Button
               aria-label={`Approvals, ${pendingApprovals.length} waiting`}

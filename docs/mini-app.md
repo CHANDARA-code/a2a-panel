@@ -45,6 +45,7 @@ Send only this port to the tunnel, never the panel's own port 5188. The panel is
 | Approvals | Requests that wait for you, and what was decided |
 | New | Start one agent, let a team plan, or write to your team leader |
 | Sessions | Your terminal sessions, after you entered the code from your authenticator app |
+| Usage | Tokens, plan limits and budgets per account, the account closest to its limit first |
 
 Changes appear by themselves, without reloading.
 
@@ -72,7 +73,7 @@ What to know:
 
 Telegram signs who opened the page, and the panel checks this signature with your bot token. Only the allowed user ids get in (or you alone, when the bot works in a private chat). A copied link is useless without that.
 
-The page can reach only what is listed here. Your accounts, settings, keys and the rest of the panel cannot be reached through the tunnel. Text that looks like a password or key is hidden in logs.
+The page can reach only what is listed here. Of your accounts it shows the name, tokens, limits and budget. Sign-ins, settings, keys and the rest of the panel cannot be reached through the tunnel. Text that looks like a password or key is hidden in logs.
 
 Whoever controls your unlocked phone and your Telegram account can use the page. Terminal sessions also need the code from your authenticator app. If your phone is lost: turn the mini app off in the panel, and end the Telegram sessions of that phone.
 

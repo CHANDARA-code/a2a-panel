@@ -13,6 +13,8 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 - Team template **Master coordinator**: small checkable tasks, every result verified, failures diagnosed and repaired.
 - **Limits per task**: agents that use more than 8 GB of memory are stopped, and agents give way to your other programs. A processor limit can be turned on.
 - `/app` in Telegram opens the mini app.
+- **Usage in the header**: every page of the panel shows the account closest to a plan limit or budget. Click it for all accounts.
+- **Usage in the mini app**: tokens, plan limits and budgets per account.
 - Settings: `A2A_MINIAPP_ENABLED`, `A2A_TUNNEL_HOSTNAME`, `A2A_TUNNEL_TOKEN`, `A2A_MINIAPP_PORT`, `A2A_CLOUDFLARED_BIN`, `A2A_APPROVAL_MINUTES`, `A2A_TASK_MAX_MEMORY_MB`, `A2A_TASK_MAX_CPU_PERCENT`, `A2A_TASK_LOW_PRIORITY`, `A2A_TEAM_ATTEMPTS`, `A2A_TEAM_FIX_ROUNDS`.
 - **Keeping sign-ins alive**: while the panel runs, it checks each sign-in once a day. That renews Codex and Antigravity before they get too old. See [docs/accounts.md](https://github.com/CHANDARA-code/a2a-panel/blob/main/docs/accounts.md#keeping-sign-ins-alive).
 - The Accounts page shows when a Claude sign-in ends and warns 10 days before. A line at the top lists the sign-ins that end soon or stopped working, and Telegram sends one message for each.
@@ -26,6 +28,9 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 
 ### Fixed
 
+- Old plan limits no longer look current. The Usage page, `a2a-panel usage` and `a2a_account_usage` show when a limit was last checked, and mark it as out of date after its reset time.
+- An account no longer stays "limited" forever. The next successful task ends it.
+- A Claude account that only got a warning about its limit is no longer shown as limited.
 - An account no longer stays "Signed in" for weeks after its sign-in ended. A Claude task that fails because the sign-in reached its time limit now marks the account as signed out.
 - A Codex sign-in that OpenAI does not accept anymore is found by **Check**. Before, only a failed task showed it.
 

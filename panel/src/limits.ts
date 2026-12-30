@@ -53,12 +53,16 @@ export function levelOf(percent: number): PressureLevel {
   return percent >= 90 ? "almost-out" : percent >= 70 ? "close" : "ok";
 }
 
+export function budgetLabel(period: AccountBudget["period"]): string {
+  return `${period[0].toUpperCase()}${period.slice(1)} budget`;
+}
+
 export function pressureOf({ limits, budget, budgetUsed }: LimitSource, nowMs = Date.now()): Pressure | null {
   const found: Pressure[] = [];
   if (limits && isLimited(limits, nowMs)) found.push({ percent: 100, label: "limit reached", resetsAt: limits.resetsAt ?? null });
   for (const { usedPercent, label, resetsAt, validUntil } of limits?.windows ?? []) {
     if (usedPercent !== null && !isOutdated(validUntil, nowMs)) found.push({ percent: usedPercent, label, resetsAt });
   }
-  if (budget && budgetUsed) found.push({ percent: budgetUsed.percent, label: `${budget.period} budget`, resetsAt: null });
+  if (budget && budgetUsed) found.push({ percent: budgetUsed.percent, label: budgetLabel(budget.period), resetsAt: null });
   return found.sort((a, b) => b.percent - a.percent)[0] ?? null;
 }

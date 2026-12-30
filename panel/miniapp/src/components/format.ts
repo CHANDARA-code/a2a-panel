@@ -1,18 +1,73 @@
+function splitSeconds(totalSeconds: number) {
+  const minutes = Math.floor(totalSeconds / 60);
+  const hours = Math.floor(minutes / 60);
+  const days = Math.floor(hours / 24);
+  return {
+    seconds: totalSeconds % 60,
+    minutes,
+    remMinutes: minutes % 60,
+    hours,
+    remHours: hours % 24,
+    days,
+  };
+}
+
+function formatHoursAndDays(
+  parts: ReturnType<typeof splitSeconds>,
+  omitZero: boolean,
+): string {
+  if (parts.hours < 24) {
+    return omitZero && parts.remMinutes === 0
+      ? `${parts.hours}h`
+      : `${parts.hours}h ${parts.remMinutes}m`;
+  }
+  return omitZero && parts.remHours === 0
+    ? `${parts.days}d`
+    : `${parts.days}d ${parts.remHours}h`;
+}
+
+function formatCompact(value: number, suffix: string): string {
+  if (value >= 10) return `${Math.round(value)}${suffix}`;
+  return `${value.toFixed(1).replace(/\.0$/, "")}${suffix}`;
+}
+
+export function formatTokens(n: number): string {
+  const safe = Math.max(0, n);
+  if (safe >= 1_000_000) return formatCompact(safe / 1_000_000, "M");
+  if (safe >= 1_000) return formatCompact(safe / 1_000, "k");
+  return String(Math.round(safe));
+}
+
 export function formatDuration(startedAt: string, finishedAt: string | null, nowMs: number): string {
   const startMs = Date.parse(startedAt);
   if (Number.isNaN(startMs)) return "0s";
   const endMs = finishedAt ? Date.parse(finishedAt) : nowMs;
   const totalSeconds = Math.max(0, Math.floor((endMs - startMs) / 1000));
   if (totalSeconds < 60) return `${totalSeconds}s`;
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  if (minutes < 60) return `${minutes}m ${seconds}s`;
-  const hours = Math.floor(minutes / 60);
-  const remMinutes = minutes % 60;
-  if (hours < 24) return `${hours}h ${remMinutes}m`;
-  const days = Math.floor(hours / 24);
-  const remHours = hours % 24;
-  return `${days}d ${remHours}h`;
+  const parts = splitSeconds(totalSeconds);
+  if (parts.minutes < 60) return `${parts.minutes}m ${parts.seconds}s`;
+  return formatHoursAndDays(parts, false);
+}
+
+export function formatUntil(iso: string, nowMs: number): string {
+  const targetMs = Date.parse(iso);
+  if (Number.isNaN(targetMs)) return "";
+  const totalSeconds = Math.max(0, Math.floor((targetMs - nowMs) / 1000));
+  if (totalSeconds < 60) return "under 1m";
+  const parts = splitSeconds(totalSeconds);
+  if (parts.minutes < 60) return `${parts.minutes}m`;
+  return formatHoursAndDays(parts, true);
+}
+
+export function formatAge(iso: string, nowMs: number): string {
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return "";
+  const totalSeconds = Math.max(0, Math.floor((nowMs - ms) / 1000));
+  if (totalSeconds < 60) return "just now";
+  const parts = splitSeconds(totalSeconds);
+  if (parts.minutes < 60) return `${parts.minutes}m ago`;
+  if (parts.hours < 24) return `${parts.hours}h ago`;
+  return `${parts.days}d ago`;
 }
 
 export function formatCountdown(expiresAt: string, nowMs: number): {

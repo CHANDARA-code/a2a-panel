@@ -459,7 +459,7 @@ function limitsAfterSuccess(limits, taskRecord) {
 }
 
 function limitsView(limits) {
-  if (!limits) return null;
+  if (!limits || (limits.status !== 'limited' && !(limits.windows || []).length)) return null;
   const forgottenAt = new Date((Date.parse(limits.checkedAt) || 0) + LIMIT_MEMORY_MS).toISOString();
   const windows = (limits.windows || []).map((win) => ({ ...win, validUntil: win.resetsAt || forgottenAt }));
   const highest = Math.max(0, ...windows.map((win) => win.usedPercent || 0));
@@ -478,7 +478,7 @@ function formatMoment(iso, now = new Date()) {
 
 function describeLimits(limits, now = new Date()) {
   const view = limitsView(limits);
-  if (!view || (view.status !== 'limited' && !view.windows.length)) return [];
+  if (!view) return [];
   const parts = [];
   if (view.status === 'limited') {
     parts.push(isOutdated(view.validUntil, now)

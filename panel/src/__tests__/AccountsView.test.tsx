@@ -1173,4 +1173,119 @@ describe("AccountsView sign-in ending, banner, and one-year tokens", () => {
       expect(accountsSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
     });
   });
+
+  it("shows current pressure wording, Limits out of date for outdated limits, and budget fallback", async () => {
+    const now = Date.now();
+    const later = new Date(now + 2 * HOUR_MS).toISOString();
+    const earlier = new Date(now - 2 * HOUR_MS).toISOString();
+
+    const okAcc = makeAccount({
+      id: "claude-ok",
+      label: "OK Claude",
+      limits: {
+        checkedAt: new Date(now - 60_000).toISOString(),
+        status: "ok",
+        detail: null,
+        validUntil: later,
+        windows: [
+          { name: "five_hour", label: "5-hour", usedPercent: 30, resetsAt: later, validUntil: later },
+        ],
+      },
+    });
+    const closeAcc = makeAccount({
+      id: "claude-close",
+      label: "Close Claude",
+      limits: {
+        checkedAt: new Date(now - 60_000).toISOString(),
+        status: "ok",
+        detail: null,
+        validUntil: later,
+        windows: [
+          { name: "five_hour", label: "5-hour", usedPercent: 72, resetsAt: later, validUntil: later },
+        ],
+      },
+    });
+    const almostOutAcc = makeAccount({
+      id: "claude-high",
+      label: "Almost Out Claude",
+      limits: {
+        checkedAt: new Date(now - 60_000).toISOString(),
+        status: "ok",
+        detail: null,
+        validUntil: later,
+        windows: [
+          { name: "seven_day", label: "7-day", usedPercent: 92, resetsAt: later, validUntil: later },
+        ],
+      },
+    });
+    const outdatedAcc = makeAccount({
+      id: "claude-old",
+      label: "Outdated Claude",
+      limits: {
+        checkedAt: new Date(now - 10 * DAY_MS).toISOString(),
+        status: "ok",
+        detail: null,
+        validUntil: earlier,
+        windows: [
+          { name: "five_hour", label: "5-hour", usedPercent: 95, resetsAt: earlier, validUntil: earlier },
+        ],
+      },
+    });
+    const outdatedWindowOnlyAcc = makeAccount({
+      id: "claude-old-win",
+      label: "Outdated Window Only",
+      limits: {
+        checkedAt: new Date(now - 10 * DAY_MS).toISOString(),
+        status: "ok",
+        detail: null,
+        validUntil: later,
+        windows: [
+          { name: "five_hour", label: "5-hour", usedPercent: 80, resetsAt: earlier, validUntil: earlier },
+        ],
+      },
+    });
+    const budgetAcc = makeAccount({
+      id: "claude-budget",
+      label: "Budget Claude",
+      limits: null,
+      budget: { period: "day", tokens: 50_000, stop: false },
+    });
+    const usedBudgetAcc = makeAccount({
+      id: "claude-used-budget",
+      label: "Used Budget Claude",
+      limits: okAcc.limits,
+      budget: { period: "day", tokens: 50_000, stop: false },
+      budgetUsed: { tokens: 47_000, percent: 94, periodStart: earlier },
+    });
+
+    vi.spyOn(api, "accounts").mockResolvedValue({
+      accounts: [okAcc, closeAcc, almostOutAcc, outdatedAcc, outdatedWindowOnlyAcc, budgetAcc, usedBudgetAcc],
+      providers: PROVIDERS,
+    });
+
+    render(
+      <AntApp>
+        <AccountsView isMobile={false} />
+      </AntApp>,
+    );
+
+    const okCard = await findCard("OK Claude");
+    expect(within(okCard).getByText("5-hour: 30% (OK)")).toBeInTheDocument();
+
+    const closeCard = getCard("Close Claude");
+    expect(within(closeCard).getByText("5-hour: 72% (Getting close)")).toBeInTheDocument();
+
+    const almostOutCard = getCard("Almost Out Claude");
+    expect(within(almostOutCard).getByText("7-day: 92% (Almost out)")).toBeInTheDocument();
+
+    const outdatedCard = getCard("Outdated Claude");
+    expect(within(outdatedCard).getByText("Limits out of date")).toBeInTheDocument();
+
+    const outdatedWinCard = getCard("Outdated Window Only");
+    expect(within(outdatedWinCard).getByText("Limits out of date")).toBeInTheDocument();
+
+    const budgetCard = getCard("Budget Claude");
+    expect(within(budgetCard).getByText("Budget: 50,000 / day")).toBeInTheDocument();
+    expect(within(getCard("Used Budget Claude")).getByText("Day budget: 94% (Almost out)")).toBeInTheDocument();
+  });
 });

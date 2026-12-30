@@ -14,7 +14,7 @@ When running `a2a-panel server start`:
   - `tasks`: `{"tasks": [...], "removed": [], "full": true}` with the whole list on connect, then `{"tasks": [<changed tasks>], "removed": [<task ids>], "full": false}` with only the tasks that changed. A running task whose only change is more output is sent at most every 5 seconds.
   - `settings`: `{}` when settings are saved; `telegram`: the Telegram connection status whenever it changes; `approvals`: `{"pending": [...]}` with the requests that wait for a decision, on connect and on every change; `miniapp`: the state of the mini app and its tunnel whenever it changes.
   - `teams`: `{}` on connect and whenever team definitions or team run records change.
-  - `usage`: `{}` on connect and whenever `usage.jsonl` changes.
+  - `usage`: `{}` on connect and whenever token usage, a plan limit or a budget changes.
   - `login`: `{"id": <loginId>, "state": <state>}` whenever an account login session updates (session details are fetched separately via `GET /api/accounts/logins/:id`).
   - `: ping`: periodic comment sent every 25 seconds while idle to keep the connection alive.
   - The panel opens one stream per visible tab, closes it while the tab is hidden, and reconnects on its own; at most 32 streams are served at once (`A2A_MAX_EVENT_CLIENTS`).

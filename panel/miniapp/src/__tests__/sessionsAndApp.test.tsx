@@ -36,6 +36,7 @@ function makeMockApi(overrides: Partial<MiniAppApi> = {}): MiniAppApi {
     signOut: vi.fn(),
     fetchState: vi.fn(),
     fetchOptions: vi.fn(),
+    fetchUsage: vi.fn(),
     fetchTaskDetail: vi.fn(),
     fetchSessionScreen: vi.fn(),
     createRequest: vi.fn(),
@@ -383,6 +384,7 @@ describe("App integration and Telegram wrapper", () => {
 
     const initialState: State = {
       revision: "rev-1",
+      usageStamp: "u-1",
       server: { version: "1.2.3", startedAt: "2026-12-30T09:00:00.000Z", running: 1, limit: 6 },
       permissions: { startWork: true, startWorkReason: null, terminals: "unlocked" },
       tasks: [

@@ -132,7 +132,9 @@ The panel tracks token usage across tasks and monitors provider plan quotas and 
 - **Provider Quotas**:
   - **Claude Code**: Captures rate limit events and displays unified windows (`5-hour`, `7-day`, `7-day Opus`, `7-day Sonnet`) with utilization percentages and reset times. Status turns `limited` if rate limit status is not allowed or the task encounters a usage limit error.
   - **Codex**: Reads rate limits from the task's own session rollout file under `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*-<thread_id>.jsonl` with `5-hour` and `Weekly` windows. Status turns `limited` when a rate limit reached type is reported.
-  - **Antigravity**: Antigravity reports token usage only (no proactive quota API); tasks failing with quota exhaustion or resource capacity errors mark the account as `limited`.
+  - **Antigravity**: Antigravity reports token usage only (no proactive quota API); tasks failing with quota exhaustion or resource capacity errors mark the account as `limited`, until the reset time if the message names one.
+- **How old a limit is**: limits arrive only with a task, so the panel, the mini app and `a2a-panel usage` show when each one was last checked. After its reset time a limit is marked as out of date and no longer counts. A limit without a known reset time counts for 7 days.
+- **`limited` ends** with the next successful task on that account, or when it is out of date.
 - **Token Budgets**:
   - Configure period budgets per account (`day`, `week`, or `month`) with a token threshold (minimum 1,000 tokens). Periods start at 00:00 local time (day: today, week: Monday, month: 1st of month).
   - Set `stop: true` to enforce hard stops: tasks dispatched to that account are refused before spawning if the period budget is exhausted.

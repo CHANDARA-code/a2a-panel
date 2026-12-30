@@ -19,13 +19,9 @@ import {
   Typography,
   theme,
 } from "antd";
-import type { GlobalToken } from "antd";
 import {
-  CheckCircleOutlined,
-  CloseCircleOutlined,
   DeleteOutlined,
   EditOutlined,
-  ExclamationCircleOutlined,
   ReloadOutlined,
   SettingOutlined,
 } from "@ant-design/icons";
@@ -33,9 +29,11 @@ import { accountDisplayName, api } from "../api";
 import type { AccountUsageEntry, AccountUsageReport, ProviderId } from "../api";
 import { formatAgo, formatDurationUntil } from "../format";
 import { useServerEvent } from "../events";
+import { isLimited, levelOf, pressureOf } from "../limits";
 import { BudgetModal } from "./BudgetModal";
 import { DailyUsageChart } from "./DailyUsageChart";
 import { AccountAvatar } from "./AccountAvatar";
+import { LimitWindows, getStatusDetails } from "./LimitWindows";
 import { ProviderIcon } from "./ProviderIcon";
 
 interface UsageViewProps {
@@ -47,31 +45,6 @@ const PROVIDER_NAMES: Record<ProviderId, string> = {
   claude: "Claude Code",
   codex: "Codex",
 };
-
-function getStatusDetails(percent: number, token: GlobalToken) {
-  if (percent >= 90) {
-    return {
-      color: token.colorError,
-      icon: <CloseCircleOutlined style={{ color: token.colorError }} />,
-      word: "Almost out",
-      wordColor: token.colorError,
-    };
-  }
-  if (percent >= 70) {
-    return {
-      color: token.colorWarning,
-      icon: <ExclamationCircleOutlined style={{ color: token.colorWarning }} />,
-      word: "Getting close",
-      wordColor: token.colorWarning,
-    };
-  }
-  return {
-    color: token.colorSuccess,
-    icon: <CheckCircleOutlined style={{ color: token.colorSuccess }} />,
-    word: "OK",
-    wordColor: token.colorSuccess,
-  };
-}
 
 const USAGE_PAGE_SIZE = 20;
 const ZERO_ACCOUNTS_PREVIEW = 20;
@@ -107,7 +80,6 @@ export function UsageView({ isMobile }: UsageViewProps) {
     fetchUsage();
   }, [fetchUsage]);
 
-  // Debounce SSE usage bursts so long multi-agent runs don't overlap full report fetches.
   useServerEvent("usage", () => {
     if (refetchTimerRef.current !== null) return;
     refetchTimerRef.current = window.setTimeout(() => {
@@ -125,15 +97,10 @@ export function UsageView({ isMobile }: UsageViewProps) {
     };
   }, []);
 
-  const accountsNearLimit = useMemo(() => {
-    return (report?.accounts ?? []).filter((acc) => {
-      if (acc.sharesSignInWith) return false;
-      if (acc.limits?.status === "limited") return true;
-      if (acc.limits?.windows?.some((w) => w.usedPercent !== null && w.usedPercent >= 70)) return true;
-      if (acc.budgetUsed && acc.budgetUsed.percent >= 70) return true;
-      return false;
-    }).length;
-  }, [report?.accounts]);
+  const accountsNearLimit = (report?.accounts ?? []).filter((acc) => {
+    const pressure = acc.sharesSignInWith ? null : pressureOf(acc);
+    return pressure && levelOf(pressure.percent) !== "ok";
+  }).length;
 
   const { activeAccounts, zeroAccounts } = useMemo(() => {
     const active: AccountUsageEntry[] = [];
@@ -141,7 +108,7 @@ export function UsageView({ isMobile }: UsageViewProps) {
     for (const acc of report?.accounts ?? []) {
       const hasTokens = acc.totals.total_tokens > 0;
       const hasTasks = acc.totals.tasks > 0;
-      const hasLimits = Boolean(acc.limits?.windows && acc.limits.windows.length > 0);
+      const hasLimits = Boolean(acc.limits);
       const hasBudget = acc.budget !== null && acc.budget !== undefined;
       if (hasTokens || hasTasks || hasLimits || hasBudget) {
         active.push(acc);
@@ -312,6 +279,13 @@ export function UsageView({ isMobile }: UsageViewProps) {
                 const bPct = bUsed ? Math.min(100, bUsed.percent) : 0;
                 const bStatus = getStatusDetails(bPct, token);
                 const hasModelCost = account.byModel.some((m) => (m.cost_usd ?? 0) > 0);
+                const { limits } = account;
+                const currentlyLimited = isLimited(limits);
+                const limitedDescription = limits && [
+                  (limits.detail || "Provider rate limit active").replace(/[.!?]?$/, "."),
+                  limits.resetsAt && `Resets in ${formatDurationUntil(limits.resetsAt)}.`,
+                  !limits.windows.length && `Checked ${formatAgo(limits.checkedAt)}.`,
+                ].filter(Boolean).join(" ");
 
                 return (
                   <Card
@@ -351,14 +325,20 @@ export function UsageView({ isMobile }: UsageViewProps) {
                         Last used: {account.lastUsedAt ? formatAgo(account.lastUsedAt) : "Never"}
                       </Typography.Text>
 
-                      {account.limits?.status === "limited" && (
+                      {currentlyLimited && (
                         <Alert
                           type="error"
                           showIcon
                           message="Account limited"
-                          description={account.limits.detail || "Provider rate limit active"}
+                          description={limitedDescription}
                           style={{ margin: 0 }}
                         />
+                      )}
+
+                      {limits?.status === "limited" && !currentlyLimited && (
+                        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                          Limit reached {formatAgo(limits.checkedAt)}. It is probably available again; the next task will show it.
+                        </Typography.Text>
                       )}
 
                       <div
@@ -377,43 +357,7 @@ export function UsageView({ isMobile }: UsageViewProps) {
                             quota; token counts only.
                           </Typography.Text>
                         ) : (
-                          <Flex vertical gap={8}>
-                            {account.limits.windows.map((win) => {
-                              const pct = win.usedPercent ?? 0;
-                              const status = getStatusDetails(pct, token);
-                              return (
-                                <Flex vertical gap={2} key={win.name}>
-                                  <Flex justify="space-between" align="center" wrap gap={4}>
-                                    <Typography.Text style={{ fontSize: 12 }}>
-                                      {win.label}
-                                    </Typography.Text>
-                                    <Flex align="center" gap={4}>
-                                      {status.icon}
-                                      <Typography.Text
-                                        style={{ color: status.wordColor, fontSize: 12, fontWeight: 500 }}
-                                      >
-                                        {status.word}
-                                      </Typography.Text>
-                                      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                                        ({win.usedPercent !== null ? `${Math.round(win.usedPercent)}%` : "N/A"})
-                                      </Typography.Text>
-                                    </Flex>
-                                  </Flex>
-                                  <Progress
-                                    percent={win.usedPercent ?? 0}
-                                    strokeColor={status.color}
-                                    showInfo={false}
-                                    size="small"
-                                  />
-                                  {win.resetsAt && (
-                                    <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-                                      resets in {formatDurationUntil(win.resetsAt)}
-                                    </Typography.Text>
-                                  )}
-                                </Flex>
-                              );
-                            })}
-                          </Flex>
+                          <LimitWindows limits={account.limits} />
                         )}
                       </div>
 

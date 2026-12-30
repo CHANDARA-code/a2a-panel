@@ -8,6 +8,7 @@ import { RunDetailScreen } from "./components/RunDetailScreen";
 import { SessionDetailScreen } from "./components/SessionDetailScreen";
 import { SessionsScreen } from "./components/SessionsScreen";
 import { TaskDetailScreen } from "./components/TaskDetailScreen";
+import { UsageScreen } from "./components/UsageScreen";
 import { useLiveState } from "./state/useLiveState";
 import { useSession } from "./state/useSession";
 import {
@@ -225,7 +226,7 @@ export default function App({
             onApprovalCreated={handleApprovalCreated}
             onDirtyChange={setHasUnsentText}
           />
-        ) : (
+        ) : tab === "sessions" ? (
           <SessionsScreen
             permissions={state.permissions}
             sessions={state.sessions}
@@ -233,6 +234,8 @@ export default function App({
             onOpenSession={handleOpenSession}
             onStateRefresh={live.forceRefresh}
           />
+        ) : (
+          <UsageScreen api={api} usageStamp={state.usageStamp} />
         )}
       </main>
 
@@ -274,6 +277,14 @@ export default function App({
             onClick={() => setTab("sessions")}
           >
             <span>Sessions</span>
+          </button>
+          <button
+            type="button"
+            className={`tab-btn ${tab === "usage" ? "tab-active" : ""}`}
+            aria-current={tab === "usage" ? "page" : undefined}
+            onClick={() => setTab("usage")}
+          >
+            <span>Usage</span>
           </button>
         </nav>
       ) : null}

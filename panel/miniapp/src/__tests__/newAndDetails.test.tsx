@@ -46,6 +46,7 @@ function makeMockApi(overrides: Partial<MiniAppApi> = {}): MiniAppApi {
     signOut: vi.fn(),
     fetchState: vi.fn(),
     fetchOptions: vi.fn().mockResolvedValue(sampleOptions),
+    fetchUsage: vi.fn(),
     fetchTaskDetail: vi.fn(),
     fetchSessionScreen: vi.fn(),
     createRequest: vi.fn().mockResolvedValue(sampleApproval),

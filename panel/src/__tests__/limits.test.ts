@@ -43,7 +43,7 @@ describe("limits", () => {
   it("compares the budget with the plan windows", () => {
     const budget = { period: "day" as const, tokens: 1000, stop: false };
     const budgetUsed = { tokens: 720, percent: 72, periodStart: EARLIER };
-    expect(pressureOf(source({ budget, budgetUsed }), NOW)).toEqual({ percent: 72, label: "day budget", resetsAt: null });
+    expect(pressureOf(source({ budget, budgetUsed }), NOW)).toEqual({ percent: 72, label: "Day budget", resetsAt: null });
     expect(pressureOf(source({ limits: null }), NOW)).toBeNull();
   });
 

@@ -201,6 +201,7 @@ export interface Account {
   status: AccountStatus;
   usage: AccountUsage;
   budget?: AccountBudget | null;
+  budgetUsed?: BudgetUsed | null;
   limits?: AccountLimits | null;
   avatarUrl?: string | null;
   identity?: AccountIdentity | null;

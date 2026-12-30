@@ -6,9 +6,11 @@ import { accountDisplayName, accountEmail, api } from "../api";
 import type { Account, LoginSession, Provider, ProviderId } from "../api";
 import { useServerEvent } from "../events";
 import { formatAgo, formatDateTime, formatEndingIn, formatShortDate } from "../format";
+import { isOutdated, pressureOf } from "../limits";
 import { SignInModal } from "./SignInModal";
 import { AccountAvatar, loadAccounts } from "./AccountAvatar";
 import { AvatarModal } from "./AvatarModal";
+import { statusWord } from "./LimitWindows";
 import { ModelSelect } from "./ModelSelect";
 import { ProviderIcon } from "./ProviderIcon";
 import { ApiKeyModal } from "./ApiKeyModal";
@@ -163,14 +165,20 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
   const installedProviders = providers.filter((p) => p.installed);
 
   const getUsageSummary = (acc: Account) => {
-    if (acc.limits?.windows && acc.limits.windows.length > 0) {
-      const valid = acc.limits.windows.filter((w) => w.usedPercent !== null);
-      if (valid.length > 0) {
-        const highest = [...valid].sort((a, b) => (b.usedPercent ?? 0) - (a.usedPercent ?? 0))[0];
-        const pct = highest.usedPercent ?? 0;
-        const word = pct >= 90 ? "Almost out" : pct >= 70 ? "Getting close" : "OK";
-        return `${highest.label}: ${Math.round(pct)}% (${word})`;
-      }
+    const pressure = pressureOf({
+      limits: acc.limits ?? null,
+      budget: acc.budget ?? null,
+      budgetUsed: acc.budgetUsed ?? null,
+    });
+    if (pressure) {
+      return `${pressure.label}: ${Math.round(pressure.percent)}% (${statusWord(pressure.percent)})`;
+    }
+    if (
+      acc.limits &&
+      (isOutdated(acc.limits.validUntil) ||
+        acc.limits.windows.some((w) => w.usedPercent !== null && isOutdated(w.validUntil)))
+    ) {
+      return "Limits out of date";
     }
     if (acc.budget) {
       return `Budget: ${acc.budget.tokens.toLocaleString()} / ${acc.budget.period}`;

@@ -363,12 +363,7 @@ test('the next successful task clears "limited", a failed one does not', async (
 
   fs.writeFileSync(modeFile, 'stream');
   assert.strictEqual((await runTask('claude-limit-acc')).status, 'completed');
-  const cleared = await waitFor(async () => {
-    const limits = await limitsOf('claude-limit-acc');
-    return limits.status === 'ok' ? limits : null;
-  });
-  assert.deepStrictEqual(cleared.windows, []);
-  assert.strictEqual(cleared.detail, null);
+  await waitFor(async () => (await limitsOf('claude-limit-acc')) === null);
 });
 
 test('a success only clears a limit that was there before the task started', () => {
@@ -397,6 +392,7 @@ test('limits stay valid until their reset time, or 7 days when none is known', (
   const view = (limits) => usage.limitsView({ checkedAt, status: 'limited', detail: null, windows: [], ...limits });
 
   assert.strictEqual(usage.limitsView(null), null);
+  assert.strictEqual(usage.limitsView({ checkedAt, status: 'ok', detail: null, windows: [] }), null, 'nothing to show');
   assert.strictEqual(view({}).validUntil, week);
   assert.strictEqual(view({ resetsAt: '2026-12-01T11:00:00.000Z' }).validUntil, '2026-12-01T11:00:00.000Z');
   assert.strictEqual(view({ windows: [fiveHour, sevenDay] }).validUntil, fiveHour.resetsAt, 'only the full window blocks');

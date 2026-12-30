@@ -1,6 +1,6 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api";
 import App from "../App";
 import { useServerEvent } from "../events";
@@ -12,6 +12,16 @@ vi.mock("../events", () => ({
 }));
 
 describe("App shell (Web + Desktop)", () => {
+  beforeEach(() => {
+    vi.spyOn(api, "usage").mockResolvedValue({
+      days: 7,
+      from: "2026-12-23",
+      to: "2026-12-30",
+      generatedAt: new Date().toISOString(),
+      totals: { tasks: 0, total_tokens: 0, cost_usd: 0 },
+      accounts: [],
+    });
+  });
   it("renders standard web shell without Desktop tag when outside Tauri", async () => {
     delete window.__TAURI_INTERNALS__;
     vi.spyOn(api, "version").mockResolvedValue({
@@ -262,5 +272,95 @@ describe("App shell (Web + Desktop)", () => {
       vi.mocked(useServerEvent).mockImplementation(() => {});
       errorSpy.mockRestore();
     }
+  });
+
+  it("renders UsageChip in the header before approvals and navigates to Usage on Open Usage", async () => {
+    const user = userEvent.setup();
+    delete window.__TAURI_INTERNALS__;
+    vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
+      matches: 1700 >= Number(/min-width: *(\d+)/.exec(query)?.[1] ?? 0) && 1700 <= Number(/max-width: *(\d+)/.exec(query)?.[1] ?? Infinity),
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+    vi.spyOn(api, "version").mockResolvedValue({
+      name: "a2a-panel",
+      current: "0.6.0",
+      latest: "0.6.0",
+      updateAvailable: false,
+      checksEnabled: false,
+      checkedAt: null,
+      error: null,
+      install: "source",
+      canUpdate: false,
+      command: null,
+      notesUrl: null,
+      restart: "manual",
+      update: { state: "idle", version: null, output: "", error: null, startedAt: null, finishedAt: null },
+    });
+    vi.spyOn(api, "accounts").mockResolvedValue({ accounts: [], providers: [] });
+    const later = new Date(Date.now() + 3_600_000).toISOString();
+    vi.spyOn(api, "usage").mockResolvedValue({
+      days: 7,
+      from: "2026-12-23",
+      to: "2026-12-30",
+      generatedAt: new Date().toISOString(),
+      totals: { tasks: 2, total_tokens: 15_000, cost_usd: 0 },
+      accounts: [
+        {
+          id: "claude-2",
+          provider: "claude",
+          label: "Claude 2",
+          system: false,
+          identity: null,
+          avatarUrl: null,
+          totals: {
+            tasks: 2,
+            input_tokens: 10_000,
+            output_tokens: 5_000,
+            thinking_tokens: 0,
+            cache_read_tokens: 0,
+            total_tokens: 15_000,
+            cost_usd: 0,
+          },
+          today: { tasks: 2, total_tokens: 15_000 },
+          last7d: { tasks: 2, total_tokens: 15_000 },
+          byDay: [],
+          byRole: [],
+          byModel: [],
+          lastUsedAt: new Date().toISOString(),
+          limits: {
+            checkedAt: new Date().toISOString(),
+            status: "ok",
+            detail: null,
+            validUntil: later,
+            windows: [
+              { name: "five_hour", label: "5-hour", usedPercent: 72, resetsAt: later, validUntil: later },
+            ],
+          },
+          budget: null,
+          budgetUsed: null,
+        },
+      ],
+    });
+
+    render(
+      <ThemeProvider>
+        <App />
+      </ThemeProvider>,
+    );
+
+    const chip = await screen.findByRole("button", { name: "Usage: Claude 2, 5-hour 72%" });
+    const approvals = screen.getByRole("button", { name: "Approvals, 0 waiting" });
+    expect(Boolean(chip.compareDocumentPosition(approvals) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+
+    await user.click(chip);
+    const popover = await screen.findByRole("tooltip");
+    await user.click(within(popover).getByRole("button", { name: "Open Usage" }));
+    expect(await screen.findByText("Usage Monitor")).toBeInTheDocument();
   });
 });

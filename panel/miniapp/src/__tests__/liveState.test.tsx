@@ -9,6 +9,7 @@ import type { State } from "../types";
 function makeState(revision: string): State {
   return {
     revision,
+    usageStamp: "u-1",
     server: {
       version: "1.0.0",
       startedAt: "2026-12-30T09:00:00.000Z",
