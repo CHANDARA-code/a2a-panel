@@ -478,6 +478,43 @@ export interface ApprovalsResponse {
   history: Approval[];
 }
 
+export type PluginRead = "tasks" | "titles" | "sessions" | "approvals";
+
+export interface Plugin {
+  id: string;
+  name: string;
+  version: string;
+  summary: string;
+  author: string;
+  license: string;
+  homepage: string | null;
+  reads: PluginRead[];
+  accent: string | null;
+  art: string | null;
+  bytes: number;
+  sha256: string;
+  source?: "market" | "local";
+  installedAt?: string;
+}
+
+export interface MarketPlugin extends Plugin {
+  installedVersion: string | null;
+  updateAvailable: boolean;
+}
+
+export interface PluginsMarket {
+  url: string;
+  state: "ok" | "error";
+  error: string | null;
+  fetchedAt: string | null;
+  plugins: MarketPlugin[];
+}
+
+export interface PluginsResponse {
+  installed: Plugin[];
+  market: PluginsMarket;
+}
+
 export type MiniAppTunnelState = "off" | "missing" | "starting" | "online" | "reconnecting" | "error";
 
 export interface MiniAppStatus {
@@ -1092,4 +1129,12 @@ export const api = {
   miniAppStatus: () => request<MiniAppStatus>("/api/miniapp", {}, "json", true),
   reconnectMiniApp: () => request<MiniAppStatus>("/api/miniapp/reconnect", { method: "POST" }, "json", true),
   setupGuide: () => request<{ text: string }>("/api/setup-guide", {}, "json", true),
+  plugins: (refresh = false) =>
+    request<PluginsResponse>(`/api/plugins${refresh ? "?refresh=1" : ""}`, {}, "json", true),
+  installedPlugins: () =>
+    request<{ installed: Plugin[] }>("/api/plugins?installed=1", {}, "json", true).then((r) => r.installed),
+  installPlugin: (id: string) =>
+    request<{ plugin: Plugin }>(`/api/plugins/${encodeURIComponent(id)}/install`, { method: "POST" }, "json", true).then((r) => r.plugin),
+  removePlugin: (id: string) =>
+    request<{ removed: true }>(`/api/plugins/${encodeURIComponent(id)}`, { method: "DELETE" }, "json", true),
 };

@@ -9,6 +9,7 @@ coverage/
 .DS_Store
 server.pid
 presets/
+installed-plugins/
 accounts/
 teams/
 settings.json

@@ -34,6 +34,7 @@ https://github.com/user-attachments/assets/9fc3335d-5e1a-44a3-8db2-5e69468beff8
 - **Approvals**: agents ask before a risky step, and you decide in the panel or on your phone.
 - **Setup by asking**: tell your AI what you want, and it sets limits, budgets, teams, presets and accounts. Risky changes wait for your approval.
 - **Teams that repair themselves**: a failed task is tried again in a different way, and the leader can order fixes after its review.
+- **Plugins**: extra pages for the panel from an open market, each downloaded only when you install it. The first one, **Agent Office**, shows your agents as people in a small pixel office.
 - **Safe process control**: timeouts, memory and processor limits per task, a concurrency cap, and cancel stops the whole process tree.
 - **Standard interfaces**: an MCP server for Claude Code and an A2A-style HTTP / JSON-RPC server.
 
@@ -212,6 +213,7 @@ Watch progress in the panel (`a2a-panel dashboard`) or from Telegram, and cancel
 | [Terminal sessions](docs/sessions.md) | Shells and agents that keep running, teamwork between them, SSH computers |
 | [Telegram remote control](docs/telegram.md) | Bot setup, commands, talking to your team leader, terminals on your phone |
 | [Telegram mini app](docs/mini-app.md) | Control page on your phone, Cloudflare tunnel, approvals |
+| [Plugins](docs/plugins.md) | The market, what a plugin can and cannot do, writing your own |
 | [Security, limits and verification](docs/limits-and-safety.md) | Security model, settings and limits, usage tracking, verification gate |
 | [HTTP and JSON-RPC API](docs/api.md) | Endpoints and the event stream |
 | [Uninstall](docs/uninstall.md) | Removing the server, MCP registration, program and data |

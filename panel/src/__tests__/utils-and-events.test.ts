@@ -289,3 +289,34 @@ describe("api.probeApiService", () => {
     );
   });
 });
+
+describe("api plugins", () => {
+  it("asks the right addresses, and only Refresh asks the market again", async () => {
+    const { api } = await import("../api");
+    const answers: Record<string, unknown> = {
+      "/api/plugins": { installed: [], market: { plugins: [] } },
+      "/api/plugins?refresh=1": { installed: [], market: { plugins: [] } },
+      "/api/plugins?installed=1": { installed: [{ id: "agent-office" }] },
+      "/api/plugins/agent-office/install": { plugin: { id: "agent-office", version: "1.1.0" } },
+      "/api/plugins/agent-office": { removed: true },
+    };
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (address: string, init: RequestInit = {}) => {
+      calls.push(`${init.method ?? "GET"} ${address}`);
+      return new Response(JSON.stringify(answers[address]), { status: 200, headers: { "Content-Type": "application/json" } });
+    }));
+    await api.plugins();
+    await api.plugins(true);
+    expect(await api.installedPlugins()).toEqual([{ id: "agent-office" }]);
+    expect(await api.installPlugin("agent-office")).toEqual({ id: "agent-office", version: "1.1.0" });
+    await api.removePlugin("agent-office");
+    expect(calls).toEqual([
+      "GET /api/plugins",
+      "GET /api/plugins?refresh=1",
+      "GET /api/plugins?installed=1",
+      "POST /api/plugins/agent-office/install",
+      "DELETE /api/plugins/agent-office",
+    ]);
+    vi.unstubAllGlobals();
+  });
+});

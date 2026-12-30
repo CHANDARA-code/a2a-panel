@@ -363,4 +363,194 @@ describe("App shell (Web + Desktop)", () => {
     await user.click(within(popover).getByRole("button", { name: "Open Usage" }));
     expect(await screen.findByText("Usage Monitor")).toBeInTheDocument();
   });
+
+  it("does not request /api/plugins before opening Plugins and supports #plugins and #plugins/<id> history routes", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/");
+    delete window.__TAURI_INTERNALS__;
+    vi.spyOn(api, "version").mockResolvedValue({
+      name: "a2a-panel",
+      current: "0.6.0",
+      latest: "0.6.0",
+      updateAvailable: false,
+      checksEnabled: false,
+      checkedAt: null,
+      error: null,
+      install: "source",
+      canUpdate: false,
+      command: null,
+      notesUrl: null,
+      restart: "manual",
+      update: { state: "idle", version: null, output: "", error: null, startedAt: null, finishedAt: null },
+    });
+    const installedPlugin = {
+      id: "hello-agents",
+      name: "Hello Agents",
+      version: "1.0.0",
+      summary: "Shows active agents.",
+      author: "A2A",
+      license: "MIT",
+      homepage: null,
+      reads: ["tasks" as const],
+      accent: "#d46f49",
+      art: null,
+      bytes: 1024,
+      sha256: "abc",
+      source: "market" as const,
+    };
+    const installedSpy = vi.spyOn(api, "installedPlugins").mockResolvedValue([installedPlugin]);
+    const pluginsSpy = vi.spyOn(api, "plugins").mockResolvedValue({
+      installed: [installedPlugin],
+      market: { url: "https://example.com/market.json", state: "ok", error: null, fetchedAt: null, plugins: [] },
+    });
+
+    const { container } = render(
+      <ThemeProvider>
+        <App />
+      </ThemeProvider>,
+    );
+
+    expect(await screen.findByRole("heading", { name: /A2A/ })).toBeInTheDocument();
+    expect(pluginsSpy).not.toHaveBeenCalled();
+    expect(installedSpy).not.toHaveBeenCalled();
+
+    await user.click(screen.getByText("Plugins"));
+    expect(window.location.hash).toBe("#plugins");
+    expect(await screen.findByText("Hello Agents")).toBeInTheDocument();
+    expect(pluginsSpy).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole("button", { name: /Open/i }));
+    expect(window.location.hash).toBe("#plugins/hello-agents");
+    expect(await screen.findByTitle("Hello Agents")).toBeInTheDocument();
+
+    const content = container.querySelector(".ant-layout-content") as HTMLElement;
+    expect(content.style.maxWidth).toBe("none");
+
+    act(() => {
+      window.history.replaceState(null, "", "#plugins");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+
+    expect(await screen.findByText("Extra pages for your panel. Each one is downloaded only when you install it.")).toBeInTheDocument();
+    expect(content.style.maxWidth).toBe("1200px");
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("opens a plugin directly on reload when hash is #plugins/<id>", async () => {
+    window.history.replaceState(null, "", "#plugins/hello-agents");
+    delete window.__TAURI_INTERNALS__;
+    vi.spyOn(api, "version").mockResolvedValue({
+      name: "a2a-panel",
+      current: "0.6.0",
+      latest: "0.6.0",
+      updateAvailable: false,
+      checksEnabled: false,
+      checkedAt: null,
+      error: null,
+      install: "source",
+      canUpdate: false,
+      command: null,
+      notesUrl: null,
+      restart: "manual",
+      update: { state: "idle", version: null, output: "", error: null, startedAt: null, finishedAt: null },
+    });
+    vi.spyOn(api, "installedPlugins").mockResolvedValue([
+      {
+        id: "hello-agents",
+        name: "Hello Agents",
+        version: "1.0.0",
+        summary: "Shows active agents.",
+        author: "A2A",
+        license: "MIT",
+        homepage: null,
+        reads: ["tasks"],
+        accent: "#d46f49",
+        art: null,
+        bytes: 1024,
+        sha256: "abc",
+        source: "market",
+      },
+    ]);
+
+    render(
+      <ThemeProvider>
+        <App />
+      </ThemeProvider>,
+    );
+
+    const iframe = await screen.findByTitle("Hello Agents");
+    expect(iframe.getAttribute("src")).toBe("/dashboard/plugins/hello-agents/");
+    window.history.replaceState(null, "", "/");
+  });
+
+  describe("with an open plugin", () => {
+    const plugin = {
+      id: "hello-agents", name: "Hello Agents", version: "1.0.0", summary: "Shows active agents.", author: "A2A", license: "MIT",
+      homepage: null, reads: ["tasks" as const], accent: null, art: null, bytes: 1024, sha256: "abc", source: "market" as const,
+    };
+
+    beforeEach(() => {
+      vi.spyOn(api, "version").mockRejectedValue(new Error("not needed here"));
+      vi.spyOn(api, "installedPlugins").mockResolvedValue([plugin]);
+      vi.spyOn(api, "plugins").mockResolvedValue({
+        installed: [plugin],
+        market: { url: "https://example.com/market.json", state: "ok", error: null, fetchedAt: null, plugins: [] },
+      });
+    });
+
+    const openPluginPage = async (hash = "#plugins/hello-agents") => {
+      window.history.replaceState(null, "", hash);
+      render(<ThemeProvider><App /></ThemeProvider>);
+      const frame = (await screen.findByTitle("Hello Agents")) as HTMLIFrameElement;
+      const source = { postMessage: vi.fn() } as unknown as Window;
+      Object.defineProperty(frame, "contentWindow", { configurable: true, value: source });
+      return (data: object) => act(() => {
+        window.dispatchEvent(new MessageEvent("message", { source, data: { a2a: 1, ...data } }));
+      });
+    };
+
+    it("Back leads to the list of plugins after a reload, too", async () => {
+      const user = userEvent.setup();
+      await openPluginPage();
+      await user.click(screen.getByRole("button", { name: /Back/ }));
+      expect(window.location.hash).toBe("#plugins");
+      expect(await screen.findByRole("button", { name: /Remove/ })).toBeInTheDocument();
+      window.history.replaceState(null, "", "/");
+    });
+
+    it("Back uses the history of the browser when the plugin was opened from the list", async () => {
+      const user = userEvent.setup();
+      window.history.replaceState(null, "", "#plugins");
+      const back = vi.spyOn(window.history, "back").mockImplementation(() => {});
+      render(<ThemeProvider><App /></ThemeProvider>);
+      await user.click(await screen.findByRole("button", { name: /Open/ }));
+      await screen.findByTitle("Hello Agents");
+      await user.click(screen.getByRole("button", { name: /Back/ }));
+      expect(back).toHaveBeenCalledTimes(1);
+      window.history.replaceState(null, "", "/");
+    });
+
+    it("a plugin can open the sessions page of the panel", async () => {
+      vi.spyOn(api, "sessions").mockResolvedValue({ sessions: [], hosts: [], available: true } as never);
+      const send = await openPluginPage();
+      send({ type: "open", what: "session" });
+      expect(window.location.hash).toBe("#sessions");
+      expect(screen.queryByTitle("Hello Agents")).not.toBeInTheDocument();
+      window.history.replaceState(null, "", "/");
+    });
+
+    it("a plugin can open the approvals, but the decision stays in the panel", async () => {
+      const send = await openPluginPage();
+      send({ type: "open", what: "approvals" });
+      expect(await screen.findByRole("dialog")).toHaveTextContent(/Approvals/);
+      window.history.replaceState(null, "", "/");
+    });
+
+    it("an address with a broken plugin name shows the list", async () => {
+      window.history.replaceState(null, "", "#plugins/%E0%A4%A");
+      render(<ThemeProvider><App /></ThemeProvider>);
+      expect(await screen.findByText("Extra pages for your panel. Each one is downloaded only when you install it.")).toBeInTheDocument();
+      window.history.replaceState(null, "", "/");
+    });
+  });
 });

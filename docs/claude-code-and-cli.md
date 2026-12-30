@@ -130,6 +130,12 @@ a2a-panel presets templates
 a2a-panel presets new my-team --template nestjs-react
 a2a-panel presets default my-team      # or: a2a-panel presets default none
 a2a-panel presets show my-team
+
+# Extra pages for the panel (see docs/plugins.md)
+a2a-panel plugin list
+a2a-panel plugin install agent-office
+a2a-panel plugin add ./my-plugin       # a folder on this computer
+a2a-panel plugin remove agent-office
 ```
 
 [Back to the README](../README.md)
