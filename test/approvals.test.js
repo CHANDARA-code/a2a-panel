@@ -100,6 +100,14 @@ test('launch data: only data signed by Telegram for this bot, fresh, complete an
   assert.ok(auth.readLaunch(launchData(undefined, { signedAt: seconds() - auth.LAUNCH_MAX_AGE_SECONDS + 30 }), BOT_TOKEN));
 });
 
+test('launch data: a field that appears twice is refused, even when it is signed', () => {
+  const fields = [['auth_date', String(seconds())], ['user', JSON.stringify({ id: 7770001, first_name: 'Ada' })], ['user', JSON.stringify({ id: 5, first_name: 'Eve' })]];
+  const text = fields.map(([name, value]) => `${name}=${value}`).sort().join('\n');
+  const key = crypto.createHmac('sha256', 'WebAppData').update(BOT_TOKEN).digest();
+  const signed = (list) => new URLSearchParams([...list, ['hash', crypto.createHmac('sha256', key).update(text).digest('hex')]]).toString();
+  assert.throws(() => auth.readLaunch(signed(fields), BOT_TOKEN), refusedWith('session-expired', 401));
+});
+
 test('sessions: random, bound to an allowed person, ended by sign-out, removal from the list and time', (t) => {
   const first = auth.signIn(launchData());
   const second = auth.signIn(launchData());

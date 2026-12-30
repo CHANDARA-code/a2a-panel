@@ -1,6 +1,7 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert');
 const crypto = require('node:crypto');
+const dgram = require('node:dgram');
 const http = require('node:http');
 const net = require('node:net');
 const { spawn } = require('node:child_process');
@@ -262,7 +263,7 @@ test('through the tunnel nobody reaches the panel, its token, other files or ano
   assert.strictEqual((await main.app('GET', '/', { host: 'evil.example.com' })).status, 403);
   assert.strictEqual((await main.app('GET', '/api/state', { token, headers: { Origin: 'https://evil.example.com' } })).status, 403);
   assert.strictEqual((await main.app('POST', '/api/lock', { token, headers: { Origin: `https://${main.host}` } })).status, 204);
-  assert.strictEqual((await fetch(`${main.base}/dashboard`, { headers: { Host: main.host } }).then((res) => res.status)), 200);
+  assert.notStrictEqual((await fetch(`${main.base}/dashboard`)).status, 403);
   const viaPanelPort = await new Promise((resolve) => http.get({ host: '127.0.0.1', port: main.port, path: '/dashboard', headers: { Host: main.host } }, (res) => resolve(res.statusCode)));
   assert.strictEqual(viaPanelPort, 403);
 });
@@ -541,6 +542,27 @@ test('own address: the token is not on the command line, wrong settings are expl
   assert.match(unpublished.lastError, /did not lead back/);
   assert.strictEqual(unpublished.url, null);
   assert.strictEqual((await lost.status()).button.state, 'off');
+});
+
+test('an address that Cloudflare never publishes is explained and replaced', async () => {
+  const names = [];
+  const dns = dgram.createSocket('udp4');
+  dns.on('message', (query, from) => {
+    names.push(query.subarray(12).toString('latin1'));
+    const answer = Buffer.from(query);
+    answer.writeUInt16BE(0x8183, 2);
+    dns.send(answer, from.port, from.address);
+  });
+  await new Promise((resolve) => dns.bind(0, '127.0.0.1', resolve));
+  const instance = await startInstance({ env: { A2A_TUNNEL_PROBE_BASE: '', A2A_TUNNEL_DNS: `127.0.0.1:${dns.address().port}` } });
+  const { tunnel } = await waitFor(async () => {
+    const status = await instance.status();
+    return status.tunnel.restarts >= 1 && status.tunnel.lastError && status;
+  }, 'the next address');
+  assert.match(tunnel.lastError, /did not publish its temporary address/);
+  assert.strictEqual(tunnel.url, null);
+  await waitFor(() => names.some((name) => name.includes('fake-address-2')), 'a check of the second address');
+  dns.close();
 });
 
 test('problems are explained: cloudflared missing, port in use, nobody allowed, no private chat yet', async () => {

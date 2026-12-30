@@ -16,9 +16,10 @@ const MAX_DELAY_MS = 5 * 60 * 1000;
 const STABLE_MS = 5 * 60 * 1000;
 const CONNECT_TIMEOUT_MS = Number(process.env.A2A_TUNNEL_CONNECT_MS) || 60 * 1000;
 const LOST_TIMEOUT_MS = Number(process.env.A2A_TUNNEL_LOST_MS) || 90 * 1000;
-const PROBE_DELAYS = (process.env.A2A_TUNNEL_PROBE_DELAYS || '2000,3000,5000,8000,13000,21000').split(',').map(Number);
+const PROBE_DELAYS = (process.env.A2A_TUNNEL_PROBE_DELAYS || '5000,5000,10000,20000,25000,25000').split(',').map(Number);
 const PROBE_TIMEOUT_MS = 10000;
 const STOP_GRACE_MS = 3000;
+const DNS_SERVERS = (process.env.A2A_TUNNEL_DNS || '1.1.1.1,1.0.0.1').split(',');
 const NO_SUCH_NAME = new Set(['ENOTFOUND', 'ENODATA']);
 const NOT_PUBLISHED = 'Cloudflare opened the tunnel but did not publish its temporary address. Another one is tried. Your own address is more reliable.';
 const NOT_REACHABLE = 'The temporary address did not lead back to this computer. Another one is tried.';
@@ -27,8 +28,6 @@ const OWN_PROBLEMS = [
   [/too many requests|status(?: code)?:? 429|error code: 1015/i, 'Cloudflare refuses more temporary addresses for a while. It is tried again later, or use your own address.'],
   [/no such host|network is unreachable|no route to host|dial tcp/i, 'Cloudflare cannot be reached. Check the internet connection of this computer.']
 ];
-
-const NO_ADDRESS = new Set(['ENOTFOUND', 'ENODATA']);
 
 const listeners = new Set();
 let wanted = null;
@@ -218,7 +217,7 @@ function launch() {
 
 function lookup(hostname, options, callback) {
   const resolver = new dns.Resolver({ timeout: 3000, tries: 1 });
-  resolver.setServers(['1.1.1.1', '1.0.0.1']);
+  resolver.setServers(DNS_SERVERS);
   resolver.resolve4(hostname, (err, addresses) => {
     if (err && NO_SUCH_NAME.has(err.code)) callback(err);
     else if (err || !addresses.length) dns.lookup(hostname, options, callback);
@@ -250,12 +249,11 @@ function reach(url) {
         try {
           answer = JSON.parse(body);
         } catch (err) {}
-        resolve(answer.instance === wanted?.instance ? { ok: true } : { ok: false, wrong: res.statusCode < 500, status: res.statusCode });
+        done(answer.instance === wanted?.instance ? { ok: true } : { ok: false, wrong: res.statusCode < 500, status: res.statusCode });
       });
-      res.on('error', () => resolve({ ok: false }));
+      res.on('error', () => done({ ok: false }));
     });
-    request.on('timeout', () => request.destroy());
-    request.on('error', (err) => resolve({ ok: false, unknown: NO_SUCH_NAME.has(err.code) }));
+    request.on('error', (err) => done({ ok: false, unknown: NO_SUCH_NAME.has(err.code) }));
   });
 }
 
