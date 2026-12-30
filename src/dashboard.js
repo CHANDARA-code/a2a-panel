@@ -13,6 +13,7 @@ const updates = require('./updates');
 const settings = require('./settings');
 const telegram = require('./telegram');
 const apiServices = require('./api-services');
+const sessionApi = require('./session-api');
 
 const BASE_PATH = '/dashboard';
 const DIST_DIR = path.join(PACKAGE_ROOT, 'panel', 'dist');
@@ -240,6 +241,7 @@ function removeTasks(ids) {
       result.running.push(id);
     } else {
       for (const type of TASK_FILE_TYPES) fs.rmSync(path.join(LOGS_DIR, `${id}.${type}`), { force: true });
+      fs.rmSync(path.join(LOGS_DIR, 'mcp-tasks', `${id}.json`), { force: true });
       activeTasks.delete(id);
       result.removed.push(id);
     }
@@ -479,6 +481,8 @@ function decorateAccount(acc) {
   const u = accountUsageTotals(acc);
   return {
     ...acc,
+    signInGroup: undefined,
+    sharesSignInWith: acc.sharesSignInWith || null,
     system: Boolean(acc.system),
     usage: { tasks: u.tasks, total_tokens: u.total_tokens },
     budget: acc.budget || null,
@@ -611,7 +615,7 @@ async function handleAccounts(req, res, method, pathname) {
     return true;
   }
 
-  const accountMatch = pathname.match(/^\/api\/accounts(?:\/([\w-]+)(?:\/(check|login|logout|models|api-key))?)?$/);
+  const accountMatch = pathname.match(/^\/api\/accounts(?:\/([\w-]+)(?:\/(check|login|logout|models|api-key|duplicate))?)?$/);
   if (!accountMatch) return false;
   const [, id, action] = accountMatch;
 
@@ -664,6 +668,14 @@ async function handleAccounts(req, res, method, pathname) {
     return true;
   }
 
+  if (id && action === 'duplicate' && method === 'POST') {
+    await run(async () => {
+      const body = await readJson(req);
+      sendJson(res, 201, { accounts: accounts.duplicateAccount(id, body).map(decorateAccount) });
+    });
+    return true;
+  }
+
   if (id && !action && method === 'PUT') {
     await run(async () => {
       const body = await readJson(req);
@@ -711,6 +723,7 @@ async function handleAccounts(req, res, method, pathname) {
       const account = accounts.getAccount(id);
       if (!account) return sendJson(res, 404, { error: `Account "${id}" not found` });
       if (account.apiKey) return sendJson(res, 400, { error: 'This account uses an API key. Delete the account, or replace the key with Change key.' });
+      accounts.requireOwnSignIn(account);
       if (account.provider === 'agy') {
         return sendJson(res, 400, { error: 'Antigravity has no sign-out command; delete the account to remove its sign-in' });
       }
@@ -1166,6 +1179,11 @@ accountLogin.onLoginChange((evt) => {
   broadcastEvent('login', { id: evt.id, state: evt.state });
 });
 
+sessionApi.onChange((sessions) => {
+  broadcastEvent('sessions', { sessions });
+  telegram.sessionsChanged(sessions);
+});
+
 updates.onUpdateChange((info) => {
   broadcastEvent('version', info);
 });
@@ -1194,6 +1212,7 @@ function handleEvents(req, res) {
   writeClient(res, `event: tasks\ndata: ${JSON.stringify({ tasks: listTasks(), removed: [], full: true })}\n\n`);
   writeClient(res, `event: teams\ndata: {}\n\n`);
   writeClient(res, `event: usage\ndata: {}\n\n`);
+  writeClient(res, `event: sessions\ndata: ${JSON.stringify({ sessions: sessionApi.latest() })}\n\n`);
   updates.checkForUpdate().then((info) => writeClient(res, `event: version\ndata: ${JSON.stringify(info)}\n\n`)).catch(() => {});
 
   const client = { req, res };
@@ -1220,6 +1239,11 @@ async function handle(req, res, pathname, { token }) {
   }
 
   if (!pathname.startsWith('/api/')) return false;
+
+  if (sessionApi.handles(pathname)) {
+    await sessionApi.handle(req, res, pathname, { token, sendJson, readJson });
+    return true;
+  }
 
   if (method === 'GET' && pathname === '/api/events') {
     handleEvents(req, res);

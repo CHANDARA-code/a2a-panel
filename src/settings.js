@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { DATA_DIR } = require('./config');
+const { replaceFile } = require('./platform');
 
 const SETTINGS_FILE = process.env.A2A_SETTINGS_FILE || path.join(DATA_DIR, 'settings.json');
 
@@ -12,6 +13,7 @@ const DEFINITIONS = [
   { key: 'A2A_KILL_ESCALATION_MS', group: 'limits', type: 'int', default: 5000, min: 100, max: 60000, unit: 'ms', label: 'Grace period when stopping', help: 'Time between asking a task to stop and forcing it.' },
   { key: 'A2A_VERIFY_TIMEOUT_MS', group: 'limits', type: 'int', default: 600000, min: 0, unit: 'ms', label: 'Check command time limit', help: "Limit for the bridge's own run of a task's verification command. 0 turns it off." },
   { key: 'A2A_LOG_RETENTION_DAYS', group: 'limits', type: 'int', default: 14, min: 0, max: 3650, label: 'Keep task logs (days)', help: 'Task logs older than this are deleted when a new task starts. 0 keeps them forever.' },
+  { key: 'A2A_MAX_SESSIONS', group: 'limits', type: 'int', default: 20, min: 1, max: 100, label: 'Open sessions', help: 'Refuses a new terminal session while this many are open.' },
   { key: 'A2A_UPDATE_CHECK', group: 'updates', type: 'bool', default: true, label: 'Check for updates', help: 'Asks the npm registry for a newer version at most every 6 hours and shows the Update button.' },
   { key: 'A2A_NPM_REGISTRY', group: 'updates', type: 'url', default: 'https://registry.npmjs.org', label: 'npm registry', help: 'Registry the update check asks.' },
   { key: 'A2A_NPM_BIN', group: 'updates', type: 'path', default: '', label: 'npm command', help: 'npm used to install an update. Empty uses the npm next to Node.js.' },
@@ -23,6 +25,9 @@ const DEFINITIONS = [
   { key: 'A2A_TELEGRAM_WORKSPACE', group: 'telegram', type: 'path', default: '', label: 'Workspace for /run', help: 'Absolute path of the project that /run and /team work in, unless a team has its own workspace.' },
   { key: 'A2A_TELEGRAM_NOTIFY_TASKS', group: 'telegram', type: 'bool', default: true, label: 'Tell me when tasks finish', help: 'A message when a task completes, fails or is cancelled.' },
   { key: 'A2A_TELEGRAM_NOTIFY_RUNS', group: 'telegram', type: 'bool', default: true, label: 'Tell me about team runs', help: 'A message with Build and Cancel buttons when a plan is ready, and one when a run ends.' },
+  { key: 'A2A_TELEGRAM_TERMINALS', group: 'telegram', type: 'bool', default: false, label: 'Control terminals from Telegram', help: 'Lets you open, read and type into sessions from Telegram. Needs an unlock code from an authenticator app. Whoever has your Telegram account and that code can run any command on your computers.' },
+  { key: 'A2A_TELEGRAM_UNLOCK_MINUTES', group: 'telegram', type: 'int', default: 30, min: 1, max: 480, label: 'Lock terminals again after (minutes)', help: 'Terminal control locks when it was not used for this long.' },
+  { key: 'A2A_TELEGRAM_NOTIFY_SESSIONS', group: 'telegram', type: 'bool', default: true, label: 'Tell me about sessions', help: 'A message when a session finishes, fails or waits for you.' },
   { key: 'A2A_TELEGRAM_API', group: 'hidden', type: 'url', default: 'https://api.telegram.org', label: 'Telegram API', help: 'Telegram Bot API base URL.' }
 ];
 
@@ -152,7 +157,7 @@ function update(patch) {
   fs.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true, mode: 0o700 });
   const temp = `${SETTINGS_FILE}.${process.pid}.tmp`;
   fs.writeFileSync(temp, JSON.stringify(next, null, 2) + '\n', { mode: 0o600 });
-  fs.renameSync(temp, SETTINGS_FILE);
+  replaceFile(temp, SETTINGS_FILE);
   fs.chmodSync(SETTINGS_FILE, 0o600);
   lastStatAt = 0;
   return describe();

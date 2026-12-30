@@ -92,13 +92,16 @@ function getBudgetUsed(account, records = null, now = new Date()) {
   const { period, tokens } = account.budget;
   const start = getPeriodStart(period, now);
   const startMs = start.getTime();
-  const createdAtMs = account.createdAt ? Date.parse(account.createdAt) : NaN;
+  const { ids, since } = account.signInGroup || { ids: [account.id], since: account.createdAt };
+  const createdAtMs = since ? Date.parse(since) : NaN;
   let used = 0;
-  for (const r of recordsForAccount(account, records)) {
-    if (usageCountsFor(account, r, createdAtMs) && r.usage && r.at) {
-      const recMs = typeof r._atMs === 'number' ? r._atMs : Date.parse(r.at);
-      if (recMs >= startMs) {
-        used += Number(r.usage.total_tokens) || 0;
+  for (const id of ids) {
+    for (const r of recordsForAccount({ id }, records)) {
+      if (usageCountsFor({ id }, r, createdAtMs) && r.usage && r.at) {
+        const recMs = typeof r._atMs === 'number' ? r._atMs : Date.parse(r.at);
+        if (recMs >= startMs) {
+          used += Number(r.usage.total_tokens) || 0;
+        }
       }
     }
   }
@@ -259,7 +262,7 @@ function getAccountsUsageReport(days = 30, now = new Date()) {
       }
     }
 
-    const budgetUsed = acc.budget ? getBudgetUsed(acc, accAllRecords, now) : null;
+    const budgetUsed = acc.budget ? getBudgetUsed(acc, null, now) : null;
 
     return {
       id: acc.id,
@@ -267,6 +270,7 @@ function getAccountsUsageReport(days = 30, now = new Date()) {
       label: acc.label,
       system: Boolean(acc.system),
       identity: acc.identity || null,
+      sharesSignInWith: acc.sharesSignInWith || null,
       totals: accTotals,
       today: { tasks: todayTasks, total_tokens: todayTokens },
       last7d: { tasks: last7dTasks, total_tokens: last7dTokens },
@@ -372,9 +376,10 @@ function parseCodexQuota(rateLimits) {
   };
 }
 
-function findCodexRolloutRateLimits(account, conversationId) {
+function findCodexRolloutRateLimits(usedAccount, conversationId) {
   if (!conversationId) return null;
-  const { accountFolder } = require('./accounts');
+  const { accountFolder, signInAccount } = require('./accounts');
+  const account = signInAccount(usedAccount);
   let codexHome;
   if (account.system) {
     codexHome = process.env.CODEX_HOME || path.join(process.env.HOME || os.homedir(), '.codex');
@@ -479,6 +484,8 @@ function formatAccountUsageForMcp(now = new Date()) {
         parts.push(`budget ${bUsed.percent}% of ${acc.budget.tokens.toLocaleString('en-US')}/${acc.budget.period}`);
       }
     }
+
+    if (acc.sharesSignInWith) parts.push(`same sign-in, limits and budget as ${acc.sharesSignInWith}`);
 
     return `- ${acc.id} (${pName}, ${acc.label}): ${parts.join(' · ')}`;
   });

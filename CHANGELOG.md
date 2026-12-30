@@ -4,6 +4,42 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.7.0-rc.1] - 2026-12-30
+
+### Added
+
+- **Terminal sessions**: shells, Claude Code, Codex and Antigravity in terminals that keep running when the panel is closed, restarted or updated. Use them on the new Sessions page, with `a2a-panel session` or from Telegram. For macOS and Linux; Windows cannot run sessions yet. See [docs/sessions.md](docs/sessions.md).
+- **Sessions that work together**: agents see the other sessions, read their latest answer, hand them tasks, get the answer back and share notes per folder (`a2a_session_list`, `a2a_session_read`, `a2a_session_send`, `a2a_session_wait`, `a2a_session_start`, `a2a_session_note`).
+- **Other computers**: sessions on any computer you reach with SSH, with your own keys.
+- **Terminals in Telegram**: start sessions, write to them, watch the live screen, press keys and copy files in both directions. Off by default, and opened with a 6-digit code from an authenticator app.
+- Messages when a session finishes, fails or waits for you.
+- **Docker**: run a2a-panel without `npm install -g`, with the image `ghcr.io/chandara-code/a2a-panel` for Intel/AMD and ARM. See [docs/docker.md](https://github.com/CHANDARA-code/a2a-panel/blob/main/docs/docker.md).
+- **Background tasks in Claude Code**: a2a-panel supports the MCP version `2026-07-28`. Claude keeps working while an agent, a team or another session does its job, and gets the result by itself. Needs Claude Code 2.1.304 or newer in a terminal. Older versions work as before.
+- Claude Code shows the progress of long calls, and cancelling a call there stops the agent.
+- Claude gets short instructions for choosing a role and an account, and for checking delegated work.
+- `a2a-panel server status`.
+- **Duplicate an account**: use one sign-in as several agents, each with its own name, model and role in a team (three dots on an account, or `a2a-panel accounts duplicate`). Copies share the usage limit and token budget of the original.
+- The panel shows its version next to the name. Click it for the latest release, how a2a-panel was installed, how long it has been running, and to check for updates.
+- Settings: `A2A_MAX_SESSIONS`, `A2A_TELEGRAM_TERMINALS`, `A2A_TELEGRAM_UNLOCK_MINUTES`, `A2A_TELEGRAM_NOTIFY_SESSIONS`.
+
+### Changed
+
+- Clearer command line output. `a2a-panel server start` and `a2a-panel status` show the panel address, host, service, agents, Telegram, log file and next steps. Colors are off when the output goes to a file or `NO_COLOR` is set.
+
+### Fixed
+
+- On Windows, stopping a task is no longer sometimes refused with "Task process is not running" while it still runs.
+- In windows narrower than 1200 pixels, the panel's menu no longer slides under the buttons on the right.
+- `a2a_cancel_task` says so when a task had already ended. Before, it answered "cancelled".
+- `a2a-panel server start` says that the server is running only after it answers. When it cannot start, it shows the reason. Before, it always said "started".
+- `a2a-panel server stop` never stops another program that got the saved process number, and says so when the server was started in another way.
+- `a2a-panel run` shows a short reason when a task cannot start, not a program error.
+- `a2a-panel dashboard` no longer ends with an error on computers without a browser.
+
+- Windows: saving accounts, settings and teams no longer fails when another program, such as a virus scanner, holds the file for a moment.
+- Windows: stopping an agent can no longer stop a2a-panel itself when Windows reuses a process number.
+- Windows: cancelling a task stops everything it started at once. Before, commands could go on for 5 seconds, or until they ended by themselves when Windows did not answer which processes were running.
+
 ## [0.6.0] - 2026-12-28
 
 Everything from the two release candidates below, for people who update from 0.5.2.
@@ -215,7 +251,8 @@ First release on npm.
 - Task logs show each tool call with its argument, failed tool steps, and actions `agy` denied.
 - `GET /tasks/:id` and JSON-RPC `tasks/get` return usage, verification, conversation id and changes for async tasks.
 
-[Unreleased]: https://github.com/CHANDARA-code/a2a-panel/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/CHANDARA-code/a2a-panel/compare/v0.7.0-rc.1...HEAD
+[0.7.0-rc.1]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.7.0-rc.1
 [0.6.0]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.6.0
 [0.6.0-rc.2]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.6.0-rc.2
 [0.6.0-rc.1]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.6.0-rc.1

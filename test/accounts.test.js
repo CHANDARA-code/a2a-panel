@@ -15,6 +15,7 @@ const FAKE_CLAUDE = path.join(__dirname, `fake-claude${FAKE_EXT}`);
 const FAKE_CODEX = path.join(__dirname, `fake-codex${FAKE_EXT}`);
 const { processRows } = require('../src/platform');
 const instances = [];
+let stopping = false;
 process.env.A2A_TEAMS_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-teams-'));
 
 function authed(extra = {}) {
@@ -59,6 +60,8 @@ async function startInstance(extraEnv = {}) {
   fs.mkdirSync(realHome, { recursive: true });
   fs.writeFileSync(tokenFile, TOKEN + '\n');
 
+  const outputFile = path.join(sandbox, 'server-output.log');
+  const output = fs.openSync(outputFile, 'a');
   const proc = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
     env: {
       ...process.env,
@@ -78,7 +81,12 @@ async function startInstance(extraEnv = {}) {
       FAKE_CODEX_MODE: 'stream',
       ...extraEnv
     },
-    stdio: 'ignore'
+    stdio: ['ignore', output, output]
+  });
+  fs.closeSync(output);
+  proc.on('exit', (code, signal) => {
+    if (stopping || signal || code === 143) return;
+    console.error(`The test server on port ${port} ended by itself (code ${code}, signal ${signal}):\n${fs.readFileSync(outputFile, 'utf-8').slice(-3000)}`);
   });
 
   const instance = {
@@ -115,6 +123,7 @@ before(async () => {
 });
 
 after(() => {
+  stopping = true;
   for (const instance of instances) {
     try {
       instance.proc.kill('SIGKILL');
@@ -776,6 +785,126 @@ async function finishedTask(instance, taskId) {
 
 let signinInstance;
 const signinServer = () => (signinInstance = signinInstance || startInstance({ FAKE_AGY_MODE: 'signin' }));
+
+test('on Windows a file held by another program is replaced after a few tries, and other errors are reported at once', () => {
+  const out = execFileSync(process.execPath, ['-e', `
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    const fs = require('fs');
+    let calls = 0;
+    const failWith = (code, times) => { calls = 0; fs.renameSync = () => { calls++; if (calls <= times) throw Object.assign(new Error(code), { code }); }; };
+    const { replaceFile } = require('./src/platform');
+    const attempt = (code, times) => { failWith(code, times); try { replaceFile('a', 'b'); return 'done ' + calls; } catch (err) { return err.code + ' ' + calls; } };
+    console.log([attempt('EPERM', 3), attempt('EBUSY', 1), attempt('ENOENT', 1), attempt('EPERM', 99)].join(', '));
+  `], { encoding: 'utf-8', cwd: ROOT }).trim();
+  assert.strictEqual(out, 'done 4, done 2, ENOENT 1, EPERM 12');
+});
+
+test('a process never counts itself as a child of the program it stops', () => {
+  const out = execFileSync(process.execPath, ['-e', `
+    const { listDescendants, processRows } = require('./src/platform');
+    const rows = processRows(true);
+    rows.set(process.pid, { ...rows.get(process.pid), ppid: 999999 });
+    rows.set(999998, { ppid: 999999, start: '', command: 'child' });
+    console.log(listDescendants(999999).join(','));
+  `], { encoding: 'utf-8', cwd: ROOT }).trim();
+  assert.strictEqual(out, '999998');
+});
+
+function onFakeWindows(script) {
+  return execFileSync(process.execPath, ['-e', `
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    const child = require('child_process');
+    const stopped = [];
+    const alive = new Set();
+    let lookups = [];
+    child.execFileSync = (bin, args) => {
+      if (bin === 'taskkill') { stopped.push(args.join(' ')); return ''; }
+      const next = lookups.length > 1 ? lookups.shift() : lookups[0];
+      if (next === 'fails') throw new Error('lookup failed');
+      const only = /ProcessId=(\\d+)/.exec(args.join(' '));
+      return JSON.stringify(next.filter(([id]) => !only || id === Number(only[1])).map(([ProcessId, ParentProcessId, CreationDate = 'x']) => ({ ProcessId, ParentProcessId, CreationDate, CommandLine: 'c' + ProcessId })));
+    };
+    process.kill = (pid) => { if (!alive.has(pid)) throw Object.assign(new Error('gone'), { code: 'ESRCH' }); return true; };
+    const { killProcessTree, isGroupAlive, processRows, processStart } = require('./src/platform');
+    ${script}
+  `], { encoding: 'utf-8', cwd: ROOT }).trim();
+}
+
+test('on Windows the first stop ends the whole tree, also when the process lookup fails', () => {
+  const out = onFakeWindows(`
+    lookups = ['fails'];
+    killProcessTree(900001, 'SIGTERM');
+    lookups = [[[900001, 1], [900002, 900001], [900003, 900002]]];
+    alive.add(900003);
+    killProcessTree(900001, 'SIGTERM');
+    console.log(stopped.join(', '));
+  `);
+  assert.strictEqual(out, '/PID 900001 /T /F, /PID 900001 /T /F, /PID 900003 /T /F');
+});
+
+test('on Windows a failed process lookup is tried again and never means that nothing is running', () => {
+  const out = onFakeWindows(`
+    const table = [[900002, 900001]];
+    alive.add(900002);
+    const seen = [];
+    lookups = ['fails', table];
+    seen.push(isGroupAlive(900001));
+    lookups = ['fails'];
+    processRows(true);
+    seen.push(isGroupAlive(900001));
+    lookups = [[[900009, 1]]];
+    processRows(true);
+    seen.push(isGroupAlive(900001));
+    console.log(seen.join(', '));
+  `);
+  assert.strictEqual(out, 'true, true, false');
+});
+
+test('on Windows a task stays stoppable when its process number was used before or a lookup fails', () => {
+  const logs = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-win-'));
+  const out = onFakeWindows(`
+    process.env.A2A_LOGS_DIR = ${JSON.stringify(logs)};
+    const { isTaskProcessLive } = require('./src/dispatcher');
+    let now = 5000000;
+    Date.now = () => now;
+    alive.add(900001);
+    const task = 'a2a_1700000000000_win01';
+    const recorded = (start) => ['start', 'verify'].forEach((ext) => require('fs').writeFileSync(require('path').join(${JSON.stringify(logs)}, task + '.' + ext), start));
+    const seen = [];
+
+    lookups = [[[900001, 1, 'earlier program']]];
+    processRows(true);
+    now += 900;
+    lookups = [[[900001, 1, 'our program']]];
+    seen.push(processStart(900001));
+    recorded('our program');
+    seen.push(isTaskProcessLive(task, 900001));
+
+    lookups = [[[900009, 1]]];
+    processRows(true);
+    now += 100;
+    lookups = ['fails', [[900001, 1, 'our program']]];
+    seen.push(isTaskProcessLive(task, 900001));
+
+    now += 5000;
+    lookups = [[[900001, 1, 'another program']]];
+    seen.push(isTaskProcessLive(task, 900001));
+    console.log(seen.join(', '));
+  `);
+  fs.rmSync(logs, { recursive: true, force: true });
+  assert.strictEqual(out, 'our program, true, true, false');
+});
+
+test('on Windows a tree that seems to contain a2a-panel itself is stopped one process at a time', () => {
+  const out = onFakeWindows(`
+    const parent = process.ppid;
+    lookups = [[[parent, 1], [900002, parent], [process.pid, parent]]];
+    alive.add(900002).add(process.pid);
+    killProcessTree(parent, 'SIGKILL');
+    console.log(stopped.join(', ').replace(String(parent), 'parent'));
+  `);
+  assert.strictEqual(out, '/PID parent /F, /PID 900002 /F');
+});
 
 test('a built-in account keeps every status update, not only the first', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-acc-sys-'));
@@ -1454,4 +1583,134 @@ test('accounts evicts avatar URL cache past 2000 entries and model cache past 12
     mockServer.close();
     fs.rmSync(sandbox, { recursive: true, force: true });
   }
+});
+
+async function call(instance, method, url, body) {
+  const res = await fetch(`${instance.base}/api/accounts${url}`, { method, headers: authed(), body: body && JSON.stringify(body) });
+  return { status: res.status, ...(await res.json()) };
+}
+
+async function runOn(instance, account) {
+  const res = await fetch(`${instance.base}/api/tasks`, { method: 'POST', headers: authed(), body: JSON.stringify({ role: 'web-engineer', prompt: `work for ${account}`, workspace: instance.workspace, mode: 'plan', account }) });
+  const body = await res.json();
+  return res.status === 202 ? finishedTask(instance, body.taskId) : { refused: body.error };
+}
+
+const fakeRuns = (instance, line) => fs.readFileSync(instance.argsFile, 'utf-8').split('\n').filter((text) => text.startsWith(line));
+
+test('copies of an account run agents at the same time with its sign-in, and never sign it out', async () => {
+  const dir = await signedInClaude(main, 'dup');
+  await call(main, 'POST', '/dup/check');
+  const made = await call(main, 'POST', '/dup/duplicate', { count: 3, model: 'opus' });
+  assert.strictEqual(made.status, 201);
+  assert.deepStrictEqual(made.accounts.map((a) => [a.id, a.label, a.model, a.sharesSignInWith, a.status.state, a.signInGroup]), [1, 2, 3].map((n) => [`dup-copy-${n}`, `user@example.com copy ${n}`, 'opus', 'dup', 'signed-in', undefined]));
+  const order = (await call(main, 'GET', '')).accounts.map((a) => a.id);
+  assert.deepStrictEqual(order.slice(order.indexOf('dup'), order.indexOf('dup') + 4), ['dup', 'dup-copy-1', 'dup-copy-2', 'dup-copy-3']);
+
+  fs.writeFileSync(main.argsFile, '');
+  const tasks = await Promise.all(['dup', 'dup-copy-1', 'dup-copy-2', 'dup-copy-3'].map((id) => runOn(main, id)));
+  assert.deepStrictEqual(tasks.map((task) => `${task.account} ${task.status}`), ['dup completed', 'dup-copy-1 completed', 'dup-copy-2 completed', 'dup-copy-3 completed']);
+  assert.deepStrictEqual(fakeRuns(main, 'CLAUDE_CONFIG_DIR: '), Array(4).fill(`CLAUDE_CONFIG_DIR: ${dir}`));
+  assert.strictEqual(fakeRuns(main, 'ARGV: ').filter((line) => line.includes('--model opus')).length, 3);
+  assert.strictEqual((await accountOf(main, 'dup')).usage.tasks, 1);
+  assert.strictEqual((await accountOf(main, 'dup-copy-2')).usage.tasks, 1);
+
+  const again = await call(main, 'POST', '/dup-copy-2/duplicate', {});
+  assert.deepStrictEqual(again.accounts.map((a) => [a.id, a.model, a.sharesSignInWith]), [['dup-copy-4', 'opus', 'dup']]);
+  const renamed = await call(main, 'PUT', '/dup-copy-1', { label: 'Reviewer', model: 'haiku' });
+  assert.deepStrictEqual([renamed.account.label, renamed.account.model, renamed.account.status.state], ['Reviewer', 'haiku', 'signed-in']);
+  assert.strictEqual((await accountOf(main, 'dup')).model, null);
+
+  fs.writeFileSync(main.argsFile, '');
+  for (const action of ['login', 'logout']) {
+    const refused = await call(main, 'POST', `/dup-copy-1/${action}`, { method: 'browser' });
+    assert.strictEqual(refused.status, 409);
+    assert.match(refused.error, /"dup-copy-1" is a copy and uses the sign-in of "dup"/);
+    assert.match(runCli(main, ['accounts', action, 'dup-copy-1']).stderr, /uses the sign-in of "dup"/);
+  }
+  const kept = await call(main, 'DELETE', '/dup');
+  assert.strictEqual(kept.status, 409);
+  assert.match(kept.error, /dup-copy-1, dup-copy-2, dup-copy-3, dup-copy-4 use the sign-in of "dup"/);
+  for (const n of [1, 2, 3]) assert.strictEqual((await call(main, 'DELETE', `/dup-copy-${n}`)).status, 200);
+  assert.deepStrictEqual(fakeRuns(main, 'LOGOUT: '), []);
+  assert.ok(fs.existsSync(path.join(dir, '.signed-in')));
+  assert.strictEqual((await call(main, 'POST', '/dup-copy-4/check')).account.status.state, 'signed-in');
+
+  assert.strictEqual((await call(main, 'POST', '/dup/logout')).status, 200);
+  assert.strictEqual((await accountOf(main, 'dup-copy-4')).status.state, 'signed-out');
+  fs.writeFileSync(path.join(dir, '.signed-in'), 'ok\n');
+  await call(main, 'POST', '/dup-copy-4/check');
+  assert.strictEqual((await accountOf(main, 'dup')).status.state, 'signed-in');
+  assert.match((await call(main, 'DELETE', '/dup')).error, /dup-copy-4 uses the sign-in of "dup". Delete the copy first/);
+});
+
+test('copies share the token budget and the limits, and a stopped budget stops all of them', async () => {
+  await signedInClaude(main, 'dupb');
+  await call(main, 'POST', '/dupb/duplicate', { count: 2 });
+  await runOn(main, 'dupb');
+  await runOn(main, 'dupb-copy-1');
+  const each = (await accountOf(main, 'dupb')).usage.total_tokens;
+  assert.ok(each > 0);
+  const set = await call(main, 'PUT', '/dupb-copy-2/budget', { period: 'day', tokens: 1000, stop: true });
+  assert.deepStrictEqual([set.account.budget.tokens, set.account.budgetUsed.tokens], [1000, each * 2]);
+  assert.strictEqual((await accountOf(main, 'dupb')).budgetUsed.tokens, each * 2);
+  const report = await (await fetch(`${main.base}/api/usage/accounts`, { headers: authed() })).json();
+  const entry = report.accounts.find((a) => a.id === 'dupb-copy-1');
+  assert.deepStrictEqual([entry.totals.total_tokens, entry.budgetUsed.tokens, entry.sharesSignInWith], [each, each * 2, 'dupb']);
+
+  fs.appendFileSync(path.join(main.logsDir, 'usage.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), account: 'dupb-copy-1', usage: { total_tokens: 1000 } })}\n`);
+  for (const id of ['dupb', 'dupb-copy-1', 'dupb-copy-2']) assert.match((await runOn(main, id)).refused, new RegExp(`Account ${id} reached its day budget`));
+
+  const accounts = require('../src/accounts');
+  await call(main, 'POST', '', { id: 'dupx', provider: 'codex' });
+  await call(main, 'POST', '/dupx/duplicate', {});
+  const now = new Date();
+  const day = path.join(main.accountsDir, 'dupx', 'codex', 'sessions', String(now.getFullYear()), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0'));
+  fs.mkdirSync(day, { recursive: true });
+  fs.writeFileSync(path.join(day, 'rollout-conv-7.jsonl'), JSON.stringify({ payload: { rate_limits: { primary: { used_percent: 41 } } } }));
+  assert.strictEqual(require('../src/usage').findCodexRolloutRateLimits(accounts.getAccount('dupx-copy-1'), 'conv-7').primary.used_percent, 41);
+
+  accounts.updateAccountLimits('dupb-copy-1', { status: 'limited', windows: [] });
+  accounts.markSignedOut('dupb-copy-2', 'expired');
+  const original = await accountOf(main, 'dupb');
+  assert.deepStrictEqual([original.limits.status, original.status.state, original.status.detail], ['limited', 'signed-out', 'expired']);
+});
+
+test('copies of default and Antigravity sign-ins use the same home, wrong requests are refused', async () => {
+  const made = await call(main, 'POST', '/claude/duplicate', { count: 1 });
+  assert.strictEqual(made.accounts[0].sharesSignInWith, 'claude');
+  assert.strictEqual(made.accounts[0].system, false);
+  await call(main, 'POST', '', { id: 'dupg', provider: 'agy', label: 'Antigravity account 4' });
+  await call(main, 'POST', '/dupg/duplicate', { count: 1 });
+  fs.writeFileSync(main.argsFile, '');
+  await runOn(main, 'claude-copy-1');
+  await runOn(main, 'claude');
+  const [copyDir, defaultDir] = fakeRuns(main, 'CLAUDE_CONFIG_DIR: ');
+  assert.strictEqual(copyDir, defaultDir);
+  await runOn(main, 'dupg-copy-1');
+  assert.ok(fs.readFileSync(main.argsFile, 'utf-8').includes(path.join(main.accountsDir, 'dupg', 'home')));
+  assert.ok(!fs.existsSync(path.join(main.accountsDir, 'dupg-copy-1', 'home')));
+
+  for (const body of [{ count: 0 }, { count: 11 }, { count: 1.5 }, { count: '2' }]) {
+    const refused = await call(main, 'POST', '/dupg/duplicate', body);
+    assert.deepStrictEqual([refused.status, refused.error], [400, 'count must be a whole number from 1 to 10']);
+  }
+  assert.strictEqual((await call(main, 'POST', '/dupg/duplicate', { model: '--flag' })).status, 400);
+  assert.strictEqual((await call(main, 'POST', '/nobody/duplicate', {})).status, 404);
+
+  const cli = runCli(main, ['accounts', 'duplicate', 'dupg', '--count', '2', '--model', 'gemini-3']);
+  assert.match(cli.stdout, /Created "dupg-copy-2", "dupg-copy-3"\. Same sign-in and usage limits as "dupg"/);
+  assert.strictEqual((await accountOf(main, 'dupg-copy-3')).model, 'gemini-3');
+  assert.match(runCli(main, ['accounts', 'duplicate']).stderr, /Usage: a2a-panel accounts duplicate/);
+
+  const { draftFromTemplate, listTeamTemplates } = require('../src/teams');
+  const store = JSON.parse(fs.readFileSync(path.join(main.accountsDir, 'accounts.json'), 'utf-8'));
+  const drafted = listTeamTemplates().flatMap(({ id }) => draftFromTemplate(id)).map((team) => team.members.map((m) => m.account));
+  const originals = store.accounts.filter((a) => !a.sharesSignInWith).length + 3;
+  assert.ok(originals > 5 && drafted.every((members) => members.every((id) => !/-copy-/.test(id))), JSON.stringify(drafted));
+
+  store.accounts = store.accounts.filter((a) => a.id !== 'dupg');
+  fs.writeFileSync(path.join(main.accountsDir, 'accounts.json'), JSON.stringify(store));
+  const orphan = await accountOf(main, 'dupg-copy-1');
+  assert.deepStrictEqual([orphan.status.state, orphan.status.detail], ['signed-out', 'The original account "dupg" does not exist anymore']);
 });

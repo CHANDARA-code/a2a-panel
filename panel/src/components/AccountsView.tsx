@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, App as AntApp, Button, Card, Collapse, Dropdown, Empty, Flex, Form, Input, Modal, Pagination, Select, Skeleton, Tag, Tooltip, Typography, theme } from "antd";
 import type { MenuProps } from "antd";
-import { ApiOutlined, DeleteOutlined, EditOutlined, KeyOutlined, LoginOutlined, LogoutOutlined, MoreOutlined, PictureOutlined, PlusOutlined, ReloadOutlined } from "@ant-design/icons";
+import { ApiOutlined, CopyOutlined, DeleteOutlined, EditOutlined, KeyOutlined, LoginOutlined, LogoutOutlined, MoreOutlined, PictureOutlined, PlusOutlined, ReloadOutlined } from "@ant-design/icons";
 import { accountDisplayName, accountEmail, api } from "../api";
 import type { Account, LoginSession, Provider, ProviderId } from "../api";
 import { useServerEvent } from "../events";
@@ -13,6 +13,7 @@ import { ModelSelect } from "./ModelSelect";
 import { ProviderIcon } from "./ProviderIcon";
 import { ApiKeyModal } from "./ApiKeyModal";
 import type { ApiKeyModalMode } from "./ApiKeyModal";
+import { DuplicateAccountModal } from "./DuplicateAccountModal";
 import { ServiceLogo } from "./ServiceLogo";
 
 interface AccountsViewProps {
@@ -79,6 +80,7 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
   const [loggingOutIds, setLoggingOutIds] = useState<Set<string>>(new Set());
   const [deletingIds, setDeletingIds] = useState<Set<string>>(new Set());
   const [avatarAccount, setAvatarAccount] = useState<Account | null>(null);
+  const [duplicateAccount, setDuplicateAccount] = useState<Account | null>(null);
   const [apiKeyTarget, setApiKeyTarget] = useState<{ account: Account | null; mode?: ApiKeyModalMode } | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [pageByProvider, setPageByProvider] = useState<Record<ProviderId, number>>({ agy: 1, claude: 1, codex: 1 });
@@ -409,7 +411,7 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
       const emailPart = acc.status?.email ? ` · ${acc.status.email}` : "";
       const planPart = acc.status?.plan ? ` (${acc.status.plan})` : "";
       return (
-        <Tag color="success" style={{ marginInlineEnd: 0 }}>
+        <Tag color="success" style={{ marginInlineEnd: 0, maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis" }}>
           Signed in{emailPart}{planPart}
         </Tag>
       );
@@ -436,22 +438,25 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
   };
 
   const signInFromCard = (acc: Account, prov: Provider) => {
-    if (!acc.system) {
-      openSignInFor(acc);
+    const target = acc.sharesSignInWith ? accounts.find((a) => a.id === acc.sharesSignInWith) ?? acc : acc;
+    if (!target.system) {
+      openSignInFor(target);
       return;
     }
     modal.confirm({
       title: `Sign in to your default ${prov.name} sign-in?`,
       content: `This changes the sign-in ${prov.name} uses on this computer, also outside a2a-panel. To add another ${prov.name} account next to it, use Add account instead.`,
       okText: "Sign in",
-      onOk: () => openSignInFor(acc),
+      onOk: () => openSignInFor(target),
     });
   };
 
   const confirmDelete = (acc: Account) => {
     modal.confirm({
       title: `Delete ${accountDisplayName(acc)}?`,
-      content: "Its sign-in and picture are removed from this computer. Teams that use it must be changed first.",
+      content: acc.sharesSignInWith
+        ? `Only this copy is removed. The sign-in of ${acc.sharesSignInWith} stays.`
+        : "Its sign-in and picture are removed from this computer. Teams that use it must be changed first.",
       okText: "Delete",
       okButtonProps: { danger: true },
       onOk: () => handleDelete(acc),
@@ -472,6 +477,7 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
 
   const cardActions = (acc: Account, prov: Provider) => {
     const signedIn = acc.status?.state === "signed-in";
+    const isCopy = Boolean(acc.sharesSignInWith);
     const actions = [];
     if (acc.apiKey) {
       actions.push(
@@ -485,7 +491,7 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
           Sign in
         </Button>,
       );
-    } else if (!acc.system && prov.canLogout) {
+    } else if (!acc.system && !isCopy && prov.canLogout) {
       actions.push(
         <Button type="link" size="small" danger icon={<LogoutOutlined />} key="logout" loading={loggingOutIds.has(acc.id)} onClick={() => confirmLogout(acc, prov)}>
           Sign out
@@ -502,6 +508,7 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
       { key: "picture", icon: <PictureOutlined />, label: "Change picture" },
       ...(!acc.system ? [{ key: "edit", icon: <EditOutlined />, label: "Edit name or model" }] : []),
       ...(acc.system && signedIn && prov.canLogout ? [{ key: "logout", icon: <LogoutOutlined />, label: "Sign out…", danger: true }] : []),
+      { key: "duplicate", icon: <CopyOutlined />, label: "Duplicate", disabled: acc.status?.state === "signed-out" },
       ...(!acc.system ? [{ type: "divider" as const }, { key: "delete", icon: <DeleteOutlined />, label: "Delete account", danger: true }] : []),
     ];
     const onMenuClick: MenuProps["onClick"] = ({ key }) => {
@@ -509,6 +516,7 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
       if (key === "picture") setAvatarAccount(acc);
       if (key === "edit") handleOpenEdit(acc);
       if (key === "logout") confirmLogout(acc, prov);
+      if (key === "duplicate") setDuplicateAccount(acc);
       if (key === "delete") confirmDelete(acc);
     };
     actions.push(
@@ -525,7 +533,7 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
         <div>
           <Typography.Title level={4} style={{ margin: 0 }}>Accounts</Typography.Title>
           <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-            Each account signs in separately and uses its own quota. Spread work across accounts: a leader plans, developers code.
+            Each account signs in separately and uses its own quota. Spread work across accounts: a leader plans, developers code. Duplicate an account to use one sign-in for several agents.
           </Typography.Text>
         </div>
         <Flex gap={8} align="center" wrap>
@@ -620,7 +628,7 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
                   >
                     <Flex vertical gap={8}>
                       <Flex justify="space-between" align="flex-start" gap={8} wrap>
-                        <Flex align="center" gap={12} style={{ minWidth: 0, flex: "1 1 auto" }}>
+                        <Flex align="center" gap={12} style={{ minWidth: 0, flex: "1 1 180px" }}>
                           <button
                             type="button"
                             onClick={() => setAvatarAccount(acc)}
@@ -650,24 +658,33 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
                                 {accountEmail(acc)}
                               </Typography.Text>
                             )}
-                            <Typography.Text code copyable style={{ fontSize: 12 }}>
+                            <Typography.Text code copyable style={{ fontSize: 12, maxWidth: "100%" }} ellipsis>
                               {acc.id}
                             </Typography.Text>
                           </div>
                         </Flex>
-                        <Flex gap={4} wrap align="center">
+                        <Flex gap={4} wrap align="center" style={{ minWidth: 0, maxWidth: "100%" }}>
                           <Tag style={{ marginInlineEnd: 0, display: "inline-flex", alignItems: "center", gap: 5 }}>
                             <ProviderIcon provider={prov} size={14} />
                             <span>{prov.name}</span>
                           </Tag>
                           {acc.system && <Tag color="blue" style={{ marginInlineEnd: 0 }}>Default sign-in</Tag>}
+                          {acc.sharesSignInWith && (
+                            <Tag style={{ marginInlineEnd: 0, maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis" }}>
+                              Shares sign-in with {acc.sharesSignInWith}
+                            </Tag>
+                          )}
                           {acc.apiKey && (
-                            <Tag style={{ marginInlineEnd: 0, display: "inline-flex", alignItems: "center", gap: 5 }}>
+                            <Tag style={{ marginInlineEnd: 0, display: "inline-flex", alignItems: "center", gap: 5, maxWidth: "100%" }}>
                               <ServiceLogo service={acc.apiKey.service} size={14} />
                               <span>{acc.apiKey.serviceName} · …{acc.apiKey.last4}</span>
                             </Tag>
                           )}
-                          {acc.model && <Tag style={{ marginInlineEnd: 0 }}>{acc.model}</Tag>}
+                          {acc.model && (
+                            <Tag style={{ marginInlineEnd: 0, maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis" }}>
+                              {acc.model}
+                            </Tag>
+                          )}
                         </Flex>
                       </Flex>
 
@@ -944,6 +961,17 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
         onClose={() => setAvatarAccount(null)}
         onSuccess={() => {
           refresh();
+        }}
+      />
+
+      <DuplicateAccountModal
+        account={duplicateAccount}
+        onClose={() => setDuplicateAccount(null)}
+        onDuplicated={async (created) => {
+          const count = created.length;
+          message.success(`Created ${count} ${count === 1 ? "copy" : "copies"}`);
+          setDuplicateAccount(null);
+          await refresh();
         }}
       />
     </Flex>

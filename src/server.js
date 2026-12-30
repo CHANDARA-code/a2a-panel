@@ -23,6 +23,7 @@ process.on('uncaughtException', (err) => {
 
 const PORT = parseInt(process.env.A2A_PORT || '5188', 10);
 const HOST = process.env.A2A_HOST || '127.0.0.1';
+const PANEL_VERSION = require('../package.json').version;
 const TOKEN = security.loadOrCreateToken();
 const ALLOWED_HOSTS = security.allowedHosts(HOST, PORT);
 
@@ -148,6 +149,8 @@ const server = http.createServer(async (req, res) => {
         service: 'antigravity-a2a-protocol-server',
         version: '1.0.0',
         protocolVersion: '1.0.0',
+        panelVersion: PANEL_VERSION,
+        pid: process.pid,
         uptime: process.uptime(),
         activeTaskCount: Array.from(activeTasks.values()).filter(t => t.status === 'running').length
       });
@@ -527,6 +530,7 @@ function startServer() {
   }
   server.listen(PORT, HOST, () => {
     require('./telegram').reconfigure();
+    require('./session-api').watch();
     console.log(`[A2A Protocol Server] Listening on http://${HOST}:${PORT}`);
     console.log(`[A2A Protocol Server] Agent Card: http://${HOST}:${PORT}/.well-known/agent-card.json`);
     console.log(`[A2A Protocol Server] JSON-RPC Endpoint: http://${HOST}:${PORT}/rpc`);

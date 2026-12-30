@@ -318,7 +318,7 @@ test('the leader asks with buttons through MCP and reads the tapped answer', asy
     fake.tap('pick:Ship', { messageId: 77 });
     const answer = await rpc(3, 'tools/call', { name: 'a2a_wait_for_user', arguments: { timeout_seconds: 10 } });
     assert.match(answer.result.content[0].text, /tapped \(Tester\): Ship/);
-    assert.ok(fake.state.edits.some((e) => e.message_id === 77));
+    await waitFor(() => fake.state.edits.some((e) => e.message_id === 77));
 
     const empty = await rpc(4, 'tools/call', { name: 'a2a_wait_for_user', arguments: { timeout_seconds: 1 } });
     assert.match(empty.result.content[0].text, /No message from the user in 1 seconds/);

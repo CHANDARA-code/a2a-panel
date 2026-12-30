@@ -28,7 +28,8 @@ https://github.com/user-attachments/assets/9fc3335d-5e1a-44a3-8db2-5e69468beff8
 - **Teams**: a leader account plans, member accounts build, each on its own quota.
 - **Token usage and budgets**: per task, role and account, with provider quota windows.
 - **Presets**: your coding style and stack as markdown, sent to the specialists they apply to.
-- **Telegram remote control**: check on agents, start work, approve plans and answer your leader from your phone.
+- **Terminal sessions**: shells and agents that keep running, on this computer or over SSH. Agents in different sessions can hand each other tasks and share notes.
+- **Telegram remote control**: check on agents, start work, approve plans, answer your leader and, with an unlock code, use your terminal sessions from your phone.
 - **Safe process control**: timeouts, a concurrency cap, and cancel stops the whole process tree.
 - **Standard interfaces**: an MCP server for Claude Code and an A2A-style HTTP / JSON-RPC server.
 
@@ -95,6 +96,19 @@ scoop install https://github.com/CHANDARA-code/a2a-panel/releases/latest/downloa
 ```bash
 npm install -g a2a-panel
 ```
+
+### Docker (nothing to install with npm)
+
+The panel, the server and the agents run in a container. You need Docker and one folder with your projects.
+
+```bash
+mkdir a2a-panel && cd a2a-panel
+curl -fsSLO https://raw.githubusercontent.com/CHANDARA-code/a2a-panel/main/compose.yaml
+echo "A2A_PROJECTS=$HOME/projects" > .env    # the folder your agents may work in
+docker compose up -d
+```
+
+Open http://localhost:5188/dashboard and sign in to your agents under **Accounts**. Sign-ins, settings, updates, Claude Code and Telegram: [docs/docker.md](docs/docker.md).
 
 ### Verify download integrity (optional)
 
@@ -184,13 +198,15 @@ Watch progress in the panel (`a2a-panel dashboard`) or from Telegram, and cancel
 | Page | What's in it |
 |---|---|
 | [Claude Code and the command line](docs/claude-code-and-cli.md) | MCP tools and every CLI command |
+| [Docker](docs/docker.md) | Run it in a container: agents, sign-ins, projects, updates and limits |
 | [Desktop app (Rust + Tauri)](docs/desktop.md) | Native macOS (Homebrew), Ubuntu (`.deb` / `AppImage`) & Windows (`.exe` / `.msi` / Scoop) desktop app |
 | [Open-source routers & local gateways](docs/gateways.md) | Free Claude Code, 9Router, Claude Code Router, LiteLLM, Ollama setup |
 | [Web panel](docs/panel.md) | The panel, start at login, a full walkthrough with screenshots |
 | [Accounts](docs/accounts.md) | Multiple sign-ins, isolation, API key accounts, usage and budgets |
 | [Teams](docs/teams.md) | Leader and members, templates, plan-first runs, review |
 | [Presets](docs/presets.md) | Your preferences as markdown files per role |
-| [Telegram remote control](docs/telegram.md) | Bot setup, commands, talking to your team leader |
+| [Terminal sessions](docs/sessions.md) | Shells and agents that keep running, teamwork between them, SSH computers |
+| [Telegram remote control](docs/telegram.md) | Bot setup, commands, talking to your team leader, terminals on your phone |
 | [Security, limits and verification](docs/limits-and-safety.md) | Security model, settings and limits, usage tracking, verification gate |
 | [HTTP and JSON-RPC API](docs/api.md) | Endpoints and the event stream |
 | [Uninstall](docs/uninstall.md) | Removing the server, MCP registration, program and data |

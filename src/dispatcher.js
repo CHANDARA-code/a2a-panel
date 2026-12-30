@@ -14,7 +14,8 @@ const {
   processStart,
   localeProcessStart,
   isGroupAlive,
-  killProcessTree
+  killProcessTree,
+  replaceFile
 } = require('./platform');
 
 const { DATA_DIR, PACKAGE_ROOT } = require('./config');
@@ -97,15 +98,10 @@ function processCommand(pid) {
   return row ? row.command : '';
 }
 
-function cachedProcessStart(pid) {
-  const row = processRow(pid);
-  return row ? row.start : '';
-}
-
 function startMatches(pid, recordedStart) {
-  const current = cachedProcessStart(pid);
-  if (!current) return !processRow(pid);
-  return sameStart(current, recordedStart) || sameStart(localeProcessStart(pid), recordedStart);
+  const row = processRow(pid);
+  if (!row) return true;
+  return sameStart(row.start, recordedStart) || sameStart(localeProcessStart(pid), recordedStart);
 }
 
 function readTaskStart(taskId) {
@@ -399,7 +395,7 @@ function rotateUsageLogIfNeeded() {
     }
     const tmp = `${USAGE_LOG}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, recent.length ? recent.join('\n') + '\n' : '');
-    fs.renameSync(tmp, USAGE_LOG);
+    replaceFile(tmp, USAGE_LOG);
     usageTotalsCache = { key: null, totals: null };
     return true;
   } catch (err) {
@@ -496,7 +492,7 @@ function preferenceFileList(preferences) {
   return preferences.files.map((file) => (file.source === 'workspace' ? `${file.name} (workspace)` : file.name)).join(', ');
 }
 
-function runAgyTask({ role, prompt, workspace, mode = 'accept-edits', effort = 'high', model, conversation_id, preset, acceptance_criteria, verification_command, account, persona = true, onChunk, onDone, onError }) {
+function runAgyTask({ role, prompt, workspace, mode = 'accept-edits', effort = 'high', model, conversation_id, preset, acceptance_criteria, verification_command, account, persona = true, onChunk, onActivity, onDone, onError }) {
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.trim().startsWith('--')) {
     throw new Error('Invalid task prompt: ' + JSON.stringify(prompt) + ' (empty or looks like a CLI flag)');
   }
@@ -689,6 +685,7 @@ function runAgyTask({ role, prompt, workspace, mode = 'accept-edits', effort = '
     onLog: (text) => {
       taskRecord.lastActivity = text.trim();
       logStream.write(text);
+      if (onActivity) onActivity(taskRecord.lastActivity);
     },
     onInit: (conversationId) => {
       if (conversationId) taskRecord.conversationId = conversationId;
@@ -868,6 +865,7 @@ module.exports = {
   runTask,
   runAgyTask,
   cancelTask,
+  cancelMarkerPath,
   isTaskProcessLive,
   readUsageTotals,
   countRunningTasks,

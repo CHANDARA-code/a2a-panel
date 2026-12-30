@@ -4,6 +4,7 @@ const path = require('path');
 const { spawn, execFile, execFileSync } = require('child_process');
 
 const isWindows = process.platform === 'win32';
+const REPLACE_ATTEMPTS = 12;
 const PROCESS_TABLE_TTL_MS = 1000;
 const SINGLE_PROCESS_WINDOW_MS = 250;
 const PS_ENV = { ...process.env, LC_ALL: 'C' };
@@ -145,6 +146,18 @@ function verificationShellCommand(command) {
   return { bin: 'sh', args: ['-c', command], options: {} };
 }
 
+function replaceFile(from, to) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      fs.renameSync(from, to);
+      return;
+    } catch (err) {
+      if (!isWindows || attempt === REPLACE_ATTEMPTS || !['EPERM', 'EACCES', 'EBUSY'].includes(err.code)) throw err;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * attempt);
+    }
+  }
+}
+
 function processExists(pid) {
   try {
     process.kill(pid, 0);
@@ -167,15 +180,28 @@ function queryWindowsProcesses(filter = '') {
     const parsed = JSON.parse(out);
     return Array.isArray(parsed) ? parsed : [parsed];
   } catch (err) {
-    return [];
+    return null;
   }
+}
+
+function allWindowsProcesses() {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const items = queryWindowsProcesses();
+    if (items && items.length) return items;
+  }
+  return null;
 }
 
 function processRows(force = false) {
   if (!force && Date.now() - processTable.at < PROCESS_TABLE_TTL_MS) return processTable.rows;
   const rows = new Map();
   if (isWindows) {
-    for (const item of queryWindowsProcesses()) {
+    const items = allWindowsProcesses();
+    if (!items) {
+      processTable = { at: Date.now(), rows: processTable.rows };
+      return processTable.rows;
+    }
+    for (const item of items) {
       if (!item || !item.ProcessId) continue;
       rows.set(Number(item.ProcessId), {
         ppid: Number(item.ParentProcessId) || 0,
@@ -205,7 +231,7 @@ function processRows(force = false) {
 function singleProcessRow(id) {
   if (isWindows) {
     const items = queryWindowsProcesses(`ProcessId=${Number(id)}`);
-    const item = items[0];
+    const item = items && items[0];
     if (!item || !item.ProcessId) return null;
     const row = {
       ppid: Number(item.ParentProcessId) || 0,
@@ -238,7 +264,7 @@ function processRow(pid) {
 
 function processStart(pid) {
   if (isWindows) {
-    const row = processRow(pid);
+    const row = singleProcessRow(pid);
     return row ? row.start : '';
   }
   try {
@@ -268,6 +294,7 @@ function listDescendants(rootPid, force = false) {
   const queue = [Number(rootPid)];
   while (queue.length) {
     for (const child of children.get(queue.shift()) || []) {
+      if (child === process.pid) continue;
       found.push(child);
       queue.push(child);
     }
@@ -288,26 +315,21 @@ function isGroupAlive(pid) {
   }
 }
 
+function forceStopOnWindows(pid, withChildren) {
+  try {
+    execFileSync('taskkill', ['/PID', String(pid), ...(withChildren ? ['/T'] : []), '/F'], { stdio: 'ignore', windowsHide: true });
+  } catch (err) {}
+}
+
 function killProcessTree(pid, signal = 'SIGTERM') {
   const id = Number(pid);
   if (!Number.isInteger(id) || id <= 0) return;
   if (isWindows) {
-    const force = signal === 'SIGKILL';
     const descendants = listDescendants(id, true);
-    if (force) {
-      try {
-        execFileSync('taskkill', ['/PID', String(id), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
-      } catch (err) {}
-      for (const target of descendants) {
-        if (!processExists(target)) continue;
-        try {
-          execFileSync('taskkill', ['/PID', String(target), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
-        } catch (err) {}
-      }
-    } else {
-      try {
-        process.kill(id, 'SIGTERM');
-      } catch (err) {}
+    const containsUs = process.ppid === id || descendants.includes(process.ppid);
+    forceStopOnWindows(id, !containsUs);
+    for (const target of descendants) {
+      if (processExists(target)) forceStopOnWindows(target, !containsUs);
     }
     return;
   }
@@ -333,6 +355,7 @@ module.exports = {
   execFileCommand,
   execFileSyncCommand,
   verificationShellCommand,
+  replaceFile,
   processExists,
   processRows,
   processRow,

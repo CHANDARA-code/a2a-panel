@@ -284,8 +284,9 @@ test('legacy REST cancel and JSON-RPC cancel use the same group-wide stop', asyn
   }
 });
 
-test('SIGKILL escalation kills a descendant that ignores SIGTERM', async () => {
-  const stubborn = await startInstance({ FAKE_AGY_MODE: 'stubborn', A2A_KILL_ESCALATION_MS: '800' });
+test('a descendant that ignores SIGTERM is killed after the grace period, on Windows at once', async () => {
+  const onWindows = process.platform === 'win32';
+  const stubborn = await startInstance({ FAKE_AGY_MODE: 'stubborn', A2A_KILL_ESCALATION_MS: onWindows ? '60000' : '800' });
   const { body } = await dispatch(stubborn);
   const pid = await leaderPid(stubborn, body.taskId);
   const children = await waitFor(() => {
@@ -295,7 +296,7 @@ test('SIGKILL escalation kills a descendant that ignores SIGTERM', async () => {
   const res = await fetch(`${stubborn.base}/api/tasks/${body.taskId}/cancel`, { method: 'POST', headers: authed() });
   assert.strictEqual(res.status, 200);
   await waitFor(() => !processAlive(pid), 3000);
-  assert.ok(children.some((child) => processAlive(child)), 'child should still be alive right after SIGTERM');
+  if (!onWindows) assert.ok(children.some((child) => processAlive(child)), 'child should still be alive right after SIGTERM');
   await waitFor(() => children.every((child) => !processAlive(child)), 6000);
 });
 

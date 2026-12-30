@@ -3,6 +3,7 @@ import type { ErrorInfo, ReactNode } from "react";
 import {
   Alert,
   App as AntApp,
+  Badge,
   Button,
   Card,
   ConfigProvider,
@@ -19,7 +20,7 @@ import {
 } from "antd";
 import { CloudDownloadOutlined, DesktopOutlined, MoonOutlined, PlusOutlined, ReloadOutlined, SettingOutlined, SunOutlined } from "@ant-design/icons";
 import { api } from "./api";
-import type { DispatchInput, Task, VersionInfo } from "./api";
+import type { DispatchInput, Session, Task, VersionInfo } from "./api";
 import { isDesktopApp } from "./desktop";
 import { formatUptime } from "./format";
 import { useServerConnection, useServerEvent } from "./events";
@@ -28,10 +29,12 @@ import { NewTaskModal } from "./components/NewTaskModal";
 import { TaskDrawer } from "./components/TaskDrawer";
 import { TaskList } from "./components/TaskList";
 import { UpdateModal } from "./components/UpdateModal";
+import { VersionLabel } from "./components/VersionLabel";
 
 type Filter = "all" | "running" | "completed" | "failed" | "cancelled" | "stale";
-type View = "tasks" | "teams" | "accounts" | "usage" | "presets" | "settings";
+type View = "tasks" | "sessions" | "teams" | "accounts" | "usage" | "presets" | "settings";
 
+const SessionsView = lazy(() => import("./components/SessionsView").then((m) => ({ default: m.SessionsView })));
 const PresetsView = lazy(() => import("./components/PresetsView").then((m) => ({ default: m.PresetsView })));
 const AccountsView = lazy(() => import("./components/AccountsView").then((m) => ({ default: m.AccountsView })));
 const TeamsView = lazy(() => import("./components/TeamsView").then((m) => ({ default: m.TeamsView })));
@@ -39,6 +42,7 @@ const UsageView = lazy(() => import("./components/UsageView").then((m) => ({ def
 const SettingsView = lazy(() => import("./components/SettingsView").then((m) => ({ default: m.SettingsView })));
 
 const viewFromHash = (): View => {
+  if (window.location.hash === "#sessions") return "sessions";
   if (window.location.hash === "#teams") return "teams";
   if (window.location.hash === "#accounts") return "accounts";
   if (window.location.hash === "#usage") return "usage";
@@ -62,12 +66,14 @@ function Panel() {
   const { message } = AntApp.useApp();
   const screens = Grid.useBreakpoint();
   const isMobile = !screens.md;
+  const menuInHeader = Boolean(screens.xl);
 
   const { failed } = useServerConnection();
   const offline = failed;
 
   const [rawTasks, setRawTasks] = useState<Task[] | null>(null);
   const [tasksLoading, setTasksLoading] = useState(true);
+  const [sessions, setSessions] = useState<Session[]>([]);
   const [serverStartedAtMs, setServerStartedAtMs] = useState<number | null>(null);
   const [uptimeNow, setUptimeNow] = useState(() => Date.now());
 
@@ -92,6 +98,11 @@ function Panel() {
 
   const updating = versionInfo?.update.state === "installing" || versionInfo?.update.state === "restarting";
   const showUpdate = Boolean(versionInfo && (versionInfo.updateAvailable || updating || versionInfo.update.state === "installed"));
+
+  useServerEvent("sessions", (data: { sessions: Session[] }) => {
+    if (!Array.isArray(data?.sessions)) return;
+    setSessions(data.sessions);
+  });
 
   useServerEvent("tasks", (data: { tasks: Task[]; removed?: string[]; full?: boolean }) => {
     if (!Array.isArray(data?.tasks)) return;
@@ -145,12 +156,26 @@ function Panel() {
     window.history.replaceState(null, "", targetHash || window.location.pathname + window.location.search);
   };
 
+  const waitingSessionsCount = useMemo(
+    () => sessions.filter((session) => session.state === "blocked").length,
+    [sessions],
+  );
+
   const viewSwitch = (
     <Segmented<View>
       value={view}
       onChange={changeView}
       options={[
         { value: "tasks", label: "Tasks" },
+        {
+          value: "sessions",
+          label: (
+            <Flex align="center" gap={6}>
+              <span>Sessions</span>
+              {waitingSessionsCount > 0 && <Badge count={waitingSessionsCount} size="small" />}
+            </Flex>
+          ),
+        },
         { value: "teams", label: "Teams" },
         { value: "accounts", label: "Accounts" },
         { value: "usage", label: "Usage" },
@@ -238,6 +263,10 @@ function Panel() {
 
   const uptimeText = serverStartedAtMs !== null ? formatUptime(Math.max(0, Math.floor((uptimeNow - serverStartedAtMs) / 1000))) : "";
 
+  const versionLabel = versionInfo && (
+    <VersionLabel info={versionInfo} uptime={uptimeText} isMobile={isMobile} onChange={setVersionInfo} onUpdate={() => setUpdateOpen(true)} />
+  );
+
   return (
     <Layout style={{ minHeight: "100dvh" }}>
       <Layout.Header
@@ -274,6 +303,7 @@ function Panel() {
           <Typography.Title level={4} style={{ margin: 0, whiteSpace: "nowrap" }}>
             {isMobile ? "A2A" : "A2A Task Panel"}
           </Typography.Title>
+          {!isMobile && versionLabel}
           {!isMobile && (
             <Tag color={offline ? "error" : "success"} style={{ marginInlineStart: 4 }}>
               {offline ? "Offline" : `Online${uptimeText ? ` · up ${uptimeText}` : ""}`}
@@ -284,7 +314,7 @@ function Panel() {
               Desktop
             </Tag>
           )}
-          {!isMobile && <div style={{ marginInlineStart: 12 }}>{viewSwitch}</div>}
+          {menuInHeader && <div style={{ marginInlineStart: 12, minWidth: 0, overflowX: "auto" }}>{viewSwitch}</div>}
         </Flex>
         <Flex align="center" gap={8}>
           {isMobile && <Tag color={offline ? "error" : "success"} style={{ marginInlineEnd: 0 }}>{offline ? "Offline" : "Online"}</Tag>}
@@ -330,7 +360,13 @@ function Panel() {
             />
           )}
 
-          {isMobile && <div>{viewSwitch}</div>}
+          {!menuInHeader && <div style={{ overflowX: "auto", paddingBottom: 2 }}>{viewSwitch}</div>}
+
+          {view === "sessions" && (
+            <Suspense fallback={<Skeleton active />}>
+              <SessionsView isMobile={isMobile} onSessionsChange={setSessions} />
+            </Suspense>
+          )}
 
           {view === "presets" && (
             <Suspense fallback={<Skeleton active />}>
@@ -407,6 +443,8 @@ function Panel() {
               />
             </>
           )}
+
+          {isMobile && versionLabel && <Flex justify="center">{versionLabel}</Flex>}
         </Flex>
       </Layout.Content>
 

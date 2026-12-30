@@ -88,6 +88,28 @@ describe("UsageView pagination and zero-usage truncation", () => {
     });
   });
 
+  it("counts a sign-in near its plan limit once, however many copies use it", async () => {
+    const limits = { checkedAt: null, status: "limited", detail: null, windows: [] } as unknown as AccountUsageEntry["limits"];
+    const original = { ...makeEntry(1, true), limits };
+    const copies = [2, 3].map((i) => ({ ...makeEntry(i, true), limits, sharesSignInWith: original.id }));
+    vi.spyOn(api, "usage").mockResolvedValue({
+      days: 30,
+      from: "2026-11-06",
+      to: "2026-12-05",
+      generatedAt: "2026-12-05T12:00:00.000Z",
+      totals: { tasks: 15, total_tokens: 4500, cost_usd: 0.15 },
+      accounts: [original, ...copies],
+    });
+    vi.spyOn(api, "accounts").mockResolvedValue({ accounts: [], providers: [] });
+    render(
+      <AntApp>
+        <UsageView isMobile={false} />
+      </AntApp>,
+    );
+    expect(await screen.findAllByText("Same limits as active-1")).toHaveLength(2);
+    expect(screen.getByText("Near plan limit").closest(".ant-statistic")).toHaveTextContent(/Near plan limit1$/);
+  });
+
   it("debounces usage SSE bursts and clears pending refetch timer on unmount", async () => {
     vi.useFakeTimers();
     try {
