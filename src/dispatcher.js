@@ -136,18 +136,12 @@ function verifyMarkerPath(taskId) {
 }
 
 function isTaskProcessLive(taskId, pid) {
-  if (fs.existsSync(verifyMarkerPath(taskId))) {
-    const recordedStart = readTaskStart(taskId);
-    if (recordedStart && !startMatches(pid, recordedStart)) return false;
-    return isGroupAlive(pid);
-  }
+  const recordedStart = readTaskStart(taskId);
+  if (recordedStart && !startMatches(pid, recordedStart)) return false;
+  if (fs.existsSync(verifyMarkerPath(taskId))) return isGroupAlive(pid);
   const command = processCommand(pid);
-  if (command) {
-    const recordedStart = readTaskStart(taskId);
-    if (recordedStart && !startMatches(pid, recordedStart)) return false;
-    return commandRunsAgent(command);
-  }
-  return isGroupAlive(pid);
+  if (!command) return isGroupAlive(pid);
+  return Boolean(recordedStart) || commandRunsAgent(command);
 }
 
 function signalTaskTree(pid, signal) {

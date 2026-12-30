@@ -266,6 +266,23 @@ test('dispatch then cancel stops the agent and its whole process group', async (
   assert.strictEqual(again.status, 409);
 });
 
+test('a task whose start script launches a program with another name counts as running and can be cancelled', { skip: process.platform === 'win32' }, async () => {
+  const starter = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-starter-')), 'start-my-agent');
+  fs.writeFileSync(starter, `#!/bin/sh\nexec "${FAKE_AGENT}" "$@"\n`, { mode: 0o755 });
+  const instance = await startInstance({ AGY_BIN: starter, A2A_MAX_CONCURRENT: '1' });
+  const { body } = await dispatch(instance);
+  const pid = await leaderPid(instance, body.taskId);
+  await waitFor(() => descendantsMatching(pid, /sleep 300/).length);
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  assert.doesNotMatch(processRows(true).get(pid).command, /start-my-agent/);
+  assert.strictEqual((await taskOf(instance, body.taskId)).status, 'running');
+  assert.match((await dispatch(instance)).body.error, /Concurrency limit reached/);
+  const cancelled = await fetch(`${instance.base}/api/tasks/${body.taskId}/cancel`, { method: 'POST', headers: authed() });
+  assert.strictEqual(cancelled.status, 200);
+  await waitFor(() => !processAlive(pid));
+  await waitFor(async () => (await taskOf(instance, body.taskId)).status === 'cancelled');
+});
+
 test('legacy REST cancel and JSON-RPC cancel use the same group-wide stop', async () => {
   for (const via of ['rest', 'rpc']) {
     const { body } = await dispatch(main);
