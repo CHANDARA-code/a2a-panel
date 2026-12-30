@@ -11,6 +11,11 @@ const settings = require('./settings');
 const PID_FILE = path.join(DATA_DIR, 'tunnel.pid');
 const EMPTY_CONFIG = path.join(DATA_DIR, 'tunnel-config.yml');
 const SEARCH_DIRS = ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin'];
+const CLOUDFLARED_INSTALL = {
+  darwin: { label: 'macOS', command: 'brew install cloudflared' },
+  win32: { label: 'Windows', command: 'winget install Cloudflare.cloudflared' },
+  linux: { label: 'Linux', link: 'https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/' }
+};
 const BASE_DELAY_MS = Number(process.env.A2A_TUNNEL_RETRY_MS) || 1000;
 const MAX_DELAY_MS = 5 * 60 * 1000;
 const STABLE_MS = 5 * 60 * 1000;
@@ -313,4 +318,4 @@ function stopNow() {
 
 const newInstance = () => crypto.randomBytes(12).toString('hex');
 
-module.exports = { configure, reconnect, stopNow, getStatus, onChange, newInstance, explain, notReached };
+module.exports = { configure, reconnect, stopNow, getStatus, onChange, newInstance, explain, notReached, findBinary, CLOUDFLARED_INSTALL };

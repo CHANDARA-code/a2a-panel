@@ -204,6 +204,10 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
   const [miniApp, setMiniApp] = useState<MiniAppStatus | null>(null);
   const [reconnectingMiniApp, setReconnectingMiniApp] = useState(false);
   const [tunnelMode, setTunnelMode] = useState<TunnelAddressMode>("temporary");
+  const [setupText, setSetupText] = useState<string | null>(null);
+  const [showSetupText, setShowSetupText] = useState(false);
+  const [setupCopying, setSetupCopying] = useState(false);
+  const [setupLoading, setSetupLoading] = useState(false);
   const tunnelModeDirtyRef = useRef(false);
   const entriesRef = useRef<SettingEntry[]>([]);
   const draftRef = useRef<Draft>({});
@@ -360,6 +364,43 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
       message.success("Address copied");
     } catch {
       message.error("Could not copy address");
+    }
+  };
+
+  const handleCopySetupGuide = async () => {
+    setSetupCopying(true);
+    try {
+      const { text } = await api.setupGuide();
+      setSetupText(text);
+      try {
+        if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
+        await navigator.clipboard.writeText(text);
+        message.success("Setup text copied. Paste it into your AI.");
+      } catch {
+        setShowSetupText(true);
+        message.error("Could not copy. Select the text below and copy it yourself.");
+      }
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : "Could not load setup text.");
+    } finally {
+      setSetupCopying(false);
+    }
+  };
+
+  const handleToggleSetupText = async () => {
+    if (showSetupText) {
+      setShowSetupText(false);
+      return;
+    }
+    setSetupLoading(true);
+    try {
+      const { text } = await api.setupGuide();
+      setSetupText(text);
+      setShowSetupText(true);
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : "Could not load setup text.");
+    } finally {
+      setSetupLoading(false);
     }
   };
 
@@ -552,6 +593,49 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
             {field("A2A_NPM_BIN")}
           </div>
           {groupFooter("updates")}
+        </Flex>
+      </Card>
+
+      <Card title="Set up Telegram and the mini app with an AI">
+        <Flex vertical gap={12}>
+          <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
+            Copy a setup text and paste it into Claude Code, Codex or Antigravity. It explains every step and says what is already done here. It contains no tokens, ids or addresses.
+          </Typography.Paragraph>
+          <Flex gap={8} wrap>
+            <Button
+              type="primary"
+              icon={<CopyOutlined />}
+              loading={setupCopying}
+              onClick={() => void handleCopySetupGuide()}
+            >
+              Copy setup text
+            </Button>
+            <Button
+              loading={setupLoading}
+              aria-expanded={showSetupText}
+              onClick={() => void handleToggleSetupText()}
+            >
+              {showSetupText ? "Hide text" : "Show text"}
+            </Button>
+          </Flex>
+          {showSetupText && setupText !== null && (
+            <Input.TextArea
+              readOnly
+              value={setupText}
+              aria-label="Setup text for an AI"
+              autoSize={{ minRows: 6, maxRows: 18 }}
+              style={{
+                maxHeight: 360,
+                overflowY: "auto",
+                whiteSpace: "pre-wrap",
+                overflowWrap: "anywhere",
+                fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+                fontSize: 12,
+                lineHeight: 1.5,
+                width: "100%",
+              }}
+            />
+          )}
         </Flex>
       </Card>
 

@@ -19,6 +19,7 @@ const actions = require('./remote-actions');
 const miniapp = require('./miniapp');
 const security = require('./security');
 const configChanges = require('./config-changes');
+const setupGuide = require('./setup-guide');
 const { usageStamp } = require('./usage');
 
 const BASE_PATH = '/dashboard';
@@ -1433,6 +1434,23 @@ async function handle(req, res, pathname, { token }) {
 
   if (pathname === '/api/config' || pathname === '/api/config/changes') {
     if (await handleConfig(req, res, method, pathname, token)) return true;
+  }
+
+  if (pathname === '/api/setup-guide') {
+    if (!security.isSameOrigin(req)) {
+      sendJson(res, 403, { error: 'Cross-origin requests are not allowed' });
+      return true;
+    }
+    if (!security.isValidToken(req, token)) {
+      sendJson(res, 401, { error: `Missing or invalid token. Send it as "Authorization: Bearer <token>" or "X-A2A-Token"; it is stored in ${security.TOKEN_FILE}` });
+      return true;
+    }
+    if (method !== 'GET') {
+      sendJson(res, 405, { error: 'Method not allowed' });
+      return true;
+    }
+    sendJson(res, 200, { text: setupGuide.buildSetupGuide(setupGuide.currentState()) });
+    return true;
   }
 
   if (method === 'GET' && pathname === '/api/settings') {

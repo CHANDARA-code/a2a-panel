@@ -1091,4 +1091,5 @@ export const api = {
     ).then((r) => r.approval),
   miniAppStatus: () => request<MiniAppStatus>("/api/miniapp", {}, "json", true),
   reconnectMiniApp: () => request<MiniAppStatus>("/api/miniapp/reconnect", { method: "POST" }, "json", true),
+  setupGuide: () => request<{ text: string }>("/api/setup-guide", {}, "json", true),
 };

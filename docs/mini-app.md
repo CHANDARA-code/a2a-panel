@@ -21,6 +21,10 @@ your phone ── Telegram ── Cloudflare ── tunnel ── mini app gatew
 
 If your bot works in a group, add your Telegram user id under **Allowed user ids**, and open a private chat with the bot once and press Start. Telegram opens a control page only from a private chat.
 
+### Let an AI help you
+
+In the panel under Settings, press **Copy setup text** in the card **Set up Telegram and the mini app with an AI** and paste it into Claude Code, Codex or Antigravity. It lists every step, marks what is already done on this computer, and contains no tokens, ids or addresses.
+
 ### Temporary or own address
 
 | | Temporary address | Your own address |
@@ -123,7 +127,7 @@ Your agents' texts pass through Cloudflare, encrypted on the way to and from it.
 | Message | What to do |
 |---|---|
 | cloudflared is not installed | Install it, then press **Reconnect** |
-| Cloudflare did not publish its temporary address | A problem at Cloudflare. The panel tries again by itself. Your own address avoids it |
+| Cloudflare did not publish its temporary address | A problem at Cloudflare, or your internet provider blocks `trycloudflare.com`. The panel tries again by itself. Your own address avoids it |
 | … does not lead to the mini app | The public hostname in the Cloudflare dashboard needs the service `http://localhost:5189` |
 | Cloudflare does not accept the tunnel token | Copy the token again |
 | Your Telegram account is not allowed | Add the number from the message to **Allowed user ids** |
