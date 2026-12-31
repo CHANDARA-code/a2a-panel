@@ -110,7 +110,7 @@ after(async () => {
 });
 
 const LISTEN = `window.got = []; addEventListener('message', (event) => { if (event.data && event.data.report) window.got.push(event.data.report); });`;
-const clickButton = (text) => `(() => { const button = [...document.querySelectorAll('button')].find((item) => item.textContent.trim() === ${JSON.stringify(text)} && !item.disabled); if (button) button.click(); return Boolean(button); })()`;
+const clickOnCard = (name, text) => `(() => { const card = [...document.querySelectorAll('.plugin-card')].find((item) => item.innerText.includes(${JSON.stringify(name)})); const button = [...(card?.querySelectorAll('button') ?? [])].find((item) => item.textContent.trim() === ${JSON.stringify(text)} && !item.disabled); if (button) button.click(); return Boolean(button); })()`;
 
 test('the office is installed from the market with one click, opens in a closed frame and gets its data', { skip: missing, timeout: 90000 }, async () => {
   const page = await browser.openPage(`${base}/dashboard/#plugins`, { width: 1280, height: 860, privateWindow: false });
@@ -118,8 +118,8 @@ test('the office is installed from the market with one click, opens in a closed 
   await page.shows('Agent Office');
   await page.shows('Can see: your tasks, their titles, your sessions, waiting approvals');
   assert.deepStrictEqual(await (await fetch(`${base}/api/plugins?installed=1`)).json(), { installed: [] });
-  await page.until('Install', clickButton('Install'));
-  await page.until('Open', clickButton('Open'));
+  await page.until('Install', clickOnCard('Agent Office', 'Install'));
+  await page.until('Open', clickOnCard('Agent Office', 'Open'));
   await page.until('the frame', `document.querySelector('iframe.plugin-iframe-ready')?.getAttribute('sandbox') === 'allow-scripts'`);
   assert.deepStrictEqual(await page.run('window.states'), ['ready']);
   assert.strictEqual(await page.run('location.hash'), '#plugins/agent-office');

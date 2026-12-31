@@ -8,12 +8,14 @@ const { VERSION_PATTERN } = require('./updates');
 const { guardPage, pageProblem } = require('./plugin-guard');
 
 const PLUGINS_DIR = process.env.A2A_PLUGINS_DIR || path.join(DATA_DIR, 'installed-plugins');
-const ID_PATTERN = /^[a-z][a-z0-9-]{2,39}$/;
+const ID_PATTERN = /^(?=.*[a-z])[a-z0-9][a-z0-9-]{2,39}$/;
 const ACCENT_PATTERN = /^#[0-9a-fA-F]{6}$/;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 const CONTROL_PATTERN = /[\x00-\x1f\x7f]/;
 const ART_CONTROL_PATTERN = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/;
-const KNOWN_READS = new Set(['tasks', 'titles', 'sessions', 'approvals']);
+const KNOWN_READS = new Set(['tasks', 'titles', 'sessions', 'approvals', 'accounts']);
+const SERVICE_PATTERN = /^[a-z0-9][a-z0-9-]{1,39}$/;
+const MAX_SERVICES = 10;
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_HTML_BYTES = 1024 * 1024;
@@ -27,7 +29,7 @@ const MARKET_CACHE_TTL_MS = 10 * 60 * 1000;
 const REFRESH_MIN_INTERVAL_MS = 5000;
 const MAX_CACHE_URLS = 20;
 const SOURCES = new Set(['market', 'local']);
-const LEFTOVER_PATTERN = /^\.([a-z][a-z0-9-]{2,39})\.(tmp|old|gone)-(\d{13})-/;
+const LEFTOVER_PATTERN = /^\.([a-z0-9][a-z0-9-]{2,39})\.(tmp|old|gone)-(\d{13})-/;
 const LEFTOVER_MS = 60 * 1000;
 
 class PluginError extends Error {
@@ -67,12 +69,19 @@ function checkText(value, field, min, max) {
   return trimmed;
 }
 
+function checkServices(raw) {
+  if (raw === undefined || raw === null) return [];
+  const valid = Array.isArray(raw) && raw.length <= MAX_SERVICES && raw.every((id) => typeof id === 'string' && SERVICE_PATTERN.test(id));
+  if (!valid) throw new PluginError(`services must be a list of up to ${MAX_SERVICES} service ids, like openrouter`, 400);
+  return [...new Set(raw)];
+}
+
 function checkManifest(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new PluginError('Manifest must be a JSON object', 400);
   }
   if (typeof raw.id !== 'string' || !ID_PATTERN.test(raw.id)) {
-    throw new PluginError('id must be 3 to 40 lowercase letters, digits or "-", starting with a letter', 400);
+    throw new PluginError('id must be 3 to 40 lowercase letters, digits or "-", with at least one letter and no "-" at the start', 400);
   }
   const name = checkText(raw.name, 'name', 1, 40);
   if (typeof raw.version !== 'string' || raw.version.length > 40 || !VERSION_PATTERN.test(raw.version)) {
@@ -110,12 +119,17 @@ function checkManifest(raw) {
   const seenReads = new Set();
   for (const item of raw.reads) {
     if (typeof item !== 'string' || !KNOWN_READS.has(item)) {
-      throw new PluginError('reads may contain only tasks, titles, sessions or approvals', 400);
+      throw new PluginError('reads may contain only tasks, titles, sessions, approvals or accounts', 400);
     }
     if (!seenReads.has(item)) {
       seenReads.add(item);
       reads.push(item);
     }
+  }
+
+  const services = checkServices(raw.services);
+  if (seenReads.has('accounts') && !services.length) {
+    throw new PluginError('a plugin that reads accounts must name its services', 400);
   }
 
   let accent = null;
@@ -150,6 +164,7 @@ function checkManifest(raw) {
     license,
     homepage,
     reads,
+    services,
     accent,
     art
   };

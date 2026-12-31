@@ -451,14 +451,18 @@ test('an open task page hears about new log lines at once, and only then', async
     }
     assert.strictEqual(news, 2);
     assert.strictEqual((await main.panel('POST', `/api/tasks/${id}/cancel`)).status, 200);
-    const ended = await waitFor(async () => {
+    await waitFor(async () => {
       const answer = await look(known.revision);
       if (answer.status === 200) known = answer.body;
-      return known.task.status !== 'running' && known;
+      return known.task.status !== 'running';
     }, 'the end of the task');
     const startedAt = Date.now();
     const state = main.app('GET', `/api/state?after=${(await main.app('GET', '/api/state', { token })).body.revision}`, { token });
-    await waitFor(async () => (await look(ended.revision)).status === 204, 'a quiet task page');
+    await waitFor(async () => {
+      const answer = await look(known.revision);
+      if (answer.status === 200) known = answer.body;
+      return answer.status === 204;
+    }, 'a quiet task page');
     assert.ok(Date.now() - startedAt > 1200);
     await state;
   } finally {

@@ -2,6 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const { buildMarketData } = require('./build-market');
+const { outdatedFiles } = require('./build-gateway-plugins');
 const { execFileSync } = require('child_process');
 
 const root = path.resolve(process.argv[2] || path.join(__dirname, '..'));
@@ -144,6 +145,10 @@ if (fs.existsSync(path.join(root, 'team-templates'))) {
     if (!Number.isInteger(t.maxParallel) || t.maxParallel < 1 || t.maxParallel > 4) fail(`${where}: maxParallel must be 1 to 4`);
     if (typeof t.review !== 'boolean') fail(`${where}: review must be true or false`);
   }
+}
+
+if (fs.existsSync(path.join(root, 'scripts', 'gateway-plugins'))) {
+  for (const { file } of outdatedFiles(root)) fail(`${file} is out of date; run: node scripts/build-gateway-plugins.js`);
 }
 
 let marketPlugins = 0;

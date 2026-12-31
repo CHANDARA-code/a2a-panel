@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, App as AntApp, AutoComplete, Button, Flex, Form, Input, Modal, Select, Space, Tag, Typography } from "antd";
 import { ApiOutlined, CheckCircleOutlined, CloseCircleOutlined, RadarChartOutlined } from "@ant-design/icons";
 import { api } from "../api";
@@ -14,6 +14,7 @@ interface ApiKeyModalProps {
   installed: ProviderId[];
   isMobile: boolean;
   mode?: ApiKeyModalMode;
+  initialService?: string;
   onClose: () => void;
   onSaved: (account: Account) => void;
 }
@@ -38,7 +39,7 @@ function freeId(base: string, taken: Set<string>) {
   return base;
 }
 
-export function ApiKeyModal({ open, account, accounts, installed, isMobile, mode = "api-key", onClose, onSaved }: ApiKeyModalProps) {
+export function ApiKeyModal({ open, account, accounts, installed, isMobile, mode = "api-key", initialService, onClose, onSaved }: ApiKeyModalProps) {
   const { message } = AntApp.useApp();
   const [form] = Form.useForm<FormValues>();
   const [services, setServices] = useState<ApiService[]>([]);
@@ -51,6 +52,8 @@ export function ApiKeyModal({ open, account, accounts, installed, isMobile, mode
   const editing = account !== null;
   const service = services.find((item) => item.id === (editing ? account.apiKey?.service : serviceId));
   const isGatewayMode = mode === "gateway" || service?.category === "gateway";
+  const engineMissing = !editing && service !== undefined && !installed.includes(service.engine);
+  const serviceUnknown = !editing && initialService !== undefined && services.length > 0 && !services.some((item) => item.id === initialService);
 
   useEffect(() => {
     if (!open) return;
@@ -79,6 +82,9 @@ export function ApiKeyModal({ open, account, accounts, installed, isMobile, mode
     [accounts, form, services],
   );
 
+  const pickServiceRef = useRef(pickService);
+  pickServiceRef.current = pickService;
+
   useEffect(() => {
     if (!open || !services.length) return;
     form.resetFields();
@@ -92,8 +98,10 @@ export function ApiKeyModal({ open, account, accounts, installed, isMobile, mode
         model: account.model ?? "",
         fastModel: account.apiKey.fastModel ?? "",
       });
+    } else if (initialService) {
+      pickServiceRef.current(initialService);
     }
-  }, [open, services, editing, account, form]);
+  }, [open, services, editing, account, initialService, form]);
 
   const gatewayPresets = useMemo(
     () => services.filter((item) => item.category === "gateway"),
@@ -230,17 +238,20 @@ export function ApiKeyModal({ open, account, accounts, installed, isMobile, mode
       title={modalTitle}
       okText={okLabel}
       onOk={submit}
+      okButtonProps={{ disabled: engineMissing }}
       confirmLoading={saving}
       onCancel={onClose}
       destroyOnHidden
       width={isMobile ? "100%" : 640}
     >
       {loadError && <Alert type="error" showIcon title={loadError} />}
+      {serviceUnknown && <Alert type="error" showIcon title={`This panel does not know "${initialService}" yet. Update a2a-panel and try again.`} />}
+      {engineMissing && <Alert type="warning" showIcon title={`${ENGINE_NAMES[service.engine]} is not installed on this computer. Install it first, then connect the account.`} />}
       <Form form={form} layout="vertical" requiredMark={false} disabled={saving} style={{ marginTop: 12 }}>
         {!editing && (
           <Typography.Paragraph type="secondary">
             {isGatewayMode
-              ? "Route Claude Code or Codex tasks through local open-source gateways such as Free Claude Code, 9Router, Claude Code Router, LiteLLM or Ollama. Models can be discovered automatically from the proxy."
+              ? "Route Claude Code or Codex tasks through local open-source gateways such as Free Claude Code, 9Router, OmniRoute, Claude Code Router, LiteLLM or Ollama. Models can be discovered automatically from the proxy."
               : "The account runs Claude Code or Codex against the provider you choose, with your key. Tasks, teams, token usage and budgets work like any other account. The key is stored only in this account's folder on your computer, readable only by you."}
           </Typography.Paragraph>
         )}
@@ -272,7 +283,7 @@ export function ApiKeyModal({ open, account, accounts, installed, isMobile, mode
             options={options}
             onChange={(val) => pickService(val)}
             disabled={editing || saving}
-            placeholder={isGatewayMode ? "Free Claude Code, 9Router, Claude Code Router, LiteLLM, Ollama…" : "DeepSeek, Kimi, GLM, MiniMax, Qwen, OpenRouter, OpenAI…"}
+            placeholder={isGatewayMode ? "Free Claude Code, 9Router, OmniRoute, Claude Code Router, LiteLLM, Ollama…" : "DeepSeek, Kimi, GLM, MiniMax, Qwen, OpenRouter, OpenAI…"}
             showSearch
             optionFilterProp="search"
           />

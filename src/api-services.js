@@ -137,7 +137,7 @@ const SERVICES = [
     keyVar: 'ANTHROPIC_AUTH_TOKEN',
     keyHint: 'sk-or-…',
     keyPage: 'https://openrouter.ai/settings/keys',
-    docs: 'https://openrouter.ai/docs/guides/guides/claude-code-integration',
+    docs: 'https://openrouter.ai/docs/cookbook/coding-agents/claude-code-integration',
     models: { main: '~anthropic/claude-sonnet-latest[1m]', fast: '~anthropic/claude-haiku-latest' },
     env: { ANTHROPIC_API_KEY: '' },
     check: { url: 'https://openrouter.ai/api/v1/key', listsModels: false }
@@ -198,13 +198,29 @@ const SERVICES = [
     keyVar: 'ANTHROPIC_AUTH_TOKEN',
     keyOptional: true,
     defaultKey: '9router',
-    keyHint: '9Router API key (or leave blank when REQUIRE_API_KEY=false)',
+    keyHint: 'The key from the 9Router dashboard',
     keyPage: 'http://localhost:20128',
     docs: 'https://github.com/decolua/9router',
     models: { main: '', fast: '' },
     needsModel: false,
     env: { CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: '1' },
-    check: { path: '/v1/models', listsModels: true, dynamicBaseUrl: true }
+    check: { path: '/v1/models', keyPath: '/messages', listsModels: true, dynamicBaseUrl: true }
+  },
+  {
+    id: 'omniroute',
+    name: 'OmniRoute (Claude Code)',
+    category: 'gateway',
+    engine: 'claude',
+    region: 'Local',
+    baseUrl: 'http://127.0.0.1:20128',
+    baseUrlHelp: 'Local gateway from cheaper-inference/OmniRoute. 9Router uses the same port, so change the port when both run on one computer.',
+    keyVar: 'ANTHROPIC_AUTH_TOKEN',
+    keyHint: 'The key from Dashboard → API Keys',
+    keyPage: 'http://127.0.0.1:20128',
+    docs: 'https://github.com/cheaper-inference/OmniRoute/blob/main/docs/guides/CLAUDE-CODE-CONFIGURATION.md',
+    models: { main: 'auto', fast: 'auto' },
+    env: { CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: '1' },
+    check: { path: '/v1/models', keyPath: '/messages', listsModels: true, dynamicBaseUrl: true }
   },
   {
     id: 'claude-code-router',
@@ -327,8 +343,8 @@ const SERVICES = [
     keyVar: 'A2A_PROVIDER_API_KEY',
     keyHint: 'sk-or-…',
     keyPage: 'https://openrouter.ai/settings/keys',
-    docs: 'https://openrouter.ai/docs/api/reference/responses/overview',
-    models: { main: '', fast: '' },
+    docs: 'https://openrouter.ai/docs/cookbook/coding-agents/codex-cli',
+    models: { main: '~openai/gpt-sol-latest', fast: '' },
     check: { url: 'https://openrouter.ai/api/v1/key', listsModels: false }
   },
   {
@@ -355,12 +371,27 @@ const SERVICES = [
     keyVar: 'A2A_PROVIDER_API_KEY',
     keyOptional: true,
     defaultKey: '9router',
-    keyHint: '9Router API key (or leave blank when REQUIRE_API_KEY=false)',
+    keyHint: 'The key from the 9Router dashboard',
     keyPage: 'http://localhost:20128',
     docs: 'https://github.com/decolua/9router',
     models: { main: '', fast: '' },
     needsModel: false,
-    check: { path: '/models', listsModels: true, dynamicBaseUrl: true }
+    check: { path: '/models', keyPath: '/responses', listsModels: true, dynamicBaseUrl: true }
+  },
+  {
+    id: 'omniroute-codex',
+    name: 'OmniRoute (Codex)',
+    category: 'gateway',
+    engine: 'codex',
+    region: 'Local',
+    baseUrl: 'http://127.0.0.1:20128/v1',
+    baseUrlHelp: 'Local gateway from cheaper-inference/OmniRoute. 9Router uses the same port, so change the port when both run on one computer.',
+    keyVar: 'A2A_PROVIDER_API_KEY',
+    keyHint: 'The key from Dashboard → API Keys',
+    keyPage: 'http://127.0.0.1:20128',
+    docs: 'https://github.com/cheaper-inference/OmniRoute/blob/main/docs/guides/CODEX-CLI-CONFIGURATION.md',
+    models: { main: 'auto', fast: '' },
+    check: { path: '/models', keyPath: '/responses', listsModels: true, dynamicBaseUrl: true }
   },
   {
     id: 'custom-openai',
@@ -511,6 +542,15 @@ function extractListedModels(body) {
     .filter(Boolean);
 }
 
+async function refusesKey(url, headers, timeoutMs) {
+  try {
+    const { status } = await fetch(url, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: '{}', redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) });
+    return status === 401 || status === 403;
+  } catch (err) {
+    return false;
+  }
+}
+
 async function probeEndpoint({ service, baseUrl, key, timeoutMs = 8000 }) {
   const effectiveBase = baseUrl || service.baseUrl;
   const targetPath = (service.check && service.check.path) || service.probePath || '/v1/models';
@@ -568,6 +608,30 @@ async function probeEndpoint({ service, baseUrl, key, timeoutMs = 8000 }) {
     try {
       body = await res.json();
     } catch (err) {}
+    if (body === null) {
+      return {
+        reachable: true,
+        state: 'error',
+        detail: `Something answered at ${url}, but not like ${service.name}. Check the address; another program may use it.`,
+        url,
+        models: [],
+        body: null,
+        latencyMs
+      };
+    }
+    const keyPath = service.check && service.check.keyPath;
+    if (keyPath && await refusesKey(`${url.slice(0, -'/models'.length)}${keyPath}`, headers, timeoutMs)) {
+      const problem = key && key !== service.defaultKey ? 'does not accept this key' : 'wants a key';
+      return {
+        reachable: true,
+        state: 'signed-out',
+        detail: `${service.name} is running at ${effectiveBase}, but it ${problem}. Copy the key from its dashboard.`,
+        url,
+        models: [],
+        body: null,
+        latencyMs
+      };
+    }
     const models = extractListedModels(body);
     const countText = models.length ? ` (${models.length} model${models.length === 1 ? '' : 's'} discovered)` : '';
     return {

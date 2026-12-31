@@ -478,7 +478,7 @@ export interface ApprovalsResponse {
   history: Approval[];
 }
 
-export type PluginRead = "tasks" | "titles" | "sessions" | "approvals";
+export type PluginRead = "tasks" | "titles" | "sessions" | "approvals" | "accounts";
 
 export interface Plugin {
   id: string;
@@ -489,6 +489,7 @@ export interface Plugin {
   license: string;
   homepage: string | null;
   reads: PluginRead[];
+  services?: string[];
   accent: string | null;
   art: string | null;
   bytes: number;

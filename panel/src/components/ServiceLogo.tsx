@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react";
-import { ApiOutlined, BranchesOutlined, CloudServerOutlined, NodeIndexOutlined, RocketOutlined, ThunderboltOutlined } from "@ant-design/icons";
+import { ApiOutlined, BranchesOutlined, CloudServerOutlined, DeploymentUnitOutlined, NodeIndexOutlined, RocketOutlined, ThunderboltOutlined } from "@ant-design/icons";
 import deepseek from "../assets/service-logos/deepseek.svg";
 import grok from "../assets/service-logos/grok.svg";
 import groq from "../assets/service-logos/groq.svg";
@@ -47,6 +47,9 @@ export function ServiceLogo({ service, size = 18, style }: { service: string; si
   }
   if (service === "9router" || service === "9router-codex") {
     return <BranchesOutlined aria-hidden style={{ fontSize: size, color: "#2563EB", ...style }} />;
+  }
+  if (service === "omniroute" || service === "omniroute-codex") {
+    return <DeploymentUnitOutlined aria-hidden style={{ fontSize: size, color: "#0F9D75", ...style }} />;
   }
   if (service === "claude-code-router") {
     return <NodeIndexOutlined aria-hidden style={{ fontSize: size, color: "#7C3AED", ...style }} />;

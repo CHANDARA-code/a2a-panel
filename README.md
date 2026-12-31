@@ -28,7 +28,7 @@ https://github.com/user-attachments/assets/9fc3335d-5e1a-44a3-8db2-5e69468beff8
 - **13 specialist roles**: `solution-architect`, `web-engineer`, `api-engineer`, `mobile-engineer`, `desktop-engineer`, `lead-software-engineer`, `test-engineer`, `bug-triager`, `code-reviewer`, `security-auditor`, `web-performance-auditor`, `devops-engineer`, `release-manager`.
 - **Desktop App (Rust + Tauri v2)**: tiny native binary (~2–3 MB) with system tray, auto-managed local server, macOS Homebrew Cask, Ubuntu `.deb` / `AppImage`, and Windows `.exe` / `.msi` / Scoop support.
 - **Web panel**: live logs, dispatch, cancel and re-run, with light and dark themes.
-- **Accounts & open-source routers**: several Antigravity, Claude Code and Codex sign-ins, cloud API keys (DeepSeek, Kimi, GLM, Qwen, OpenRouter, OpenAI), plus first-class local proxy support for **Free Claude Code**, **9Router**, **Claude Code Router**, **LiteLLM**, **Ollama**, and custom gateways with live `/v1/models` discovery.
+- **Accounts & open-source routers**: several Antigravity, Claude Code and Codex sign-ins, cloud API keys (DeepSeek, Kimi, GLM, Qwen, OpenRouter, OpenAI), plus first-class local proxy support for **Free Claude Code**, **9Router**, **OmniRoute**, **Claude Code Router**, **LiteLLM**, **Ollama**, and custom gateways with live `/v1/models` discovery.
 - **Teams**: a leader account plans, member accounts build, each on its own quota.
 - **Token usage and budgets**: per task, role and account, with provider quota windows.
 - **Presets**: your coding style and stack as markdown, sent to the specialists they apply to.
@@ -39,7 +39,7 @@ https://github.com/user-attachments/assets/9fc3335d-5e1a-44a3-8db2-5e69468beff8
 - **Approvals**: agents ask before a risky step, and you decide in the panel or on your phone.
 - **Setup by asking**: tell your AI what you want, and it sets limits, budgets, teams, presets and accounts. Risky changes wait for your approval.
 - **Teams that repair themselves**: a failed task is tried again in a different way, and the leader can order fixes after its review.
-- **Plugins**: extra pages for the panel from an open market, each downloaded only when you install it. The first one, **Agent Office**, shows your agents as people in a small pixel office.
+- **Plugins**: extra pages for the panel from an open market, each downloaded only when you install it. The first one, **Agent Office**, shows your agents as people in a small pixel office. **OmniRoute**, **OpenRouter** and **9Router** help you run Claude Code and Codex through these gateways.
 - **Safe process control**: timeouts, memory and processor limits per task, a concurrency cap, and cancel stops the whole process tree.
 - **Standard interfaces**: an MCP server for Claude Code and an A2A-style HTTP / JSON-RPC server.
 
@@ -641,7 +641,7 @@ More messages and what to do: [Your own server](docs/own-server.md#when-somethin
 | [Claude Code and the command line](docs/claude-code-and-cli.md) | MCP tools and every CLI command |
 | [Docker](docs/docker.md) | Run it in a container: agents, sign-ins, projects, updates and limits |
 | [Desktop app (Rust + Tauri)](docs/desktop.md) | Native macOS (Homebrew), Ubuntu (`.deb` / `AppImage`) & Windows (`.exe` / `.msi` / Scoop) desktop app |
-| [Open-source routers & local gateways](docs/gateways.md) | Free Claude Code, 9Router, Claude Code Router, LiteLLM, Ollama setup |
+| [Open-source routers & local gateways](docs/gateways.md) | Free Claude Code, 9Router, OmniRoute, Claude Code Router, LiteLLM, Ollama setup |
 | [Web panel](docs/panel.md) | The panel, start at login, a full walkthrough with screenshots |
 | [Accounts](docs/accounts.md) | Multiple sign-ins, isolation, API key accounts, usage and budgets |
 | [Teams](docs/teams.md) | Leader and members, templates, plan-first runs, review |

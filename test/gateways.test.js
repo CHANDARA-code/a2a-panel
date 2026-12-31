@@ -416,3 +416,164 @@ test('probe validation, HTTP error/empty-body handling, x-api-key header, option
   assert.notStrictEqual(cliResult.code, 0);
   assert.match(cliResult.out, /Pipe the API key in/);
 });
+
+test('OmniRoute runs Claude Code and Codex, and needs a key', async () => {
+  const { services } = await (await fetch(`${main.base}/api/api-services`)).json();
+  const [claude, codex] = ['omniroute', 'omniroute-codex'].map((id) => services.find((service) => service.id === id));
+  assert.deepStrictEqual([claude.engine, claude.baseUrl, claude.keyOptional, claude.models.main], ['claude', 'http://127.0.0.1:20128', false, 'auto']);
+  assert.deepStrictEqual([codex.engine, codex.baseUrl, codex.keyOptional, codex.models.main], ['codex', 'http://127.0.0.1:20128/v1', false, 'auto']);
+
+  const omni = await startMockGateway({ expectedKey: 'omni-secret-key', modelsPayload: { object: 'list', data: [{ id: 'auto' }, { id: 'cc/claude-sonnet' }] } });
+  try {
+    const noKey = await post('/api/accounts', { id: 'omni-none', apiKey: { service: 'omniroute', baseUrl: omni.baseUrl } });
+    assert.strictEqual(noKey.status, 400);
+    assert.match(noKey.body.error, /Paste the API key/);
+    const wrongEngine = await post('/api/accounts', { id: 'omni-wrong', provider: 'codex', apiKey: { service: 'omniroute', baseUrl: omni.baseUrl, key: 'omni-secret-key' } });
+    assert.strictEqual(wrongEngine.status, 400);
+    assert.match(wrongEngine.body.error, /runs with Claude Code, not Codex/);
+    assert.deepStrictEqual(omni.seen, [], 'nothing is asked before the input is right');
+
+    const made = await post('/api/accounts', { id: 'omni-claude', apiKey: { service: 'omniroute', baseUrl: omni.baseUrl, key: 'omni-secret-key' } });
+    assert.strictEqual(made.status, 201, JSON.stringify(made.body));
+    assert.deepStrictEqual([made.body.account.status.state, made.body.account.model, made.body.account.apiKey.fastModel], ['signed-in', 'auto', null]);
+    const task = await runTask('omni-claude');
+    assert.strictEqual(task.status, 'completed');
+    const seen = fs.readFileSync(main.env.FAKE_ARGS_FILE, 'utf-8').split('ARGV: ').at(-1);
+    assert.ok(seen.includes(`ANTHROPIC_BASE_URL: ${omni.baseUrl}\n`), 'Claude Code talks to the gateway');
+    assert.match(seen, /ANTHROPIC_AUTH_TOKEN_SET: yes/);
+    assert.match(seen, /ANTHROPIC_API_KEY_SET: no/, 'a key from the shell is not used by mistake');
+    assert.match(seen, /ANTHROPIC_MODEL: auto|--model auto/);
+
+    const viaCodex = await post('/api/accounts', { id: 'omni-codex', apiKey: { service: 'omniroute-codex', baseUrl: `${omni.baseUrl}/v1`, key: 'omni-secret-key' } });
+    assert.strictEqual(viaCodex.status, 201, JSON.stringify(viaCodex.body));
+    assert.deepStrictEqual([viaCodex.body.account.status.state, viaCodex.body.account.model], ['signed-in', 'auto']);
+    const toml = fs.readFileSync(path.join(main.sandbox, 'accounts', 'omni-codex', 'codex', 'config.toml'), 'utf-8');
+    assert.ok(toml.includes(`base_url = "${omni.baseUrl}/v1"`));
+    assert.ok(!toml.includes('omni-secret-key'), 'the key is not in the config file');
+  } finally {
+    omni.close();
+  }
+});
+
+test('a gateway that is wrong, broken, slow to start or gone is named in plain words', async () => {
+  let reply = (res) => res.end('{}');
+  const hits = [];
+  const server = http.createServer((req, res) => {
+    hits.push(req.url);
+    reply(res);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const check = async (id) => (await (await fetch(`${main.base}/api/accounts/${id}/check`, { method: 'POST', headers: authed(), body: '{}' })).json()).account.status;
+  try {
+    const cases = {
+      'omniroute': [
+        [(res) => { res.statusCode = 401; res.end('{"error":"no"}'); }, 'signed-out', /rejected the API key/],
+        [(res) => { res.statusCode = 403; res.end(); }, 'signed-out', /HTTP 403/],
+        [(res) => { res.statusCode = 500; res.end('boom'); }, 'error', /answered HTTP 500/],
+        [(res) => { res.statusCode = 404; res.end('<html>'); }, 'error', /answered HTTP 404/],
+        [(res) => { res.setHeader('Content-Type', 'text/html'); res.end('<html>my router</html>'); }, 'error', /not like OmniRoute.*another program may use it/],
+        [(res) => res.end(''), 'error', /not like OmniRoute/],
+        [(res) => res.end('{"data":[{"id":"auto"'), 'error', /not like OmniRoute/],
+        [(res) => { res.writeHead(302, { Location: '/login' }); res.end(); }, 'error', /Redirects are disabled/],
+        [(res) => res.destroy(), 'error', /Could not reach OmniRoute.*Make sure OmniRoute/],
+        [(res) => res.end('{"data":[null,5,{"id":7},{"id":"auto"}]}'), 'signed-in', /1 model discovered/]
+      ]
+    };
+    for (const [service, answers] of Object.entries(cases)) {
+      [reply] = answers[0];
+      const { status, body } = await post('/api/accounts', { id: 'omni-edge', apiKey: { service, baseUrl, key: 'omni-secret-key' } });
+      assert.strictEqual(status, 201, JSON.stringify(body));
+      for (const [next, state, detail] of answers) {
+        reply = next;
+        const result = await check('omni-edge');
+        assert.strictEqual(result.state, state, result.detail);
+        assert.match(result.detail, detail);
+        assert.ok(!result.detail.includes('omni-secret-key'));
+      }
+    }
+    assert.deepStrictEqual([...new Set(hits)].sort(), ['/v1/messages', '/v1/models'], 'redirects are never followed');
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+    assert.match((await check('omni-edge')).detail, /Could not reach OmniRoute .* Make sure OmniRoute .* is running at/);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
+test('a gateway that shows its models to everyone is still asked whether the key works, without using a model', async () => {
+  const asked = [];
+  let answer = (key) => (key === 'nine-real-key' ? 400 : 401);
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (chunk) => (body += chunk));
+    req.on('end', () => {
+      const key = (req.headers.authorization || '').replace('Bearer ', '');
+      asked.push(`${req.method} ${req.url} ${body}`);
+      const status = req.url.endsWith('/models') ? 200 : answer(key);
+      if (!status) return res.destroy();
+      res.writeHead(status, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify(status === 200 ? { data: [{ id: 'kr/one' }] } : { error: { message: 'x' } }));
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const root = `http://127.0.0.1:${server.address().port}`;
+  const probe = async (service, key, baseUrl = root) => (await post('/api/api-services/probe', { service, baseUrl, key })).body;
+  try {
+    for (const [service, baseUrl, path] of [['9router', root, '/v1/messages'], ['9router', `${root}/v1/`, '/v1/messages'], ['9router-codex', `${root}/v1`, '/v1/responses'], ['omniroute', root, '/v1/messages'], ['omniroute-codex', `${root}/v1`, '/v1/responses']]) {
+      asked.length = 0;
+      const none = await probe(service, undefined, baseUrl);
+      assert.strictEqual(none.state, 'signed-out', `${service}: ${none.detail}`);
+      assert.match(none.detail, /is running at .* but it wants a key\. Copy the key from its dashboard/);
+      assert.match((await probe(service, 'nine-wrong-key', baseUrl)).detail, /does not accept this key/);
+      const good = await probe(service, 'nine-real-key', baseUrl);
+      assert.deepStrictEqual([good.state, good.models.length], ['signed-in', 1]);
+      assert.deepStrictEqual([...new Set(asked)], ['GET /v1/models ', `POST ${path} {}`], 'an empty request never reaches a provider');
+    }
+    for (const status of [200, 404, 429, 500, 0]) {
+      answer = () => status;
+      assert.strictEqual((await probe('9router', 'nine-real-key')).state, 'signed-in', `HTTP ${status} says nothing about the key`);
+    }
+    answer = () => 401;
+    assert.strictEqual((await probe('free-claude-code', undefined)).state, 'signed-in', 'other gateways are not asked');
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
+test('open pages hear about every real change of an account, and about nothing else', async () => {
+  const omni = await startMockGateway({ expectedKey: 'omni-secret-key', modelsPayload: { data: [{ id: 'auto' }] } });
+  const stream = new AbortController();
+  let heard = '';
+  const res = await fetch(`${main.base}/api/events`, { headers: authed(), signal: stream.signal });
+  const reading = (async () => {
+    try {
+      for await (const chunk of res.body) heard += Buffer.from(chunk).toString();
+    } catch (err) {}
+  })();
+  const announced = async (step) => {
+    heard = '';
+    const status = await step();
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    return [status, (heard.match(/^event: accounts$/gm) || []).length];
+  };
+  const send = async (method, url, body) => (await fetch(main.base + url, { method, headers: authed(), body: body && JSON.stringify(body) })).status;
+  try {
+    await waitFor(() => heard.includes('event: hello'));
+    assert.deepStrictEqual(await announced(() => send('POST', '/api/accounts', { id: 'heard-1', apiKey: { service: 'omniroute', baseUrl: omni.baseUrl, key: 'omni-wrong-key' } })), [201, 1]);
+    assert.deepStrictEqual(await announced(() => send('GET', '/api/accounts')), [200, 0]);
+    assert.deepStrictEqual(await announced(() => send('POST', '/api/accounts/heard-1/check', {})), [200, 0], 'the same result is no news, so pages cannot refresh in a circle');
+    assert.deepStrictEqual(await announced(() => send('PUT', '/api/accounts/heard-1/api-key', { key: 'omni-secret-key' })), [200, 1]);
+    assert.deepStrictEqual(await announced(() => send('PUT', '/api/accounts/heard-1/api-key', { key: 'x' })), [400, 0], 'a refused change is no news');
+    assert.deepStrictEqual(await announced(() => send('PUT', '/api/accounts/heard-1', { label: 'Tea shop' })), [200, 1]);
+    assert.deepStrictEqual(await announced(() => send('DELETE', '/api/accounts/no-such-account')), [404, 0]);
+    assert.deepStrictEqual(await announced(() => send('DELETE', '/api/accounts/heard-1')), [200, 1]);
+  } finally {
+    stream.abort();
+    await reading;
+    omni.close();
+  }
+});

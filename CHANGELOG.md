@@ -4,8 +4,23 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- **Three gateway plugins** in the market: OmniRoute, OpenRouter and 9Router. Each one shows how to set the gateway up, connects Claude Code or Codex to it, and lists your accounts there with their tasks. Install only the one you use. See [docs/plugins.md](https://github.com/CHANDARA-code/a2a-panel/blob/main/docs/plugins.md).
+- **OmniRoute** as an account service for Claude Code and Codex.
+- Plugins can name the account services they are for. They then see the name, model and state of these accounts, never the key, and can ask the panel to open its own window to add an account or start a task.
+- The id of a plugin may start with a digit.
+
+### Changed
+
+- OpenRouter with Codex starts with the newest GPT Sol model, so you no longer have to type one.
+
 ### Fixed
 
+- 9Router: the panel now notices a missing or wrong key. Before, the account looked ready and every task failed.
+- When you add, change, check or delete an account, all open pages of the panel show it at once. Before, a second window kept the old state.
+- An address where another program answers is no longer taken for a working gateway.
+- A plugin in full screen that opens a task, a session or the approvals leaves full screen first. Before, the panel opened them behind the plugin.
 - An agent that stops waiting in the moment its question is created no longer leaves an open question on your phone and in the panel. Before, you could still approve it, although nobody waited for the answer.
 - Plugins follow "less motion" also when you switch it on in the moment a plugin opens.
 - **Open** works right after you install a plugin. Before, a click during the short animation could be lost: a slow press in Chrome, sometimes any click in Firefox.
