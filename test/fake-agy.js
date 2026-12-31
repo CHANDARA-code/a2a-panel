@@ -170,9 +170,11 @@ function spawnStubbornChild() {
       process.exit(0);
       break;
     case 'report-priority': {
-      await new Promise((r) => setTimeout(r, 150));
       let prio = null;
-      try { prio = os.getPriority(process.pid); } catch (err) {}
+      for (let i = 0; i < 60 && !(prio > 0); i++) {
+        await new Promise((r) => setTimeout(r, 50));
+        try { prio = os.getPriority(process.pid); } catch (err) {}
+      }
       console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: `PRIORITY=${prio}`, usage: { total_tokens: 5 } } }));
       process.exit(0);
       break;

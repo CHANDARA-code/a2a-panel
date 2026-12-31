@@ -128,6 +128,29 @@ test('shared sampler runs only while at least one task is watched and stops afte
   }
 });
 
+test('a priority that gets lost while the program is still starting is set again, and never after the task ended', async () => {
+  const real = os.setPriority;
+  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 20000)'], { stdio: 'ignore' });
+  cleanupPids.push(child.pid);
+  const lowered = () => os.getPriority(child.pid) >= (isWindows ? os.constants.priority.PRIORITY_BELOW_NORMAL : 10);
+  let lost = 0;
+  try {
+    os.setPriority = () => lost++;
+    resourceGuard.watch({ pid: child.pid, lowPriority: true })();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert.strictEqual(lost, 1);
+    const release = resourceGuard.watch({ pid: child.pid, lowPriority: true });
+    assert.deepStrictEqual([lost, lowered()], [2, false]);
+    os.setPriority = real;
+    for (let i = 0; i < 100 && !lowered(); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.ok(lowered());
+    release();
+  } finally {
+    os.setPriority = real;
+    child.kill('SIGKILL');
+  }
+});
+
 test('lowPriority lowers the priority of spawned agent tasks', async () => {
   const sb = makeSandbox();
   const res = await runSubprocess(`

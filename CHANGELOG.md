@@ -16,6 +16,10 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 
 - Agents, check commands and terminal sessions no longer get the token of your Cloudflare tunnel when you set it as an environment variable.
 
+### Fixed
+
+- Agents give way to your other programs also when they are started by a small script. Before, macOS sometimes lost their lower priority while the script was starting them.
+
 ## [0.7.0-rc.3] - 2026-12-31
 
 ### Added
