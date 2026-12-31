@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const http = require('http');
 const http2 = require('http2');
 const https = require('https');
@@ -67,11 +68,15 @@ function explainError(err, hostname, address = err.address) {
 }
 
 function explainAnswer(statusCode, hostname, headers = {}) {
-  if (headers['cf-ray']) return `${hostname} goes through the proxy of Cloudflare, which does not let this connection through. Set its DNS record at Cloudflare to "DNS only" (grey cloud).`;
   if (statusCode === 401) return 'Your server does not accept the key. The key in Settings and A2A_RELAY_KEY in the .env file on your server have to be the same.';
   if (statusCode === 429) return 'Your server refuses this computer for a minute, because the key was wrong too often.';
   if (statusCode === 426) return 'The relay on your server has another version. Update it there: docker compose pull && docker compose up -d';
   if (statusCode === 502 || statusCode === 503 || statusCode === 504) return `${hostname} answers, but the relay behind it does not run. Look at the log on your server: docker compose logs`;
+  if (headers['cf-ray']) {
+    if (statusCode >= 500) return `Cloudflare does not reach your server for ${hostname} (error ${statusCode}). Check that the relay and, if you use one, the tunnel run on your server.`;
+    if (statusCode >= 300 && statusCode < 400) return `Cloudflare sends ${hostname} in a circle. Set SSL/TLS there to "Full (strict)", or the DNS record to "DNS only" (grey cloud).`;
+    if (statusCode !== 404) return `Cloudflare does not let the connection to ${hostname} through (error ${statusCode}). Switch WebSockets on there (Network), or set the DNS record to "DNS only" (grey cloud).`;
+  }
   return `${hostname} answers, but it is not an a2a-panel relay.`;
 }
 
@@ -197,7 +202,16 @@ function open() {
   setStatus({ state: status.restarts ? 'reconnecting' : 'starting', nextTryAt: null });
   const request = clientFor(url).request(url, {
     agent: false,
-    headers: { Host: hostname, Connection: 'Upgrade', Upgrade: PROTOCOL, Authorization: `Bearer ${key}`, 'User-Agent': `a2a-panel/${VERSION}` }
+    headers: {
+      Host: hostname,
+      Connection: 'Upgrade',
+      Upgrade: 'websocket',
+      'Sec-WebSocket-Version': '13',
+      'Sec-WebSocket-Key': crypto.randomBytes(16).toString('base64'),
+      'Sec-WebSocket-Protocol': PROTOCOL,
+      Authorization: `Bearer ${key}`,
+      'User-Agent': `a2a-panel/${VERSION}`
+    }
   });
   let check = null;
   current = {
@@ -219,7 +233,7 @@ function open() {
   request.on('upgrade', (res, socket, head) => {
     socket.on('error', () => {});
     if (mine !== generation) return void socket.destroy();
-    if (String(res.headers.upgrade).toLowerCase() !== PROTOCOL) {
+    if (res.headers['sec-websocket-protocol'] !== PROTOCOL) {
       socket.destroy();
       restart(explainAnswer(0, hostname), { definite: true });
       return;

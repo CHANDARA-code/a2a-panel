@@ -12,6 +12,9 @@ const path = require('node:path');
 const { create } = require('../src/relay-server');
 const { CONNECT_PATH, PROTOCOL } = require('../src/relay-link');
 
+const AGREED = `HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Protocol: ${PROTOCOL}\r\n\r\n`;
+const ACCEPT_EXAMPLE = { key: 'dGhlIHNhbXBsZSBub25jZQ==', answer: 's3pPLMBiTxaQ9kYGzzhZRbK+xOo=' };
+
 const ROOT = path.join(__dirname, '..');
 const IS_WIN = process.platform === 'win32';
 const TOKEN = 'g'.repeat(64);
@@ -182,9 +185,9 @@ async function signIn(port, from = '8.8.8.8') {
   return { Authorization: `Bearer ${answer.body.token}` };
 }
 
-function knock(port, { key = KEY, protocol = PROTOCOL, url = CONNECT_PATH, from = '7.7.7.7' } = {}) {
+function knock(port, { key = KEY, protocol = PROTOCOL, upgrade = 'websocket', url = CONNECT_PATH, from = '7.7.7.7' } = {}) {
   return new Promise((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port, path: url, agent: false, headers: { Connection: 'Upgrade', Upgrade: protocol, 'X-Forwarded-For': from, ...(key === null ? {} : { Authorization: `Bearer ${key}` }) } });
+    const req = http.request({ host: '127.0.0.1', port, path: url, agent: false, headers: { Connection: 'Upgrade', Upgrade: upgrade, 'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': ACCEPT_EXAMPLE.key, 'Sec-WebSocket-Protocol': protocol, 'X-Forwarded-For': from, ...(key === null ? {} : { Authorization: `Bearer ${key}` }) } });
     req.on('response', (res) => {
       let text = '';
       res.on('data', (chunk) => (text += chunk));
@@ -192,7 +195,7 @@ function knock(port, { key = KEY, protocol = PROTOCOL, url = CONNECT_PATH, from 
     });
     req.on('upgrade', (res, socket) => {
       socket.on('error', () => {});
-      resolve({ status: 101, socket });
+      resolve({ status: 101, socket, headers: res.headers });
     });
     req.on('error', reject);
     req.end();
@@ -284,6 +287,7 @@ test('a wrong key: refused, explained, limited per address, and the right key wo
   assert.strictEqual((await knock(relay.port, { key: 'wrong' })).status, 429);
   assert.strictEqual((await knock(relay.port)).status, 429, 'even the right key has to wait there');
   assert.strictEqual((await knock(relay.port, { protocol: 'a2a-relay-9', from: '3.3.3.3' })).status, 426);
+  assert.strictEqual((await knock(relay.port, { upgrade: PROTOCOL, from: '3.3.3.3' })).status, 426);
 
   await panel.set({ A2A_RELAY_KEY: KEY }).then(({ status }) => assert.strictEqual(status, 200));
   await panel.online();
@@ -580,7 +584,7 @@ test('uploads that go on after the mini app gave up do not stay open on the comp
   const server = http.createServer((req, res) => res.end(JSON.stringify({ instance: 'uploads' })));
   let line;
   server.on('upgrade', (req, socket) => {
-    socket.write(`HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: ${PROTOCOL}\r\n\r\n`);
+    socket.write(AGREED);
     line = http2.connect('http://computer', { createConnection: () => socket });
     line.on('error', () => {});
   });
@@ -661,7 +665,7 @@ test('a server that is something else is recognised, whatever it answers', async
     [(req, res) => { res.writeHead(429); res.end(); }, /for a minute/],
     [(req, res) => { res.writeHead(426); res.end(); }, /another version/],
     [(req, res) => req.socket.destroy(), /ended the connection/],
-    [(req, res) => { res.writeHead(400, { 'CF-Ray': '1-PNH', Server: 'cloudflare' }); res.end(); }, /goes through the proxy of Cloudflare.*DNS only/],
+    [(req, res) => { res.writeHead(400, { 'CF-Ray': '1-PNH', Server: 'cloudflare' }); res.end(); }, /Cloudflare does not let the connection.*error 400.*DNS only/],
     [() => {}, /does not answer/]
   ];
   await Promise.all(cases.map(async ([handler, expected]) => {
@@ -688,8 +692,7 @@ test('a server that agrees and then talks nonsense does not crash the panel, and
   liar.on('upgrade', (req, socket) => {
     socket.on('error', () => {});
     upgrades++;
-    const other = upgrades % 2 ? PROTOCOL : 'websocket';
-    socket.write(`HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: ${other}\r\n\r\n`);
+    socket.write(upgrades % 2 ? AGREED : AGREED.replace(PROTOCOL, 'chat'));
     socket.write(crypto.randomBytes(5000));
   });
   const port = await listenUntilTheEnd(liar);
@@ -702,8 +705,8 @@ test('a server that agrees and then talks nonsense does not crash the panel, and
 
   const relay = await startRelay();
   for (const bytes of [crypto.randomBytes(3000), Buffer.alloc(0), Buffer.from('GET / HTTP/1.1\r\n\r\n')]) {
-    const { status, socket } = await knock(relay.port);
-    assert.strictEqual(status, 101);
+    const { status, socket, headers } = await knock(relay.port);
+    assert.deepStrictEqual([status, headers['sec-websocket-accept'], headers['sec-websocket-protocol']], [101, ACCEPT_EXAMPLE.answer, PROTOCOL]);
     if (bytes.length) socket.write(bytes);
     else socket.destroy();
     await waitFor(() => !relay.isConnected(), 'the end of the broken connection');
@@ -761,7 +764,8 @@ test('problems are explained in plain sentences', () => {
   assert.match(explainAnswer(401, HOST), /have to be the same/);
   assert.match(explainAnswer(503, HOST), /does not run/);
   assert.match(explainAnswer(200, HOST), /not an a2a-panel relay/);
-  for (const status of [400, 401, 403, 502, 522]) assert.match(explainAnswer(status, HOST, { 'cf-ray': '1-PNH' }), /DNS only/, String(status));
+  const behindCloudflare = [[400, /WebSockets.*DNS only/], [403, /error 403.*WebSockets/], [308, /Full \(strict\)/], [522, /does not reach your server.*error 522/], [530, /tunnel run/], [401, /have to be the same/], [429, /for a minute/], [426, /another version/], [502, /relay behind it does not run/], [404, /not an a2a-panel relay/], [200, /Cloudflare does not let/]];
+  for (const [status, expected] of behindCloudflare) assert.match(explainAnswer(status, HOST, { 'cf-ray': '1-PNH' }), expected, String(status));
   for (const code of ['ETIMEDOUT', 'ECONNREFUSED', 'DEPTH_ZERO_SELF_SIGNED_CERT']) {
     assert.match(explainError({ code }, HOST, '203.0.113.9'), /points to 203\.0\.113\.9\. If that is not your server/, code);
     assert.doesNotMatch(explainError({ code }, HOST), /points to|undefined/, code);

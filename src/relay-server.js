@@ -1,7 +1,7 @@
 const crypto = require('crypto');
 const http = require('http');
 const http2 = require('http2');
-const { LINK_LIMITS, CONNECT_PATH, HEALTH_PATH, PROTOCOL, KEY_PATTERN, REPLACED, PASSED_ON, keepAlive } = require('./relay-link');
+const { LINK_LIMITS, CONNECT_PATH, HEALTH_PATH, PROTOCOL, KEY_PATTERN, REPLACED, PASSED_ON, acceptOf, keepAlive } = require('./relay-link');
 
 const VERSION = require('../package.json').version;
 const DEFAULT_PORT = 8080;
@@ -162,11 +162,11 @@ function create({ key }) {
       if (tooManyWrongKeys(address)) log(`Too many wrong keys from ${address}. This address has to wait for a minute.`);
       return refuse(401, 'Wrong key.');
     }
-    if (String(req.headers.upgrade).toLowerCase() !== PROTOCOL) return refuse(426, `This server speaks ${PROTOCOL}.`);
+    if (String(req.headers.upgrade).toLowerCase() !== 'websocket' || req.headers['sec-websocket-protocol'] !== PROTOCOL) return refuse(426, `This server speaks ${PROTOCOL}.`);
     socket.setTimeout(0);
     socket.setNoDelay(true);
     socket.setKeepAlive(true, 30000);
-    socket.write(`HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: ${PROTOCOL}\r\nX-A2A-Relay: ${VERSION}\r\n\r\n`);
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: ${acceptOf(req.headers['sec-websocket-key'])}\r\nSec-WebSocket-Protocol: ${PROTOCOL}\r\nX-A2A-Relay: ${VERSION}\r\n\r\n`);
     if (head.length) socket.unshift(head);
     return attach(socket);
   }

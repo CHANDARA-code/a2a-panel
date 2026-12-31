@@ -122,7 +122,7 @@ Open http://localhost:5188/dashboard and sign in to your agents under **Accounts
 
 ### Your own server for the Telegram mini app (optional)
 
-The mini app works through a free Cloudflare tunnel. If you don't want to depend on it, use a small server of yours with a public address, Docker and a hostname. In the panel choose **Settings, Telegram mini app, Your own server** and press **Create key**. Then run the commands it shows on your server:
+The mini app works through a free Cloudflare tunnel. If you don't want to depend on it, use a small server of yours with Docker and a hostname. In the panel choose **Settings, Telegram mini app, Your own server** and press **Create key**. Then run the commands it shows on your server:
 
 ```bash
 mkdir -p a2a-relay && cd a2a-relay
@@ -135,7 +135,7 @@ chmod 600 .env
 docker compose up -d
 ```
 
-It gets its https certificate by itself. Your agents and projects stay on your computer; the server only passes the mini app on. Needs 0.7.0-rc.4 or newer. Without a domain, updates and problems: [docs/own-server.md](docs/own-server.md).
+It gets its https certificate by itself. Your agents and projects stay on your computer; the server only passes the mini app on. Needs 0.7.0-rc.4 or newer. Without a domain, updates and more: [docs/own-server.md](docs/own-server.md). Problems: [FAQ](#faq).
 
 ### Verify download integrity (optional)
 
@@ -559,6 +559,66 @@ do myself.
 ```
 
 </details>
+
+## FAQ
+
+<details>
+<summary>Do I need a server or Cloudflare at all?</summary>
+
+No. The panel on your computer and the Telegram bot work without both. Only the **mini app**, the control page on your phone, needs a way to your computer: a free Cloudflare tunnel or [your own server](docs/own-server.md).
+
+</details>
+
+<details>
+<summary>My server already uses the ports 80 and 443</summary>
+
+Start only the relay on another local port and let your web server pass the hostname on. Ready settings for Caddy, nginx and OpenResty: [The server already has a web server](docs/own-server.md#the-server-already-has-a-web-server).
+
+</details>
+
+<details>
+<summary>My server is at home, behind a router</summary>
+
+`curl -4 https://ifconfig.co/port/443` on the server shows whether it can be reached from the internet. If not, forward the ports 80 and 443 in your router, or [let a tunnel lead to the relay](docs/own-server.md#the-server-is-at-home-or-cannot-be-reached-from-the-internet).
+
+</details>
+
+<details>
+<summary>My domain is at Cloudflare: grey or orange cloud?</summary>
+
+Grey (**DNS only**). Then only your own server is between your phone and your computer. Connections through Cloudflare work too, but then Cloudflare can read them.
+
+</details>
+
+<details>
+<summary>The panel says my hostname does not answer, and names an address I don't know</summary>
+
+The DNS record is probably missing. Some internet providers answer with an address of their own instead of "not found". Ask another DNS server: `dig @1.1.1.1 +short panel.example.com`. If it prints nothing, add a record of type A with the address of your server.
+
+</details>
+
+<details>
+<summary>No valid certificate</summary>
+
+Wait a minute after the first start. Then check that the DNS record points to your server and that port 80 is open. `docker compose logs https` shows the reason.
+
+</details>
+
+<details>
+<summary>Docker is installed, but does not work</summary>
+
+`docker: command not found` over ssh on a Mac: `export PATH="$PATH:/usr/local/bin:/opt/homebrew/bin"`. Commands that hang and never answer: quit Docker Desktop and open it again.
+
+</details>
+
+<details>
+<summary>How do I remove my own server again?</summary>
+
+`docker compose down --volumes --rmi all` in the folder `a2a-relay`, then delete the folder and the DNS record. In the panel switch the mini app off or back to Cloudflare.
+
+</details>
+
+More messages and what to do: [Your own server](docs/own-server.md#when-something-does-not-work).
 
 ## How it works
 
