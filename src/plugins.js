@@ -27,6 +27,8 @@ const MARKET_CACHE_TTL_MS = 10 * 60 * 1000;
 const REFRESH_MIN_INTERVAL_MS = 5000;
 const MAX_CACHE_URLS = 20;
 const SOURCES = new Set(['market', 'local']);
+const LEFTOVER_PATTERN = /^\.([a-z][a-z0-9-]{2,39})\.(tmp|old|gone)-(\d{13})-/;
+const LEFTOVER_MS = 60 * 1000;
 
 class PluginError extends Error {
   constructor(message, code = 400) {
@@ -385,10 +387,31 @@ function readInstalledEntry(id) {
   };
 }
 
+const hiddenFolder = (id, kind) => path.join(PLUGINS_DIR, `.${id}.${kind}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`);
+
+function repairLeftovers(entries) {
+  let restored = false;
+  for (const name of entries) {
+    const [, id, kind, at] = name.match(LEFTOVER_PATTERN) || [];
+    if (!id || Date.now() - Number(at) < LEFTOVER_MS) continue;
+    const folder = path.join(PLUGINS_DIR, name);
+    try {
+      if (kind === 'old' && !fs.existsSync(path.join(PLUGINS_DIR, id))) {
+        replaceFile(folder, path.join(PLUGINS_DIR, id));
+        restored = true;
+      } else {
+        fs.rmSync(folder, { recursive: true, force: true });
+      }
+    } catch (err) {}
+  }
+  return restored;
+}
+
 function list() {
   let entries;
   try {
     entries = fs.readdirSync(PLUGINS_DIR);
+    if (repairLeftovers(entries)) entries = fs.readdirSync(PLUGINS_DIR);
   } catch (err) {
     return [];
   }
@@ -435,9 +458,8 @@ function writePluginAtomic(manifest, htmlBuf, source) {
     throw new PluginError('Plugin folder cannot be a symbolic link', 400);
   }
 
-  const stamp = `${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
-  const stageDir = path.join(PLUGINS_DIR, `.${manifest.id}.tmp-${stamp}`);
-  const backupDir = path.join(PLUGINS_DIR, `.${manifest.id}.old-${stamp}`);
+  const stageDir = hiddenFolder(manifest.id, 'tmp');
+  const backupDir = hiddenFolder(manifest.id, 'old');
   let movedOld = false;
 
   try {
@@ -473,6 +495,8 @@ function writePluginAtomic(manifest, htmlBuf, source) {
 }
 
 async function runInstall(id) {
+  const folder = path.join(PLUGINS_DIR, id);
+  const isUpdate = fs.existsSync(folder);
   const catalog = await market();
   const entry = catalog.plugins.find((item) => item.id === id);
   if (!entry) {
@@ -491,6 +515,9 @@ async function runInstall(id) {
   }
   checkPage(buf, 502);
   const manifest = checkManifest(entry);
+  if (isUpdate && !fs.existsSync(folder)) {
+    throw new PluginError(`Plugin "${id}" was removed while its update was loading`, 409);
+  }
   return writePluginAtomic(manifest, buf, 'market');
 }
 
@@ -533,6 +560,7 @@ function addFolder(folder) {
   try {
     manifestStat = fs.lstatSync(manifestPath);
   } catch (err) {
+    if (err.code !== 'ENOENT') throw new PluginError('Could not read folder. Check its access rights.', 400);
     throw new PluginError('plugin.json not found in folder', 400);
   }
   if (manifestStat.isSymbolicLink() || !manifestStat.isFile()) {
@@ -593,7 +621,16 @@ function remove(id) {
   if (!stat.isDirectory()) {
     throw new PluginError(`Plugin "${id}" is not installed`, 404);
   }
-  fs.rmSync(target, { recursive: true, force: true });
+  for (const name of fs.readdirSync(root)) {
+    const [, owner, kind] = name.match(LEFTOVER_PATTERN) || [];
+    if (owner === id && kind === 'old') fs.rmSync(path.join(root, name), { recursive: true, force: true });
+  }
+  const removedDir = hiddenFolder(id, 'gone');
+  replaceFile(target, removedDir);
+  try {
+    fs.rmSync(removedDir, { recursive: true, force: true });
+  } catch (err) {}
+  pendingInstalls.delete(id);
   return { removed: true };
 }
 

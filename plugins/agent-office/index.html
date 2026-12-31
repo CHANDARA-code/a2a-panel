@@ -16,6 +16,7 @@ button { font: inherit; font-weight: 600; color: var(--text); background: var(--
 button:hover { border-color: var(--accent); }
 button:active { transform: scale(.96); }
 button:focus-visible, canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#card:focus { outline: none; }
 button.main { background: var(--accent); border-color: transparent; color: #fff; }
 [data-theme="dark"] button.main { background: #bd5a34; }
 [hidden] { display: none !important; }
@@ -47,10 +48,11 @@ button.main { background: var(--accent); border-color: transparent; color: #fff;
 #feed li.old { opacity: 0; }
 #empty { left: 50%; bottom: 16px; transform: translateX(-50%); padding: 14px 18px; text-align: center; width: min(400px, calc(100% - 24px)); }
 #empty p { margin: 0 0 10px; }
-@keyframes pop { 40% { transform: scale(1.18); } }
+@keyframes pop { 40% { transform: translateY(-4px); } }
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 @keyframes slide { from { opacity: 0; transform: translateX(-14px); } }
 @media (max-width: 560px) { .hud { max-width: calc(100% - 24px); top: auto; bottom: 12px; } #feed, #empty { bottom: 50px; } .chip { padding: 4px 9px; font-size: 12.5px; gap: 5px; } .chip[data-name="done"] { display: none; } #list { top: 56px; } }
+:root[data-still] *, :root[data-still] *::before { animation: none !important; transition: none !important; }
 @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }
 </style>
 </head>
@@ -65,7 +67,7 @@ button.main { background: var(--accent); border-color: transparent; color: #fff;
   <button id="in" aria-label="Zoom in">+</button>
 </div>
 <aside id="list" class="panel" hidden><h2 id="listTitle"></h2><ul id="listItems"></ul></aside>
-<section id="card" class="panel" role="dialog" aria-labelledby="cardName" hidden>
+<section id="card" class="panel" role="dialog" aria-labelledby="cardName" tabindex="-1" hidden>
   <button class="close" id="cardClose" aria-label="Close">✕</button>
   <h2 id="cardName"></h2><p id="cardTitle"></p>
   <dl id="cardFacts"></dl>
@@ -90,6 +92,9 @@ const SHAFT_W = 30;
 const SEATS = 4;
 const SEAT_STEP = 45;
 const REST_MS = 3 * 60 * 1000;
+const NEWS_MS = 60000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const OLDEST_TIME = Date.UTC(2000, 0, 1);
 const LIGHTS_OFF_MS = 30 * 1000;
 const TO_LET_MS = 2 * 60 * 1000;
 const WALK_SPEED = 34;
@@ -125,14 +130,17 @@ let height = 0;
 const cam = { x: 0, y: 0, toX: 0, toY: 0, free: false };
 let clock = 0;
 let lastFrame = 0;
+let redraw = true;
 let hover = null;
 let selected = null;
 let grabbed = null;
 let approvals = [];
 let demoTimer = 0;
+let demoGen = 0;
 let demoData = null;
 let realData = null;
 let started = false;
+let taskIds = new Set();
 let doneToday = 0;
 
 const people = new Map();
@@ -140,6 +148,8 @@ const rooms = [];
 const particles = [];
 const switches = new Map();
 const spots = new Map();
+const firstSeenEnd = new Map();
+const listRows = new Map();
 const lift = { y: 0, wait: 0, riders: [] };
 const cat = { x: 60, dir: 1, mode: "walk", left: 4, hop: 0 };
 const car = { x: -400, dir: 1, wait: 6, color: "#d9774f" };
@@ -148,8 +158,23 @@ const machine = { steam: 0 };
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const mix = (a, b, t) => a + (b - a) * t;
+const ease = (rate, dt) => 1 - Math.pow(1 - rate, dt * 30);
 const random = (min, max) => min + Math.random() * (max - min);
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
+const reported = new Set();
+const report = (err) => {
+  const text = String(err?.stack || err);
+  if (reported.has(text) || reported.size > 50) return;
+  reported.add(text);
+  reportError(err);
+};
+const own = (table, key) => (typeof key === "string" && Object.hasOwn(table, key) ? table[key] : undefined);
+const asText = (value) => (typeof value === "string" ? value : typeof value === "number" ? (Number.isFinite(value) ? String(value) : "") : typeof value === "boolean" ? String(value) : "");
+const idOf = (value) => asText(value).trim();
+const parseTime = (value) => {
+  const ms = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Date.parse(value) : NaN;
+  return ms > OLDEST_TIME && ms < Date.now() + DAY_MS ? ms : null;
+};
 
 function hash(text) {
   let value = 2166136261;
@@ -215,8 +240,8 @@ function lookOf(person) {
   const twin = [...people.values()].filter((other) => other !== person && other.look?.base === `${person.name}|${person.account}`).length;
   const base = `${person.name}|${person.account}`;
   const roll = seeded(hash(`${base}|${twin}`));
-  const shirt = (PROVIDERS[person.provider] || PROVIDERS.shell).shirt;
-  const wears = { "Web engineer": "phones", "Security auditor": "cap", "Code reviewer": "glasses", "Test engineer": "glasses", "Solution architect": "helmet" }[person.name];
+  const shirt = (own(PROVIDERS, person.provider) || PROVIDERS.shell).shirt;
+  const wears = own({ "Web engineer": "phones", "Security auditor": "cap", "Code reviewer": "glasses", "Test engineer": "glasses", "Solution architect": "helmet" }, person.name);
   return {
     base,
     skin: SKIN[Math.floor(roll() * SKIN.length)],
@@ -229,9 +254,17 @@ function lookOf(person) {
   };
 }
 
+const lookKey = (look) => `${look.base}|${look.shirt}|${look.skin}|${look.hair}|${look.style}|`;
 const sprites = new Map();
+function pruneSprites() {
+  const active = new Set([...people.values()].map((person) => lookKey(person.look)));
+  for (const key of sprites.keys()) {
+    const cut = key.lastIndexOf("|", key.lastIndexOf("|") - 1) + 1;
+    if (!active.has(key.slice(0, cut))) sprites.delete(key);
+  }
+}
 function personSprite(look, pose, frame) {
-  const key = `${look.base}|${look.shirt}|${look.skin}|${look.hair}|${look.style}|${pose}|${frame}`;
+  const key = `${lookKey(look)}${pose}|${frame}`;
   const known = sprites.get(key);
   if (known) return known;
   if (sprites.size > 1500) sprites.clear();
@@ -355,7 +388,8 @@ function cellOf(index) {
 
 const shaftX = () => ROOM_W + SHAFT_W / 2;
 const buildingW = () => cols * ROOM_W + SHAFT_W;
-const floorCount = () => Math.ceil((Math.max(rooms.length, cols === 2 ? 2 : 1) + 2) / cols);
+const floorsFor = (count) => Math.ceil((Math.max(count, cols === 2 ? 2 : 1) + 2) / cols);
+const floorCount = () => floorsFor(rooms.length);
 
 function roomArt(kind, seed) {
   const { canvas, ctx, box: put } = sheet(ROOM_W, ROOM_H);
@@ -427,6 +461,11 @@ function roomArt(kind, seed) {
 }
 
 const roomArts = new Map();
+function pruneRoomArts() {
+  const active = new Set(["lobby|7", "lounge|7"]);
+  for (const room of rooms) if (room.project) active.add(`room|${room.seed}`);
+  for (const key of roomArts.keys()) if (!active.has(key)) roomArts.delete(key);
+}
 function artFor(kind, seed) {
   const key = `${kind}|${seed}`;
   if (!roomArts.has(key)) roomArts.set(key, roomArt(kind, seed));
@@ -482,7 +521,7 @@ function drawSky(w, h, hour, night) {
   g.globalAlpha = 1 - night * 0.7;
   for (let i = 0; i < 5; i++) {
     const span = w + 60;
-    const at = ((i * 137 + clock * (2 + (i % 3))) % span) - 40;
+    const at = ((i * 137 + (reduced ? 0 : clock * (2 + (i % 3)))) % span) - 40;
     g.drawImage(CLOUD, Math.round(at), Math.round(h * (0.08 + ((i * 37) % 40) / 100)));
   }
   g.globalAlpha = 1;
@@ -573,16 +612,15 @@ function drawDesk(x, y, seat, person, index) {
   box(x + 29, y - 17, 6, 2, "#33303a"); box(x + 23, y - 30, 18, 13, "#2b2834");
   const busy = person && person.settled && (person.status === "work" || person.status === "ask" || person.status === "stuck");
   if (busy) {
-    const glow = (PROVIDERS[person.provider] || PROVIDERS.shell).glow;
+    const glow = (own(PROVIDERS, person.provider) || PROVIDERS.shell).glow;
     box(x + 24, y - 29, 16, 11, person.status === "ask" ? "#5a4316" : person.status === "stuck" ? "#5a2020" : "#141a2c");
-    if (person.status === "ask") { if (Math.sin(clock * 5) > -0.3) { box(x + 31, y - 27, 2, 4, "#ffd27a"); box(x + 31, y - 22, 2, 2, "#ffd27a"); } }
+    if (person.status === "ask") { if (reduced || Math.sin(clock * 5) > -0.3) { box(x + 31, y - 27, 2, 4, "#ffd27a"); box(x + 31, y - 22, 2, 2, "#ffd27a"); } }
     else {
-      const roll = seeded(person.seed);
-      const widths = Array.from({ length: 16 }, () => [Math.floor(roll() * 4), 3 + Math.floor(roll() * 8)]);
+      if (!person.lines) { const roll = seeded(person.seed); person.lines = Array.from({ length: 16 }, () => [Math.floor(roll() * 4), 3 + Math.floor(roll() * 8)]); }
       const step = reduced ? 0 : clock * 4;
       const base = Math.floor(step);
       for (let row = 0; row < 5; row++) {
-        const [indent, length] = widths[(base + row) % 16];
+        const [indent, length] = person.lines[(base + row) % 16];
         const typed = row === 4 ? Math.ceil(length * (step - base)) : length;
         box(x + 25 + indent, y - 28 + row * 2, Math.min(typed, 14 - indent), 1, row % 3 === 1 ? glow : row % 3 === 2 ? "#f4efe2" : "#8d93b8");
       }
@@ -590,7 +628,7 @@ function drawDesk(x, y, seat, person, index) {
     g.globalAlpha = 0.1; box(x + 18, y - 32, 26, 17, glow); g.globalAlpha = 1;
   } else box(x + 24, y - 29, 16, 11, "#1f1c28");
   box(x + 17, y - 16, 7, 1, "#e9e4da");
-  if ((seat + index) % 3 === 0) { box(x + 37, y - 18, 3, 3, "#e07a50"); if (busy && Math.random() < 0.02) puff(x, y, x + 38, y - 20); }
+  if ((seat + index) % 3 === 0) { box(x + 37, y - 18, 3, 3, "#e07a50"); if (busy && !reduced && Math.random() < passedTime * 0.6) puff(x, y, x + 38, y - 20); }
   if ((seat + index) % 3 === 1) { box(x + 37, y - 17, 4, 2, "#f2c84b"); box(x + 39, y - 19, 2, 2, "#f2c84b"); box(x + 41, y - 18, 1, 1, "#e07a50"); }
 }
 
@@ -607,7 +645,7 @@ function drawPong(x, y) {
   const pass = t < 1 ? t : 2 - t;
   const single = players.length === 1;
   const ballX = single ? x + 6 : x - 3 + pass * 39;
-  const ballY = single ? y - 16 - Math.abs(Math.sin(clock * 5)) * 7 : y - 17 - Math.abs(Math.sin(pass * Math.PI * 2)) * 9;
+  const ballY = single ? y - 16 - (reduced ? 0 : Math.abs(Math.sin(clock * 5)) * 7) : y - 17 - Math.abs(Math.sin(pass * Math.PI * 2)) * 9;
   box(ballX, ballY, 2, 2, "#ffffff");
 }
 
@@ -616,7 +654,7 @@ function drawCourier(x, y) {
   const lively = !reduced && (waiting || courier.wave > 0);
   const hop = lively ? Math.abs(Math.round(Math.sin(clock * 6) * 2)) : 0;
   const top = y - 40 - hop;
-  box(x + 6, top - 4, 1, 4, "#5a5766"); box(x + 5, top - 6, 3, 3, waiting ? (Math.sin(clock * 6) > 0 ? "#ffd27a" : "#e07a50") : "#8fe0c0");
+  box(x + 6, top - 4, 1, 4, "#5a5766"); box(x + 5, top - 6, 3, 3, waiting ? (reduced || Math.sin(clock * 6) > 0 ? "#ffd27a" : "#e07a50") : "#8fe0c0");
   box(x - 1, top, 15, 11, "#e9e4da"); box(x - 1, top + 10, 15, 1, "#bdb6a8"); box(x + 1, top + 2, 11, 7, "#22303c");
   const blink = Math.floor(clock * 2) % 9 === 0 && !reduced;
   const eye = waiting ? "#ffd27a" : "#8fe0c0";
@@ -677,9 +715,10 @@ function drawPerson(person, view) {
     g.globalAlpha = 1;
   }
   stamp(image, x - 16, drawY, person.dir);
-  person.headY = drawY + (pose === "type" || pose === "sofa" ? 10 : 12);
+  const headY = drawY + (pose === "type" || pose === "sofa" ? 10 : 12);
+  person.headUp = headY - y;
   if (person.mood === "sad" || person.status === "stuck") {
-    const cloudY = person.headY - 14;
+    const cloudY = headY - 14;
     box(x - 7, cloudY + 2, 15, 5, "#5a6480"); box(x - 4, cloudY, 9, 3, "#6d7894"); box(x - 5, cloudY + 6, 11, 1, "#465068");
     if (!reduced) for (let i = 0; i < 3; i++) box(x - 4 + i * 4, cloudY + 8 + ((clock * 14 + i * 3) % 7), 1, 2, "#8fc3f5");
   }
@@ -757,7 +796,7 @@ function render() {
     }
     if (kind === "lounge") {
       drawPong(x + 112, y);
-      const beat = Math.floor(clock * 4);
+      const beat = reduced ? 0 : Math.floor(clock * 4);
       box(x + 176 + (beat % 5), y - 28, 3, 2, "#8fe0c0"); box(x + 184 - (beat % 4), y - 30, 2, 2, "#ef5d72");
     }
     const inside = everyone.filter((person) => !person.riding && !person.held && person.floor === cell.floor && person.x >= cell.x && person.x < cell.x + ROOM_W);
@@ -791,8 +830,8 @@ function render() {
 }
 
 const spares = new Map();
-function sheetFor(key) {
-  if (!spares.has(key)) {
+function sheetFor() {
+  if (!spares.has("spare")) {
     const { canvas, box: put } = sheet(ROOM_W, ROOM_H);
     put(0, 0, ROOM_W, ROOM_H, "#2d2938");
     for (let x = 6; x < ROOM_W; x += 24) put(x, 0, 1, ROOM_H, "#262230");
@@ -800,9 +839,9 @@ function sheetFor(key) {
     put(20, ROOM_H - 22, 24, 19, "#5a4636"); put(20, ROOM_H - 22, 24, 1, "#7a6048"); put(31, ROOM_H - 22, 2, 19, "#4a392c");
     put(48, ROOM_H - 13, 16, 10, "#6a5340"); put(158, ROOM_H - 36, 3, 33, "#6a5340"); put(170, ROOM_H - 36, 3, 33, "#6a5340");
     for (let i = 0; i < 5; i++) put(158, ROOM_H - 32 + i * 6, 15, 2, "#7a6048");
-    spares.set(key, canvas);
+    spares.set("spare", canvas);
   }
-  return spares.get(key);
+  return spares.get("spare");
 }
 
 function drawCat(view) {
@@ -812,17 +851,45 @@ function drawCat(view) {
   stamp(image, x - 7, y - 8, cat.dir);
 }
 
+const segmenter = typeof Intl !== "undefined" && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
+const charsOf = (text) => (segmenter ? [...segmenter.segment(text)].map((part) => part.segment) : Array.from(text));
+const fitCache = new Map();
+function fitText(text, max) {
+  const limit = Math.max(0, Math.floor(max));
+  const key = `${screen.font}\0${limit}\0${text}`;
+  const known = fitCache.get(key);
+  if (known !== undefined) {
+    fitCache.delete(key);
+    fitCache.set(key, known);
+    return known;
+  }
+  let result = text;
+  if (screen.measureText(text).width > limit) {
+    const units = charsOf(text);
+    if (units.length > 1) {
+      let lo = 1;
+      let hi = units.length - 1;
+      let best = 1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (screen.measureText(`${units.slice(0, mid).join("")}…`).width <= limit) {
+          best = mid;
+          lo = mid + 1;
+        } else hi = mid - 1;
+      }
+      result = `${units.slice(0, best).join("")}…`;
+    }
+  }
+  if (fitCache.size >= 2000) fitCache.delete(fitCache.keys().next().value);
+  fitCache.set(key, result);
+  return result;
+}
+
 function drawLabels(view, labels, everyone) {
   const at = (x, y) => [x * scale, y * scale];
   const font = (size, weight) => { screen.font = `${weight} ${Math.round(size * dpr)}px Inter, system-ui, -apple-system, "Segoe UI", sans-serif`; };
   const cssScale = scale / dpr;
   screen.textBaseline = "middle";
-  const fit = (text, max) => {
-    if (screen.measureText(text).width <= max) return text;
-    let cut = text;
-    while (cut.length > 1 && screen.measureText(`${cut}…`).width > max) cut = cut.slice(0, -1);
-    return `${cut}…`;
-  };
   if (view.sign) {
     font(clamp(6.5 * cssScale, 9, 26), 700);
     screen.textAlign = "center";
@@ -835,7 +902,7 @@ function drawLabels(view, labels, everyone) {
     if (label.sign) {
       font(12, 700);
       screen.textAlign = "left";
-      const text = fit(label.text, 120 * scale);
+      const text = fitText(label.text, 120 * scale);
       const w = screen.measureText(text).width + 16 * dpr;
       round(x, y + 3 * dpr, w, 21 * dpr, 6 * dpr, "#2a2233");
       screen.fillStyle = "#ffe9d6";
@@ -847,7 +914,7 @@ function drawLabels(view, labels, everyone) {
       const max = label.max * scale;
       const more = label.more ? ` ${label.more}` : "";
       const moreW = more ? screen.measureText(more).width : 0;
-      const name = fit(label.text, max - (moreW < max * 0.45 ? moreW : 0));
+      const name = fitText(label.text, max - (moreW < max * 0.45 ? moreW : 0));
       screen.fillStyle = "#f3ecdf";
       screen.fillText(name, x, y);
       if (more && moreW < max * 0.45) { const nameW = screen.measureText(name).width; screen.fillStyle = "#a9a3bb"; screen.fillText(more, x + nameW, y); }
@@ -855,13 +922,13 @@ function drawLabels(view, labels, everyone) {
       font(label.board ? clamp(4 * cssScale, 8, 14) : 12, 600);
       screen.textAlign = "center";
       screen.fillStyle = label.board || "#8d879c";
-      screen.fillText(label.board ? fit(label.text, 42 * scale) : label.text, x, y);
+      screen.fillText(label.board ? fitText(label.text, 42 * scale) : label.text, x, y);
     }
   }
   const talks = everyone.filter((person) => !person.held).map((person) => ({ person, talk: speech(person) })).filter(({ talk }) => talk);
   for (const { person, talk } of talks.sort((a, b) => Number(Boolean(a.talk.loud)) - Number(Boolean(b.talk.loud)))) {
-    const [x, y] = at(view.toX(person.x), person.headY - 3 - (person.mood === "sad" || person.status === "stuck" ? 12 : 0));
-    if (y < 0 || y > stage.height + 40) continue;
+    const [x, y] = at(view.toX(person.x), view.toY(person.y) + person.headUp - 3 - (person.mood === "sad" || person.status === "stuck" ? 12 : 0));
+    if (y < 0 || y > stage.height + 40 || x < -20 * dpr || x > stage.width + 20 * dpr) continue;
     bubble(x, y, talk.text, talk.loud);
   }
 }
@@ -876,19 +943,18 @@ function round(x, y, w, h, r, color) {
 function bubble(x, y, text, loud) {
   screen.font = `600 ${Math.round(12 * dpr)}px Inter, system-ui, -apple-system, "Segoe UI", sans-serif`;
   screen.textAlign = "left";
-  let shown = text;
-  const max = 200 * dpr;
-  while (shown.length > 2 && screen.measureText(shown).width > max) shown = `${shown.slice(0, -2)}…`;
+  const shown = fitText(text, 200 * dpr);
   const w = screen.measureText(shown).width + 18 * dpr;
   const h = 24 * dpr;
   const left = clamp(x - w / 2, 4 * dpr, Math.max(4 * dpr, stage.width - w - 4 * dpr));
   const top = y - h - 6 * dpr;
   round(left, top + 1.5 * dpr, w, h, 8 * dpr, "rgba(0,0,0,.25)");
   round(left, top, w, h, 8 * dpr, loud ? "#ffd27a" : "#fffaf0");
+  const tip = clamp(x, left + 12 * dpr, left + w - 12 * dpr);
   screen.beginPath();
-  screen.moveTo(x - 5 * dpr, top + h - 1);
-  screen.lineTo(x + 5 * dpr, top + h - 1);
-  screen.lineTo(x, top + h + 5 * dpr);
+  screen.moveTo(tip - 5 * dpr, top + h - 1);
+  screen.lineTo(tip + 5 * dpr, top + h - 1);
+  screen.lineTo(tip, top + h + 5 * dpr);
   screen.fill();
   screen.fillStyle = "#2a2233";
   screen.fillText(shown, left + 9 * dpr, top + h / 2 + dpr / 2);
@@ -909,14 +975,16 @@ function speech(person) {
 function lightOf(index, room) {
   const state = switches.get(index) || { value: room && !room.project ? 0 : 1, manual: null };
   switches.set(index, state);
-  const wanted = state.manual !== null ? state.manual : room && room.emptySince && Date.now() - room.emptySince > LIGHTS_OFF_MS ? 0 : 1;
+  const wanted = state.manual !== null ? state.manual : room && !room.project ? 0 : room && room.emptySince && Date.now() - room.emptySince > LIGHTS_OFF_MS ? 0 : 1;
   state.value = reduced ? wanted : clamp(state.value + Math.sign(wanted - state.value) * 0.08, 0, 1);
   if (Math.abs(wanted - state.value) < 0.08) state.value = wanted;
   return state.value;
 }
 
 function elapsed(person) {
-  const seconds = Math.max(0, Math.floor(((person.until || Date.now()) - person.since) / 1000));
+  const from = Number.isFinite(person.since) ? person.since : Date.now();
+  const to = Number.isFinite(person.until) && person.until > 0 ? person.until : Date.now();
+  const seconds = Math.max(0, Math.floor((to - from) / 1000));
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor(seconds / 60) % 60;
   return hours ? `${hours}:${String(minutes).padStart(2, "0")} h` : `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
@@ -934,8 +1002,12 @@ function takeSeat(person) {
     const used = new Set(rooms.filter((item) => item !== room && item.project).map((item) => item.seed % WALLS.length));
     let seed = hash(person.project) % 997;
     for (let tries = 0; tries < WALLS.length && used.has(seed % WALLS.length); tries++) seed += 1;
-    Object.assign(room, { project: person.project, part: mine.length + 1, seats: Array(SEATS).fill(null), emptySince: 0, seed });
+    const parts = new Set(mine.map((item) => item.part));
+    let part = 1;
+    while (parts.has(part)) part += 1;
+    Object.assign(room, { project: person.project, part, seats: Array(SEATS).fill(null), emptySince: 0, seed });
     switches.delete(rooms.indexOf(room) + 2);
+    redraw = true;
   }
   room.seats[room.seats.indexOf(null)] = person.key;
   room.emptySince = 0;
@@ -997,8 +1069,22 @@ function aim(person) {
 }
 
 function settle(person) {
-  Object.assign(person, { x: person.goal.x, floor: person.goal.floor, y: floorY(person.goal.floor), pose: person.goal.pose, dir: person.goal.dir, settled: true, walking: false, riding: false, waiting: false, falling: false });
+  Object.assign(person, { x: person.goal.x, floor: person.goal.floor, y: floorY(person.goal.floor), pose: person.goal.pose, dir: person.goal.dir, settled: true, walking: false, riding: false, waiting: false, falling: false, vy: 0 });
   lift.riders = lift.riders.filter((rider) => rider !== person);
+}
+
+function removePerson(person) {
+  people.delete(person.key);
+  leaveSeat(person);
+  leaveSpot(person);
+  lift.riders = lift.riders.filter((rider) => rider !== person);
+  if (selected === person) closeCard();
+  if (hover === person) { hover = null; stage.classList.remove("over"); }
+  if (grabbed === person) { grabbed = null; stage.classList.remove("drag"); }
+  if (press?.person === person) press.person = null;
+  if ($("list").hidden && listRows.has(person.key)) { listRows.get(person.key).item.remove(); listRows.delete(person.key); }
+  pruneSprites();
+  refresh();
 }
 
 function party(person) {
@@ -1011,7 +1097,7 @@ function emit(person, glyph, count = 1) {
   for (let i = 0; i < count; i++) particles.push({ x: person.x + random(-6, 4), y: (person.y ?? 0) - 26 - i * 3, vx: random(-5, 5), vy: random(-16, -9), life: random(1, 1.6), glyph });
 }
 
-const words = (text) => { const plain = String(text || "agent").replace(/[-_]+/g, " ").trim(); return (plain.charAt(0).toUpperCase() + plain.slice(1)).replace(/^Api\b/, "API").replace(/^Devops\b/, "DevOps"); };
+const words = (text) => { const plain = String(text || "").replace(/[-_]+/g, " ").trim() || "agent"; return (plain.charAt(0).toUpperCase() + plain.slice(1)).replace(/^Api\b/, "API").replace(/^Devops\b/, "DevOps"); };
 const SESSION = { starting: "work", working: "work", blocked: "ask", idle: "rest", done: "rest", error: "stuck" };
 const TASK = { running: "work", completed: "done", failed: "fail", cancelled: "quit", stale: "quit" };
 const KINDS = { agy: "antigravity", antigravity: "antigravity", claude: "claude", codex: "codex", shell: "shell" };
@@ -1019,31 +1105,89 @@ const KINDS = { agy: "antigravity", antigravity: "antigravity", claude: "claude"
 function rosterOf(data) {
   const now = Date.now();
   const list = [];
-  for (const task of data.tasks || []) {
-    const key = `task:${task.id}`;
-    const status = TASK[task.status] || "quit";
-    const ended = task.finishedAt ? Date.parse(task.finishedAt) : 0;
+  const seen = new Set();
+  const tasks = Array.isArray(data.tasks) ? data.tasks : [];
+  const sessions = Array.isArray(data.sessions) ? data.sessions : [];
+  const taskKeys = new Set();
+  for (const task of tasks) {
+    if (!task || typeof task !== "object") continue;
+    const id = idOf(task.id);
+    if (!id) continue;
+    const key = `task:${id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    taskKeys.add(key);
+    const known = people.get(key);
+    const status = own(TASK, task.status) || "quit";
+    const parsedEnd = parseTime(task.finishedAt);
+    let ended = 0;
+    if (status === "work") {
+      firstSeenEnd.delete(key);
+    } else if (parsedEnd !== null && parsedEnd <= now) {
+      ended = parsedEnd;
+      firstSeenEnd.delete(key);
+    } else {
+      ended = Math.min(now, firstSeenEnd.get(key) ?? (known ? known.until || now : 0));
+      if (ended) firstSeenEnd.set(key, ended);
+    }
     const age = ended ? now - ended : Infinity;
-    if (status !== "work" && !people.has(key) && !(status === "done" && age < REST_MS)) continue;
+    if (status !== "work" && !known && !(status === "done" && age < REST_MS)) continue;
     if (status === "done" && age > REST_MS) continue;
-    list.push({ key, what: "task", id: task.id, name: words(task.role), title: task.title || "", project: task.project || "Office", provider: KINDS[task.provider] || "antigravity", account: task.account || "", status, since: Date.parse(task.startedAt) || now, until: ended });
+    const parsedStart = parseTime(task.startedAt);
+    const since = parsedStart !== null ? parsedStart : (known && Number.isFinite(known.since) ? known.since : now);
+    list.push({ key, what: "task", id, name: words(asText(task.role)), title: asText(task.title), project: asText(task.project) || "Office", provider: own(KINDS, task.provider) || "antigravity", account: asText(task.account), status, since, until: ended });
   }
-  for (const session of data.sessions || []) {
-    if (!SESSION[session.state]) continue;
-    const provider = KINDS[session.kind] || "shell";
-    list.push({ key: `session:${session.id}`, what: "session", id: session.id, name: PROVIDERS[provider].name, title: session.title || "", project: session.project || "Office", provider, account: session.account || "", status: SESSION[session.state], since: Date.parse(session.createdAt) || now, until: 0 });
+  for (const key of firstSeenEnd.keys()) if (!taskKeys.has(key)) firstSeenEnd.delete(key);
+  for (const session of sessions) {
+    if (!session || typeof session !== "object") continue;
+    const id = idOf(session.id);
+    if (!id) continue;
+    const key = `session:${id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const status = own(SESSION, session.state);
+    if (!status) continue;
+    const known = people.get(key);
+    const provider = own(KINDS, session.kind) || "shell";
+    const parsedStart = parseTime(session.createdAt);
+    const since = parsedStart !== null ? parsedStart : (known && Number.isFinite(known.since) ? known.since : now);
+    list.push({ key, what: "session", id, name: (own(PROVIDERS, provider) || PROVIDERS.shell).name, title: asText(session.title), project: asText(session.project) || "Office", provider, account: asText(session.account), status, since, until: 0 });
   }
   return list;
 }
 
 function apply(data) {
+  batch = [];
+  try {
+    takeIn(data);
+  } finally {
+    tellBatch();
+  }
+}
+function takeIn(data) {
+  const safe = data && typeof data === "object" ? data : {};
   const fresh = !started;
   started = true;
-  const roster = rosterOf(data);
+  const roster = rosterOf(safe);
   const keys = new Set(roster.map((item) => item.key));
-  approvals = data.approvals || [];
+  approvals = Array.isArray(safe.approvals) ? safe.approvals.filter((item) => item && typeof item === "object") : [];
   const today = new Date().toDateString();
-  doneToday = (data.tasks || []).filter((task) => task.status === "completed" && task.finishedAt && new Date(task.finishedAt).toDateString() === today).length;
+  const tasks = Array.isArray(safe.tasks) ? safe.tasks : [];
+  const doneSeen = new Set();
+  let done = 0;
+  for (const task of tasks) {
+    if (!task || typeof task !== "object") continue;
+    const id = idOf(task.id);
+    if (!id || doneSeen.has(id)) continue;
+    doneSeen.add(id);
+    const ended = parseTime(task.finishedAt);
+    const status = own(TASK, task.status);
+    if (!fresh && !taskIds.has(id) && (status === "fail" || status === "quit") && ended !== null && Date.now() - ended < NEWS_MS)
+      tell(`${words(asText(task.role))} ${status === "fail" ? "failed" : "was stopped"} in ${asText(task.project) || "Office"}`, status);
+    if (task.status === "completed" && ended !== null && new Date(ended).toDateString() === today) done += 1;
+  }
+  doneToday = done;
+  taskIds = doneSeen;
   for (const item of roster) {
     const known = people.get(item.key);
     if (known) {
@@ -1054,19 +1198,27 @@ function apply(data) {
       else if (project !== item.project) aim(known);
       continue;
     }
-    const person = { ...item, seed: hash(item.key) % 1000, x: -70 - random(0, 40), y: 0, floor: 0, dir: 1, pose: "stand", mood: "", moodLeft: 0, walking: false, settled: false, vy: 0, headY: 0, nextMove: clock + random(15, 40) };
+    const person = { ...item, seed: hash(item.key) % 1000, x: -70 - random(0, 40), y: 0, floor: 0, dir: 1, pose: "stand", mood: "", moodLeft: 0, walking: false, settled: false, vy: 0, headUp: -24, nextMove: clock + random(15, 40) };
     person.look = lookOf(person);
     people.set(item.key, person);
+    if (!fresh && person.status === "done" && Date.now() - person.until < NEWS_MS) { changed(person, ""); continue; }
     aim(person);
     if (fresh || reduced) settle(person);
-    if (!fresh) tell(`${person.name} starts in ${person.project}`, "work");
+    if (!fresh && person.status !== "done") tell(`${person.name} starts in ${person.project}`, "work");
   }
-  for (const person of people.values()) if (!keys.has(person.key) && person.status !== "fail" && person.status !== "quit") { person.status = "quit"; person.mood = ""; aim(person); }
+  for (const person of people.values()) if (!keys.has(person.key) && person.status !== "fail" && person.status !== "quit") {
+    person.status = "quit";
+    Object.assign(person, { mood: "", moodLeft: 0 });
+    if (person.what === "session") tell(`${person.name} session ended in ${person.project}`, "quit");
+    aim(person);
+  }
   if (fresh) switches.clear();
+  redraw = true;
   refresh();
 }
 
 function changed(person, before) {
+  Object.assign(person, { mood: "", moodLeft: 0 });
   if (person.status === "done") { person.mood = "cheer"; person.moodLeft = 2.4; party(person); tell(`${person.name} finished in ${person.project} after ${elapsed(person)}`, "done"); }
   if (person.status === "fail") { person.mood = "sad"; person.moodLeft = 4; tell(`${person.name} failed in ${person.project}`, "fail"); }
   if (person.status === "quit") tell(`${person.name} was stopped in ${person.project}`, "quit");
@@ -1078,6 +1230,8 @@ function changed(person, before) {
 }
 
 function moveLift(dt) {
+  const top = floorCount() - 1;
+  if (lift.call !== undefined && (lift.call < 0 || lift.call > top)) lift.call = undefined;
   const here = Math.round(lift.y);
   const stopped = Math.abs(lift.y - here) < 0.004;
   const waiting = [...people.values()].filter((person) => person.waiting);
@@ -1100,7 +1254,7 @@ function moveLift(dt) {
   const stops = lift.riders.length ? lift.riders.map((rider) => rider.goal.floor) : waiting.map((person) => person.floor);
   if (lift.call !== undefined && !stops.length) { stops.push(lift.call); if (here === lift.call && stopped) lift.call = undefined; }
   if (!stops.length) return;
-  const target = stops.reduce((best, floor) => (Math.abs(floor - lift.y) < Math.abs(best - lift.y) ? floor : best));
+  const target = clamp(stops.reduce((best, floor) => (Math.abs(floor - lift.y) < Math.abs(best - lift.y) ? floor : best)), 0, top);
   const gap = target - lift.y;
   const speed = clamp(Math.abs(gap) * 4, 0.35, 2.4) * dt;
   lift.y = Math.abs(gap) <= speed ? target : lift.y + Math.sign(gap) * speed;
@@ -1121,8 +1275,8 @@ function movePerson(person, dt) {
   }
   if (person.moodLeft > 0) { person.moodLeft -= dt; if (person.moodLeft <= 0) person.mood = ""; else if (person.mood !== "wave" || !person.walking) return; }
   if (person.riding) {
-    const slot = lift.riders.indexOf(person);
-    person.x = mix(person.x, ROOM_W + 10 + slot * 3, 0.3);
+    const slot = Math.max(0, lift.riders.indexOf(person));
+    person.x = mix(person.x, ROOM_W + 10 + slot * 3, ease(0.3, dt));
     person.y = -lift.y * FLOOR_H;
     person.walking = false;
     return;
@@ -1142,8 +1296,8 @@ function movePerson(person, dt) {
   }
   person.walking = false;
   if (!ready) { person.waiting = true; return; }
-  if (goal.pose === "gone") { people.delete(person.key); if (selected === person) closeCard(); refresh(); return; }
-  if (!person.settled) { person.x = goal.x; person.pose = goal.pose; person.dir = goal.dir; person.settled = true; }
+  if (goal.pose === "gone") { removePerson(person); return; }
+  if (!person.settled || person.pose !== goal.pose) { person.x = goal.x; person.pose = goal.pose; person.dir = goal.dir; person.settled = true; }
   if (person.status === "rest" || person.status === "done") {
     if (clock > person.nextMove) goRest(person, true);
     if (goal.pose === "sofa" && person.status === "rest" && Math.random() < 0.006) emit(person, "zed");
@@ -1172,26 +1326,41 @@ function moveCar(dt) {
 function tidyRooms() {
   const now = Date.now();
   let moved = false;
+  let freed = false;
+  let quit = false;
   for (const room of rooms) {
     if (!room.project) continue;
     if (room.seats.some(Boolean)) { room.emptySince = 0; continue; }
-    if (!room.emptySince) room.emptySince = now;
-    if (now - room.emptySince > TO_LET_MS) { room.project = null; room.emptySince = 0; }
+    if (!room.emptySince || room.emptySince > now) room.emptySince = now;
+    if (now - room.emptySince > TO_LET_MS) { room.project = null; room.emptySince = 0; freed = true; }
   }
-  while (rooms.length && !rooms.at(-1).project) { rooms.pop(); moved = true; }
-  for (const person of people.values()) if (person.status === "done" && person.until && now - person.until > REST_MS) { person.status = "quit"; aim(person); moved = true; }
-  if (moved) { lift.y = Math.min(lift.y, floorCount() - 1); layout(false); }
+  const inUse = Math.max(0, ...[...people.values()].map((person) => Math.max(person.floor, person.goal.floor)));
+  while (rooms.length && !rooms.at(-1).project && floorsFor(rooms.length - 1) > inUse) { rooms.pop(); moved = true; freed = true; }
+  for (const person of people.values()) if (person.until > now) person.until = now;
+  for (const person of people.values()) if (person.status === "done" && person.until && now - person.until > REST_MS) { person.status = "quit"; aim(person); moved = true; quit = true; }
+  if (freed) { pruneRoomArts(); redraw = true; }
+  pruneSprites();
+  const top = floorCount() - 1;
+  if (lift.call !== undefined && (lift.call < 0 || lift.call > top)) lift.call = undefined;
+  if (moved) {
+    lift.y = Math.min(lift.y, top);
+    for (const index of [...switches.keys()]) if (index >= floorCount() * cols) switches.delete(index);
+    layout(false);
+  }
+  if (quit) refresh();
 }
 
+let passedTime = 0;
 function update(dt) {
   clock += dt;
+  passedTime = dt;
   if (!reduced) { moveLift(dt); moveCat(dt); moveCar(dt); }
   courier.wave = Math.max(0, courier.wave - dt);
-  if (machine.steam > 0) { machine.steam -= dt; if (Math.random() < 0.3) { const cell = cellOf(1); particles.push({ x: cell.x + 81 + random(-2, 2), y: cell.y - 32, vx: random(-3, 3), vy: -11, life: 1.1, glyph: "puff" }); } }
+  if (machine.steam > 0) { machine.steam -= dt; if (!reduced && Math.random() < dt * 9) { const cell = cellOf(1); particles.push({ x: cell.x + 81 + random(-2, 2), y: cell.y - 32, vx: random(-3, 3), vy: -11, life: 1.1, glyph: "puff" }); } }
   for (const person of [...people.values()]) {
     if (!reduced) movePerson(person, dt);
-    else if (person.goal.pose === "gone") { people.delete(person.key); refresh(); }
-    else { person.mood = ""; if (!person.held && (person.x !== person.goal.x || person.floor !== person.goal.floor)) settle(person); }
+    else if (person.goal.pose === "gone") removePerson(person);
+    else { person.mood = ""; if (!person.held && (!person.settled || person.falling || person.x !== person.goal.x || person.floor !== person.goal.floor || person.y !== floorY(person.goal.floor))) settle(person); }
   }
   for (let i = particles.length - 1; i >= 0; i--) {
     const bit = particles[i];
@@ -1201,22 +1370,44 @@ function update(dt) {
     bit.y += bit.vy * dt;
     if (bit.life <= 0) particles.splice(i, 1);
   }
-  if (cam.free === false) { cam.x = mix(cam.x, cam.toX, reduced ? 1 : 0.12); cam.y = mix(cam.y, cam.toY, reduced ? 1 : 0.12); }
+  if (cam.free === false) {
+    const k = reduced ? 1 : ease(0.12, dt);
+    const nx = mix(Number.isFinite(cam.x) ? cam.x : cam.toX, cam.toX, k);
+    const ny = mix(Number.isFinite(cam.y) ? cam.y : cam.toY, cam.toY, k);
+    if (Number.isFinite(nx)) cam.x = Math.abs(nx - cam.toX) < 0.05 ? cam.toX : nx;
+    if (Number.isFinite(ny)) cam.y = Math.abs(ny - cam.toY) < 0.05 ? cam.toY : ny;
+  }
   if (selected && $("card").hidden === false) placeCard();
+}
+
+function skipAhead() {
+  particles.length = 0;
+  for (const person of [...people.values()]) {
+    if (person.held) continue;
+    if (person.goal.pose === "gone") { removePerson(person); continue; }
+    Object.assign(person, { mood: "", moodLeft: 0 });
+    settle(person);
+  }
 }
 
 let slowTick = 0;
 function frame(now) {
   requestAnimationFrame(frame);
-  const wait = reduced ? 500 : FRAME_MS;
-  if (now - lastFrame < wait - 2) return;
-  const passed = (now - lastFrame) / 1000;
-  lastFrame = now;
-  if (!width || !height) return;
-  if (passed > 5) for (const person of people.values()) if (!person.held && person.goal.pose !== "gone") settle(person);
-  update(Math.min(passed, reduced ? 0.5 : 0.06));
-  render();
-  if (now - slowTick > 1000) { slowTick = now; tidyRooms(); if (selected) fillCard(); }
+  try {
+    if (sharpness() !== dpr) layout(false);
+    const smooth = !reduced && (Boolean(press?.moved) || (!cam.free && (Math.abs(cam.x - cam.toX) > 0.05 || Math.abs(cam.y - cam.toY) > 0.05)));
+    const wait = reduced ? 500 : FRAME_MS;
+    if (!redraw && !smooth && now - lastFrame < wait - 2) return;
+    const passed = lastFrame ? (now - lastFrame) / 1000 : 0;
+    if (!width || !height) return;
+    lastFrame = now;
+    redraw = false;
+    if (passed > 5) skipAhead();
+    update(Math.min(Math.max(0, passed), reduced ? 0.5 : 0.06));
+    render();
+    passedTime = 0;
+    if (now - slowTick > 1000) { slowTick = now; tidyRooms(); if (selected) fillCard(); }
+  } catch (err) { report(err); }
 }
 
 function bounds() {
@@ -1224,55 +1415,81 @@ function bounds() {
   return { x: buildingW() / 2, y: (top + 26) / 2, w: buildingW() + 34, h: 26 - top };
 }
 
+const sharpness = () => Math.max(1, Math.min(3, devicePixelRatio || 1));
+
 function layout(refit) {
-  dpr = Math.max(1, Math.min(3, devicePixelRatio || 1));
+  dpr = sharpness();
   width = stage.clientWidth;
   height = stage.clientHeight;
   if (!width || !height) return;
-  const wide = width >= 700 && width > height * 0.75 ? 2 : 1;
+  const bothRooms = Math.floor((width * dpr) / (2 * ROOM_W + SHAFT_W + 8)) >= Math.ceil(1.5 * dpr);
+  const wide = width >= 700 && width > height * 0.75 && bothRooms ? 2 : 1;
   if (wide !== cols) { cols = wide; replan(); }
-  stage.width = Math.round(width * dpr);
-  stage.height = Math.round(height * dpr);
+  const nextW = Math.round(width * dpr);
+  const nextH = Math.round(height * dpr);
+  if (stage.width !== nextW) stage.width = nextW;
+  if (stage.height !== nextH) stage.height = nextH;
   const area = bounds();
   const covered = width <= 560 ? $("fit").getBoundingClientRect().bottom * dpr : 0;
   const best = Math.min(stage.width / area.w, (stage.height - covered - 8 * dpr) / area.h);
-  const least = Math.ceil(Math.min(1.9 * dpr, stage.width / area.w));
+  const readable = Math.ceil(Math.min(1.9 * dpr, stage.width / area.w));
+  const least = cols === 2 ? Math.min(readable, Math.floor(stage.width / (buildingW() + 8))) : readable;
   const fitted = Math.max(1, Math.floor(best), least);
   if (refit) { wantedScale = 0; cam.free = false; }
   scale = clamp(wantedScale || fitted, 1, 9 * dpr);
-  scene.width = Math.ceil(stage.width / scale);
-  scene.height = Math.ceil(stage.height / scale);
-  cam.toX = area.x;
+  const sceneW = Math.ceil(stage.width / scale);
+  const sceneH = Math.ceil(stage.height / scale);
+  if (scene.width !== sceneW) scene.width = sceneW;
+  if (scene.height !== sceneH) scene.height = sceneH;
+  cam.toX = Math.min(area.x, scene.width / 2 - 4);
   const roof = covered / scale;
   cam.toY = area.h + roof > scene.height ? 26 - scene.height / 2 : area.y - roof / 2;
-  if (!cam.ready) { cam.x = cam.toX; cam.y = cam.toY; cam.ready = true; }
+  if (!cam.ready || (refit && (!Number.isFinite(cam.x) || !Number.isFinite(cam.y)))) { cam.x = cam.toX; cam.y = cam.toY; cam.ready = true; }
   keepInside();
+  redraw = true;
 }
 
 function keepInside() {
   const area = bounds();
+  if (!Number.isFinite(cam.toX)) cam.toX = area.x;
+  if (!Number.isFinite(cam.toY)) cam.toY = area.y;
+  if (!Number.isFinite(cam.x)) cam.x = cam.toX;
+  if (!Number.isFinite(cam.y)) cam.y = cam.toY;
   cam.x = clamp(cam.x, area.x - area.w / 2 - 40, area.x + area.w / 2 + 40);
   cam.y = clamp(cam.y, area.y - area.h / 2 - 40, area.y + area.h / 2);
 }
+
+const setCam = (x, y) => {
+  if (Number.isFinite(x)) cam.x = x;
+  if (Number.isFinite(y)) cam.y = y;
+  keepInside();
+};
 
 function replan() {
   spots.clear();
   switches.clear();
   lift.riders = [];
   lift.y = 0;
-  for (const person of people.values()) { aim(person); if (person.goal.pose !== "gone") settle(person); }
+  if (lift.call !== undefined && (lift.call < 0 || lift.call >= floorCount())) lift.call = undefined;
+  for (const person of people.values()) {
+    aim(person);
+    if (person.held) continue;
+    if (person.goal.pose !== "gone") settle(person);
+    else Object.assign(person, { riding: false, waiting: false, falling: false, settled: false, vy: 0, floor: 0, y: 0, x: clamp(Number.isFinite(person.x) ? person.x : ROOM_W / 2, 8, buildingW() - 8) });
+  }
 }
 
 function zoom(step, px = stage.width / 2, py = stage.height / 2) {
-  const before = { x: cam.x + (px - stage.width / 2) / scale, y: cam.y + (py - stage.height / 2) / scale };
+  const atX = Number.isFinite(px) ? px : stage.width / 2;
+  const atY = Number.isFinite(py) ? py : stage.height / 2;
+  const before = { x: cam.x + (atX - stage.width / 2) / scale, y: cam.y + (atY - stage.height / 2) / scale };
   const next = clamp(scale + step * Math.max(1, Math.round(dpr / 2)), Math.max(1, Math.round(dpr)), Math.round(9 * dpr));
   if (next === scale) return;
   wantedScale = next;
   cam.free = true;
   layout(false);
-  cam.x = before.x - (px - stage.width / 2) / scale;
-  cam.y = before.y - (py - stage.height / 2) / scale;
-  keepInside();
+  setCam(before.x - (atX - stage.width / 2) / scale, before.y - (atY - stage.height / 2) / scale);
+  redraw = true;
 }
 
 function worldAt(event) {
@@ -1294,7 +1511,8 @@ function personAt(point) {
 
 function touchThing(point) {
   if (Math.abs(point.x - cat.x) < 11 && point.y > -16 && point.y < 3) {
-    cat.mode = "sit"; cat.left = 3; cat.jump = 60; cat.hop = 0.1;
+    cat.mode = "sit"; cat.left = 3;
+    if (!reduced) { cat.jump = 60; cat.hop = 0.1; }
     emit({ x: cat.x, y: 8 }, "heart", 3);
     return true;
   }
@@ -1326,19 +1544,35 @@ function lightWanted(index) {
 
 const pointers = new Map();
 let press = null;
+const endPress = () => {
+  pointers.clear();
+  stage.classList.remove("drag");
+  if (grabbed) drop();
+  press = null;
+};
 stage.addEventListener("pointerdown", (event) => {
-  stage.setPointerCapture(event.pointerId);
+  if (event.button !== 0) return;
+  if (pointers.size >= 2 && !pointers.has(event.pointerId)) return;
+  try { stage.setPointerCapture(event.pointerId); } catch {}
   pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
   if (pointers.size === 2) { press = { pinch: spread() }; if (grabbed) drop(); return; }
   const point = worldAt(event);
-  press = { x: event.clientX, y: event.clientY, camX: cam.x, camY: cam.y, person: personAt(point), point, moved: false };
+  press = { id: event.pointerId, x: event.clientX, y: event.clientY, camX: cam.x, camY: cam.y, person: personAt(point), point, moved: false };
 });
 stage.addEventListener("pointermove", (event) => {
+  if (event.pointerType === "mouse" && press?.id === event.pointerId && event.buttons === 0) endPress();
   const point = worldAt(event);
+  if (press && !pointers.has(event.pointerId)) return;
   if (pointers.has(event.pointerId)) pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-  if (press?.pinch) {
+  if (typeof press?.pinch === "number") {
+    if (pointers.size !== 2) return;
     const now = spread();
-    if (Math.abs(now - press.pinch) > 26) { zoom(Math.sign(now - press.pinch), point.px, point.py); press.pinch = now; }
+    if (Math.abs(now - press.pinch) > 26) {
+      const [a, b] = [...pointers.values()];
+      const rect = stage.getBoundingClientRect();
+      zoom(Math.sign(now - press.pinch), ((a.x + b.x) / 2 - rect.left) * dpr, ((a.y + b.y) / 2 - rect.top) * dpr);
+      press.pinch = now;
+    }
     return;
   }
   if (!press) {
@@ -1346,40 +1580,48 @@ stage.addEventListener("pointermove", (event) => {
     stage.classList.toggle("over", Boolean(hover) || Math.abs(point.x - cat.x) < 11 && point.y > -14 && point.y < 2);
     return;
   }
+  if (press.id !== event.pointerId) return;
   const dx = event.clientX - press.x;
   const dy = event.clientY - press.y;
   if (!press.moved && Math.hypot(dx, dy) < 6) return;
   if (!press.moved) {
     press.moved = true;
     stage.classList.add("drag");
-    if (press.person && !press.person.riding) { grabbed = press.person; closeCard(); Object.assign(grabbed, { held: true, waiting: false, walking: false, settled: false, mood: "", moodLeft: 0 }); }
+    if (press.person && !press.person.riding && people.get(press.person.key) === press.person) { grabbed = press.person; closeCard(); Object.assign(grabbed, { held: true, waiting: false, walking: false, settled: false, mood: "", moodLeft: 0 }); }
   }
-  if (grabbed) { grabbed.dir = point.x < grabbed.x ? -1 : 1; grabbed.x = point.x; grabbed.y = Math.min(0, point.y + 30); return; }
+  if (grabbed) { grabbed.dir = point.x < grabbed.x ? -1 : 1; grabbed.x = point.x; grabbed.y = Math.min(0, point.y + 30); redraw = true; return; }
   cam.free = true;
-  cam.x = press.camX - (dx * dpr) / scale;
-  cam.y = press.camY - (dy * dpr) / scale;
-  keepInside();
+  setCam(press.camX - (dx * dpr) / scale, press.camY - (dy * dpr) / scale);
+  redraw = true;
 });
 const release = (event) => {
+  if (!pointers.has(event.pointerId)) return;
   pointers.delete(event.pointerId);
+  if (pointers.size === 1) {
+    const [id, at] = [...pointers.entries()][0];
+    press = { id, x: at.x, y: at.y, camX: cam.x, camY: cam.y, person: null, point: null, moved: true };
+    stage.classList.add("drag");
+    return;
+  }
   stage.classList.remove("drag");
   if (grabbed) drop();
-  else if (press && !press.moved && !press.pinch && event.type === "pointerup") {
+  else if (press && !press.moved && typeof press.pinch !== "number" && event.type === "pointerup") {
     if (press.person) openCard(press.person);
-    else { closeCard(); touchThing(press.point); }
+    else { closeCard(); if (press.point && touchThing(press.point)) redraw = true; }
   }
   if (!pointers.size) press = null;
 };
 stage.addEventListener("pointerup", release);
 stage.addEventListener("pointercancel", release);
+stage.addEventListener("lostpointercapture", release);
 stage.addEventListener("pointerleave", () => { if (!press) hover = null; });
+addEventListener("blur", endPress);
 stage.addEventListener("wheel", (event) => {
   event.preventDefault();
   if (event.ctrlKey || event.metaKey || Math.abs(event.deltaY) >= 60) { const point = worldAt(event); wheelZoom(-Math.sign(event.deltaY), point); return; }
   cam.free = true;
-  cam.x += (event.deltaX * dpr) / scale;
-  cam.y += (event.deltaY * dpr) / scale;
-  keepInside();
+  setCam(cam.x + (event.deltaX * dpr) / scale, cam.y + (event.deltaY * dpr) / scale);
+  redraw = true;
 }, { passive: false });
 let lastWheel = 0;
 function wheelZoom(step, point) {
@@ -1394,39 +1636,63 @@ function spread() {
 }
 function drop() {
   const person = grabbed;
+  if (!person) return;
   grabbed = null;
+  if (reduced) {
+    person.held = false;
+    person.falling = false;
+    person.vy = 0;
+    if (person.goal.pose === "gone") removePerson(person);
+    else settle(person);
+    redraw = true;
+    return;
+  }
   const inside = person.x > 0 && person.x < buildingW();
   person.floor = inside ? clamp(Math.floor(-(person.y - 4) / FLOOR_H), 0, floorCount() - 1) : 0;
   Object.assign(person, { held: false, falling: true, vy: 0, settled: false });
+  redraw = true;
 }
 
+const withModifier = (event) => event.ctrlKey || event.metaKey || event.altKey;
 stage.addEventListener("keydown", (event) => {
+  if (withModifier(event)) return;
   const moves = { ArrowLeft: [-16, 0], ArrowRight: [16, 0], ArrowUp: [0, -16], ArrowDown: [0, 16] };
-  if (moves[event.key]) { cam.free = true; cam.x += moves[event.key][0]; cam.y += moves[event.key][1]; keepInside(); event.preventDefault(); }
+  const step = own(moves, event.key);
+  if (step) { cam.free = true; setCam(cam.x + step[0], cam.y + step[1]); redraw = true; event.preventDefault(); }
   if (event.key === "+" || event.key === "=") zoom(1);
   if (event.key === "-") zoom(-1);
   if (event.key === "0") layout(true);
 });
-addEventListener("keydown", (event) => { if (event.key === "Escape") { if (!$("card").hidden) closeCard(); else if (!$("list").hidden) togglePeople(false); } });
+addEventListener("keydown", (event) => { if (event.key === "Escape" && !withModifier(event)) { if (!$("card").hidden) closeCard(); else if (!$("list").hidden) togglePeople(false); } });
 
 function openCard(person) {
+  if (!person || people.get(person.key) !== person) return;
   selected = person;
   person.mood = "wave";
   person.moodLeft = 1.2;
   $("card").hidden = false;
   fillCard();
   placeCard();
+  redraw = true;
+}
+let cardOpener = null;
+function moveFocus(element) {
+  if (document.hasFocus()) element.focus({ preventScroll: true });
 }
 function closeCard() {
+  const hadFocus = $("card").contains(document.activeElement);
   selected = null;
   $("card").hidden = true;
+  redraw = true;
+  if (hadFocus) moveFocus(cardOpener && cardOpener.isConnected && !$("list").hidden ? cardOpener : stage);
+  cardOpener = null;
 }
 function fillCard() {
   const person = selected;
   if (!person) return;
   $("cardName").textContent = person.name;
   $("cardTitle").textContent = person.title || (person.what === "session" ? "Terminal session" : "Task");
-  const facts = [["Now", STATUS[person.status].text], ["Project", person.project], ["Account", person.account || "Default"], [person.until ? "Took" : "Since", elapsed(person)]];
+  const facts = [["Now", (own(STATUS, person.status) || STATUS.quit).text], ["Project", person.project], ["Account", person.account || "Default"], [person.until ? "Took" : "Since", elapsed(person)]];
   $("cardFacts").replaceChildren(...facts.flatMap(([label, value]) => {
     const dt = document.createElement("dt");
     const dd = document.createElement("dd");
@@ -1452,15 +1718,35 @@ function ask(what, id) {
   parent.postMessage(id ? { a2a: 1, type: "open", what, id } : { a2a: 1, type: "open", what }, "*");
 }
 
+function dropNews(item) {
+  clearTimeout(newsTimers.get(item));
+  newsTimers.delete(item);
+  item.remove();
+}
+const newsTimers = new Map();
+const NEWS_ROWS = 4;
+const URGENT = ["ask", "fail", "stuck"];
+let batch = null;
+function tellBatch() {
+  const isUrgent = ([, status]) => URGENT.includes(status);
+  const all = [...batch.filter(isUrgent), ...batch.filter((news) => !isUrgent(news))];
+  batch = null;
+  const rows = all.length > NEWS_ROWS ? all.slice(0, NEWS_ROWS - 1) : all;
+  for (const [text, status] of rows) tell(text, status);
+  if (rows.length < all.length) tell(`And ${all.length - rows.length} more changes`, "quit");
+}
 function tell(text, status) {
+  if (batch) { batch.push([text, status]); return; }
   const feed = $("feed");
   const item = document.createElement("li");
   item.textContent = text;
-  item.style.setProperty("--dot", STATUS[status].dot);
+  item.style.setProperty("--dot", (own(STATUS, status) || STATUS.quit).dot);
   feed.append(item);
-  while (feed.children.length > 4) feed.firstChild.remove();
-  setTimeout(() => item.classList.add("old"), 7000);
-  setTimeout(() => item.remove(), 7700);
+  while (feed.children.length > NEWS_ROWS) dropNews(feed.firstElementChild);
+  newsTimers.set(item, setTimeout(() => {
+    item.classList.add("old");
+    newsTimers.set(item, setTimeout(dropNews, 700, item));
+  }, 7000));
 }
 
 let hudKey = "";
@@ -1482,9 +1768,12 @@ function refresh() {
     }));
     hudKey = key;
   }
-  $("empty").hidden = !started || people.size > 0 || Boolean(demoData);
+  const nobody = started && people.size === 0 && !demoData;
+  if (!nobody && $("empty").contains(document.activeElement)) moveFocus($("demo"));
+  $("empty").hidden = !nobody;
   $("listTitle").textContent = list.length ? `${list.length} ${list.length === 1 ? "person" : "people"} in the office` : "Nobody is here";
   if (!$("list").hidden) fillList(list);
+  if (selected) fillCard();
   layoutRooms();
 }
 
@@ -1497,24 +1786,61 @@ function layoutRooms() {
 }
 
 function fillList(list) {
-  $("listItems").replaceChildren(...list.map((person) => {
-    const item = document.createElement("li");
-    const button = document.createElement("button");
-    const dot = document.createElement("i");
-    const name = document.createElement("span");
-    const state = document.createElement("span");
-    const more = document.createElement("small");
-    dot.style.setProperty("--dot", STATUS[person.status].dot);
-    name.textContent = person.name;
-    state.textContent = STATUS[person.status].text;
-    more.textContent = person.title ? `${person.project} · ${person.title}` : person.project;
-    button.append(dot, name, state, more);
-    button.addEventListener("click", () => { cam.free = false; cam.toY = clamp(person.y - 20, bounds().y - bounds().h / 2, bounds().y + bounds().h / 2); openCard(person); });
-    item.append(button);
-    return item;
-  }));
+  const ul = $("listItems");
+  const panel = $("list");
+  const active = document.activeElement;
+  const keepFocus = active && ul.contains(active) ? active : null;
+  const focusedAt = keepFocus ? [...ul.children].findIndex((item) => item.contains(keepFocus)) : -1;
+  const scrollTop = panel.scrollTop;
+  const keep = new Set(list.map((person) => person.key));
+  for (const [key, row] of listRows) {
+    if (!keep.has(key)) {
+      row.item.remove();
+      listRows.delete(key);
+    }
+  }
+  list.forEach((person, index) => {
+    let row = listRows.get(person.key);
+    if (!row) {
+      const item = document.createElement("li");
+      const button = document.createElement("button");
+      const dot = document.createElement("i");
+      const name = document.createElement("span");
+      const state = document.createElement("span");
+      const more = document.createElement("small");
+      const key = person.key;
+      button.append(dot, name, state, more);
+      button.addEventListener("click", () => {
+        const current = people.get(key);
+        if (!current) return;
+        cam.free = false;
+        if (Number.isFinite(current.y)) cam.toY = clamp(current.y - 20, bounds().y - bounds().h / 2, bounds().y + bounds().h / 2);
+        redraw = true;
+        openCard(current);
+        cardOpener = button;
+        moveFocus($("card"));
+      });
+      item.append(button);
+      row = { item, button, dot, name, state, more, dotColor: "" };
+      listRows.set(key, row);
+    }
+    const info = own(STATUS, person.status) || STATUS.quit;
+    const moreText = person.title ? `${person.project} · ${person.title}` : person.project;
+    if (row.dotColor !== info.dot) { row.dot.style.setProperty("--dot", info.dot); row.dotColor = info.dot; }
+    if (row.name.textContent !== person.name) row.name.textContent = person.name;
+    if (row.state.textContent !== info.text) row.state.textContent = info.text;
+    if (row.more.textContent !== moreText) row.more.textContent = moreText;
+    const at = ul.children[index];
+    if (at !== row.item) ul.insertBefore(row.item, at || null);
+  });
+  if (keepFocus && document.activeElement !== keepFocus) {
+    const next = ul.children[Math.min(focusedAt, ul.children.length - 1)];
+    moveFocus(ul.contains(keepFocus) ? keepFocus : next ? next.firstElementChild : $("people"));
+  }
+  panel.scrollTop = scrollTop;
 }
 function togglePeople(open) {
+  if (!open && $("list").contains(document.activeElement)) moveFocus($("people"));
   $("list").hidden = !open;
   $("people").setAttribute("aria-expanded", String(open));
   if (open) refresh();
@@ -1529,24 +1855,39 @@ function demoTask() {
 }
 function setDemo(on) {
   clearTimeout(demoTimer);
+  demoTimer = 0;
+  demoGen += 1;
+  const gen = demoGen;
   closeCard();
+  grabbed = null;
+  hover = null;
+  press = null;
+  pointers.clear();
+  stage.classList.remove("drag", "over");
   people.clear();
   rooms.length = 0;
   spots.clear();
   switches.clear();
   particles.length = 0;
-  Object.assign(lift, { y: 0, wait: 0, riders: [] });
+  for (const item of [...newsTimers.keys()]) dropNews(item);
+  firstSeenEnd.clear();
+  roomKey = "";
+  Object.assign(lift, { y: 0, wait: 0, riders: [], call: undefined });
   started = false;
   demoData = on ? { tasks: Array.from({ length: 5 }, demoTask), sessions: [{ id: "demo-s1", kind: "claude", title: "Summer menu", project: "coffee-shop", state: "working", createdAt: new Date(Date.now() - 900000).toISOString() }, { id: "demo-s2", kind: "codex", title: "Photo upload", project: "travel-app", state: "idle", createdAt: new Date(Date.now() - 500000).toISOString() }, { id: "demo-s3", kind: "agy", title: "Release notes", project: "blog", state: "idle", createdAt: new Date(Date.now() - 300000).toISOString() }], approvals: [] } : null;
   $("demo").setAttribute("aria-pressed", String(on));
   $("demo").textContent = on ? "Stop demo" : "Demo";
   apply(demoData || realData || {});
+  pruneSprites();
+  pruneRoomArts();
   layout(true);
-  if (on) demoTimer = setTimeout(demoStep, 2500);
+  if (on) demoTimer = setTimeout(() => demoStep(gen), 2500);
 }
 let demoTurn = 0;
-function demoStep() {
-  if (!demoData) return;
+function demoStep(gen = demoGen) {
+  clearTimeout(demoTimer);
+  demoTimer = 0;
+  if (!demoData || gen !== demoGen) return;
   const running = demoData.tasks.filter((task) => task.status === "running");
   const step = ["join", "ask", "finish", "approval", "join", "answer", "fail", "finish", "join", "calm"][demoTurn % 10];
   demoTurn += 1;
@@ -1560,7 +1901,7 @@ function demoStep() {
   if (step === "calm") { demoData.approvals = []; demoData.sessions[1].state = "idle"; }
   demoData.tasks = demoData.tasks.slice(0, 14);
   apply(demoData);
-  demoTimer = setTimeout(demoStep, random(3800, 5600));
+  demoTimer = setTimeout(() => demoStep(gen), random(3800, 5600));
 }
 
 $("in").addEventListener("click", () => zoom(1));
@@ -1571,19 +1912,35 @@ $("demo").addEventListener("click", () => setDemo(!demoData));
 $("emptyDemo").addEventListener("click", () => setDemo(true));
 $("cardClose").addEventListener("click", closeCard);
 $("cardOpen").addEventListener("click", () => { if (selected) ask(selected.what, selected.id); });
-$("cardWave").addEventListener("click", () => { const person = selected; if (!person) return; person.mood = "wave"; person.moodLeft = 1.6; person.say = pick(["Hi!", "Hello!", "Good to see you!", "All good here."]); person.sayUntil = clock + 1.8; emit(person, "heart", 2); });
+$("cardWave").addEventListener("click", () => { const person = selected; if (!person) return; person.mood = "wave"; person.moodLeft = 1.6; person.say = pick(["Hi!", "Hello!", "Good to see you!", "All good here."]); person.sayUntil = clock + 1.8; emit(person, "heart", 2); redraw = true; });
 
 addEventListener("message", (event) => {
   if (event.source !== parent || event.data?.a2a !== 1 || event.data.type !== "state") return;
-  document.documentElement.dataset.theme = event.data.theme === "light" ? "light" : "dark";
-  reduced = Boolean(event.data.reducedMotion);
-  realData = event.data.data || {};
-  if (!demoData) apply(realData);
+  try {
+    const { theme, reducedMotion, data } = event.data;
+    if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+    if (typeof reducedMotion === "boolean") {
+      if (reducedMotion && !reduced) particles.length = 0;
+      reduced = reducedMotion;
+      document.documentElement.toggleAttribute("data-still", reduced);
+    }
+    if (data && typeof data === "object" && !Array.isArray(data)) realData = data;
+    if (!demoData) apply(realData || {});
+  } catch (err) { report(err); }
 });
 
-new ResizeObserver(() => layout(false)).observe(stage);
+new ResizeObserver(() => {
+  try {
+    layout(false);
+    if (width && height) {
+      render();
+      redraw = false;
+    }
+  } catch (err) { report(err); }
+}).observe(stage);
 document.documentElement.dataset.theme = "dark";
 layout(true);
+if (width && height) { render(); redraw = false; }
 requestAnimationFrame(frame);
 parent.postMessage({ a2a: 1, type: "ready" }, "*");
 </script>

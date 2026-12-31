@@ -1,7 +1,7 @@
 {
   "id": "agent-office",
   "name": "Agent Office",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "summary": "See your agents as people in a small office. They type, ask for you, take breaks and leave when the work is done.",
   "author": "CHANDARA-code",
   "license": "MIT",

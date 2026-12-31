@@ -1126,6 +1126,46 @@ test('an update that cannot be put in place keeps the installed version', async 
   assert.deepStrictEqual(JSON.parse(result.stdout), { error: 'disk is full', versions: ['1.0.0'], page: true, files: [sampleManifest().id] });
 });
 
+test('after a power cut during an update or a removal the plugin is complete or gone, and nothing is left behind', async () => {
+  const home = makeTempDir('a2a-plugin-power-');
+  const source = path.join(home, 'source');
+  fs.mkdirSync(source);
+  fs.writeFileSync(path.join(source, 'plugin.json'), JSON.stringify(sampleManifest()));
+  fs.writeFileSync(path.join(source, 'index.html'), '<p>office</p>');
+  const code = `
+    const fs = require('fs');
+    const path = require('path');
+    const plugins = require('./src/plugins');
+    const { id } = plugins.addFolder(process.env.SOURCE);
+    const at = (name) => path.join(plugins.PLUGINS_DIR, name);
+    const names = () => plugins.list().map((item) => item.id);
+    const early = Date.now() - 120000;
+    const seen = {};
+    fs.renameSync(at(id), at('.' + id + '.old-' + early + '-aaaaaaaa'));
+    fs.mkdirSync(at('.' + id + '.tmp-' + early + '-aaaaaaaa'));
+    seen.updateCut = [names(), fs.readdirSync(plugins.PLUGINS_DIR), plugins.page(id).html.toString().includes('office')];
+    fs.cpSync(at(id), at('.' + id + '.old-' + early + '-bbbbbbbb'), { recursive: true });
+    seen.updateDone = [names(), fs.readdirSync(plugins.PLUGINS_DIR)];
+    fs.mkdirSync(at('.' + id + '.tmp-' + Date.now() + '-cccccccc'));
+    fs.mkdirSync(at('.my-own-folder'));
+    seen.running = [names(), fs.readdirSync(plugins.PLUGINS_DIR).length];
+    fs.rmdirSync(at('.my-own-folder'));
+    fs.readdirSync(plugins.PLUGINS_DIR).filter((name) => name.includes('.tmp-')).forEach((name) => fs.rmdirSync(at(name)));
+    fs.renameSync(at(id), at('.' + id + '.gone-' + early + '-dddddddd'));
+    seen.removeCut = [names(), fs.readdirSync(plugins.PLUGINS_DIR)];
+    plugins.addFolder(process.env.SOURCE);
+    fs.cpSync(at(id), at('.' + id + '.old-' + early + '-eeeeeeee'), { recursive: true });
+    fs.cpSync(at(id), at('.' + id + '-two.old-' + Date.now() + '-ffffffff'), { recursive: true });
+    plugins.remove(id);
+    seen.removedAfterCut = [names(), fs.readdirSync(plugins.PLUGINS_DIR).length];
+    console.log(JSON.stringify({ id, seen }));
+  `;
+  const result = await runPluginsSnippet(code, cleanEnv({ A2A_HOME: path.join(home, 'data'), HOME: home, SOURCE: source }));
+  assert.strictEqual(result.stderr, '');
+  const { id, seen } = JSON.parse(result.stdout);
+  assert.deepStrictEqual(seen, { updateCut: [[id], [id], true], updateDone: [[id], [id]], running: [[id], 3], removeCut: [[], []], removedAfterCut: [[], 1] });
+});
+
 test('the plugin API answers wrong methods and wrong ids clearly, and the command line shows help and updates', async () => {
   const htmlBuf = Buffer.from('<p>small</p>');
   const id = sampleManifest().id;

@@ -427,7 +427,7 @@ describe("PluginsView", () => {
 
   it("moves the card with a view transition where the browser has one", async () => {
     const user = userEvent.setup();
-    const transition = vi.fn((run: () => void) => { run(); return {}; });
+    const transition = vi.fn((run: () => void) => { run(); return { ready: Promise.resolve(), finished: Promise.resolve(), skipTransition: () => {} }; });
     Object.defineProperty(document, "startViewTransition", { configurable: true, value: transition });
     mockMarket([], [makeMarketPlugin()]);
     vi.spyOn(api, "installPlugin").mockResolvedValue(makePlugin());
@@ -435,5 +435,52 @@ describe("PluginsView", () => {
     await user.click(await screen.findByRole("button", { name: /Install/ }));
     expect(await screen.findByRole("heading", { name: "Installed" })).toBeInTheDocument();
     expect(transition).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives a click during the page animation to the button below it, once, and only while it runs", async () => {
+    const user = userEvent.setup();
+    let end = () => {};
+    const finished = new Promise<void>((resolve) => { end = resolve; });
+    const skipTransition = vi.fn(() => end());
+    Object.defineProperty(document, "startViewTransition", { configurable: true, value: (run: () => void) => { run(); return { ready: Promise.reject(new Error("skipped")), finished, skipTransition }; } });
+    mockMarket([], [makeMarketPlugin()]);
+    vi.spyOn(api, "installPlugin").mockResolvedValue(makePlugin());
+    const { onOpenPlugin } = renderPluginsView();
+    await user.click(await screen.findByRole("button", { name: /Install/ }));
+    await screen.findByRole("heading", { name: "Installed" });
+    const open = screen.getByRole("button", { name: /Open/ });
+    const below = vi.fn(() => open);
+    Object.defineProperty(document, "elementFromPoint", { configurable: true, value: below });
+    const pressPage = () => { for (const kind of ["pointerdown", "click"]) fireEvent(document.documentElement, new MouseEvent(kind, { bubbles: true, button: 0, clientX: 5, clientY: 6 })); };
+    pressPage();
+    await waitFor(() => expect(onOpenPlugin).toHaveBeenCalledTimes(1));
+    expect(skipTransition).toHaveBeenCalledTimes(1);
+    expect(below).toHaveBeenCalledWith(5, 6);
+    pressPage();
+    await Promise.resolve();
+    expect(onOpenPlugin).toHaveBeenCalledTimes(1);
+    Reflect.deleteProperty(document, "elementFromPoint");
+  });
+
+  it("never passes a click during the page animation on to Remove or Install", async () => {
+    const user = userEvent.setup();
+    let end = () => {};
+    const finished = new Promise<void>((resolve) => { end = resolve; });
+    Object.defineProperty(document, "startViewTransition", { configurable: true, value: (run: () => void) => { run(); return { ready: Promise.resolve(), finished, skipTransition: () => end() }; } });
+    mockMarket([], [makeMarketPlugin(), makeMarketPlugin({ id: "other-page", name: "Other Page" })]);
+    const install = vi.spyOn(api, "installPlugin").mockResolvedValue(makePlugin());
+    const { onOpenPlugin } = renderPluginsView();
+    await user.click((await screen.findAllByRole("button", { name: /Install/ }))[0]);
+    await screen.findByRole("heading", { name: "Installed" });
+    for (const name of [/Remove/, /Install/]) {
+      const below = vi.fn(() => screen.getByRole("button", { name }));
+      Object.defineProperty(document, "elementFromPoint", { configurable: true, value: below });
+      for (const kind of ["pointerdown", "click"]) fireEvent(document.documentElement, new MouseEvent(kind, { bubbles: true, button: 0 }));
+      await act(async () => { await finished; });
+    }
+    expect(screen.queryByText("Remove Agent Office?")).not.toBeInTheDocument();
+    expect(install).toHaveBeenCalledTimes(1);
+    expect(onOpenPlugin).not.toHaveBeenCalled();
+    Reflect.deleteProperty(document, "elementFromPoint");
   });
 });
