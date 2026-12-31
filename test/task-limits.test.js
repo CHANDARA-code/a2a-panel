@@ -129,24 +129,40 @@ test('shared sampler runs only while at least one task is watched and stops afte
 });
 
 test('a priority that gets lost while the program is still starting is set again, and never after the task ended', async () => {
-  const real = os.setPriority;
-  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 20000)'], { stdio: 'ignore' });
-  cleanupPids.push(child.pid);
-  const lowered = () => os.getPriority(child.pid) >= (isWindows ? os.constants.priority.PRIORITY_BELOW_NORMAL : 10);
-  let lost = 0;
+  const real = { get: os.getPriority, set: os.setPriority };
+  let current = 0;
+  let tries = 0;
+  os.getPriority = () => current;
+  os.setPriority = (pid, priority) => {
+    assert.strictEqual(pid, 424242);
+    if (++tries > 1) current = priority;
+  };
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   try {
-    os.setPriority = () => lost++;
-    resourceGuard.watch({ pid: child.pid, lowPriority: true })();
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    assert.strictEqual(lost, 1);
-    const release = resourceGuard.watch({ pid: child.pid, lowPriority: true });
-    assert.deepStrictEqual([lost, lowered()], [2, false]);
-    os.setPriority = real;
-    for (let i = 0; i < 100 && !lowered(); i++) await new Promise((resolve) => setTimeout(resolve, 50));
-    assert.ok(lowered());
+    resourceGuard.watch({ pid: 424242, lowPriority: true })();
+    await wait(400);
+    assert.deepStrictEqual([tries, current], [1, 0]);
+    tries = 0;
+    const release = resourceGuard.watch({ pid: 424242, lowPriority: true });
+    assert.deepStrictEqual([tries, current], [1, 0]);
+    for (let i = 0; i < 100 && !current; i++) await wait(50);
+    assert.strictEqual(current, isWindows ? os.constants.priority.PRIORITY_BELOW_NORMAL : 10);
+    await wait(400);
+    assert.strictEqual(tries, 2);
     release();
   } finally {
-    os.setPriority = real;
+    os.getPriority = real.get;
+    os.setPriority = real.set;
+  }
+});
+
+test('the lower priority arrives at another program', () => {
+  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 20000)'], { stdio: 'ignore' });
+  cleanupPids.push(child.pid);
+  try {
+    resourceGuard.watch({ pid: child.pid, lowPriority: true })();
+    assert.ok(os.getPriority(child.pid) >= (isWindows ? os.constants.priority.PRIORITY_BELOW_NORMAL : 10));
+  } finally {
     child.kill('SIGKILL');
   }
 });
