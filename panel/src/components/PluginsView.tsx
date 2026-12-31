@@ -32,8 +32,15 @@ function prefersReducedMotion(): boolean {
   return Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
 }
 
+const PRESSES = ["pointerdown", "pointerup", "pointercancel"] as const;
+let pressed = false;
+
+function notePress({ type }: Event): void {
+  pressed = type === "pointerdown";
+}
+
 function runViewTransition(update: () => void): void {
-  if (typeof document.startViewTransition === "function" && !prefersReducedMotion()) {
+  if (typeof document.startViewTransition === "function" && !pressed && !prefersReducedMotion()) {
     keepClicks(document.startViewTransition(() => {
       flushSync(update);
     }));
@@ -42,16 +49,19 @@ function runViewTransition(update: () => void): void {
   update();
 }
 
+function clickThroughOf(element: EventTarget | null): HTMLElement | null {
+  return element instanceof Element ? element.closest<HTMLElement>("[data-click-through]") : null;
+}
+
 function keepClicks(animation: ViewTransition): void {
-  const page = document.documentElement;
   const clickBelow = (event: MouseEvent) => {
-    if (event.target !== page) return;
+    if (clickThroughOf(event.target)) return;
     void animation.finished.then(() => {
-      document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-click-through]")?.click();
+      clickThroughOf(document.elementFromPoint(event.clientX, event.clientY))?.click();
     });
   };
   const endAnimation = (event: Event) => {
-    if (event.target !== page) return;
+    if (clickThroughOf(event.target)) return;
     animation.skipTransition();
     window.addEventListener("click", clickBelow, { capture: true, once: true });
   };
@@ -127,6 +137,14 @@ export function PluginsView({ isMobile, onOpenPlugin }: PluginsViewProps) {
         window.clearTimeout(id);
       }
       timersRef.current.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    for (const name of PRESSES) window.addEventListener(name, notePress, { capture: true });
+    return () => {
+      for (const name of PRESSES) window.removeEventListener(name, notePress, { capture: true });
+      pressed = false;
     };
   }, []);
 

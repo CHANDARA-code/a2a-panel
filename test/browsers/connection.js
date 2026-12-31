@@ -1,5 +1,6 @@
 const { spawn } = require('node:child_process');
 const { endProgram } = require('./shared');
+const { connect } = require('./socket');
 
 const STARTS_WITHIN_MS = 30000;
 
@@ -21,14 +22,6 @@ async function startBrowser({ file, args, env, addressIn, path = '', onEvent }) 
       resolve(found[1]);
     });
   });
-  const socket = new WebSocket(address + path);
-  await new Promise((resolve, reject) => {
-    socket.onopen = resolve;
-    socket.onerror = () => {
-      proc.kill('SIGKILL');
-      reject(new Error(`no connection to the browser: ${output.slice(-400)}`));
-    };
-  });
 
   const answers = new Map();
   let next = 0;
@@ -43,15 +36,20 @@ async function startBrowser({ file, args, env, addressIn, path = '', onEvent }) 
     giveUp(`the browser ended (${signal || code})`);
     if (!closing) console.error(lost.message);
   });
-  socket.onclose = () => setTimeout(giveUp, 1000, 'the connection to the browser was lost').unref();
-  socket.onmessage = ({ data }) => {
-    const message = JSON.parse(data);
-    if (!message.id) return void onEvent(message);
-    const { resolve, reject } = answers.get(message.id);
-    answers.delete(message.id);
-    if (message.error) reject(new Error(message.error.message || `${message.error}: ${message.message}`));
-    else resolve(message.result);
-  };
+  const socket = await connect(address + path, {
+    onClose: (reason) => setTimeout(giveUp, 1000, `the connection to the browser was lost (${reason})`).unref(),
+    onText: (text) => {
+      const message = JSON.parse(text);
+      if (!message.id) return void onEvent(message);
+      const { resolve, reject } = answers.get(message.id);
+      answers.delete(message.id);
+      if (message.error) reject(new Error(message.error.message || `${message.error}: ${message.message}`));
+      else resolve(message.result);
+    }
+  }).catch((err) => {
+    proc.kill('SIGKILL');
+    throw new Error(`no connection to the browser (${err.message}): ${output.slice(-400)}`);
+  });
 
   return {
     call: (method, params = {}, sessionId) => new Promise((resolve, reject) => {

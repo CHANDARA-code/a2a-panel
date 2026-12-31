@@ -1358,12 +1358,11 @@ function callTool(toolName, args, ctx) {
     }
 
     if (toolName === 'a2a_request_approval') {
-      const signals = [ctx.signal, ctx.closeSignal];
       const stopped = () => ctx.isCancelled() || ctx.isClosed();
       const minutes = args.timeout_minutes;
       if (minutes !== undefined && (minutes < 1 || minutes > 60)) return errorResult('timeout_minutes must be 1 to 60');
       return (async () => {
-        const { approval } = await serverRequest('/api/approvals', { title: args.title, details: args.details, risk: args.risk, minutes, from: 'An agent' }, 30000, signals);
+        const { approval } = await serverRequest('/api/approvals', { title: args.title, details: args.details, risk: args.risk, minutes, from: 'An agent' }, 30000);
         const decided = await waitForApproval(approval, ctx);
         if (!decided) return null;
         return textResult(approvalAnswer(decided));
@@ -1374,7 +1373,7 @@ function callTool(toolName, args, ctx) {
       const signals = [ctx.signal, ctx.closeSignal];
       const stopped = () => ctx.isCancelled() || ctx.isClosed();
       return configTools.run(toolName, args, {
-        serverRequest: (pathname, body, timeoutMs, method) => serverRequest(pathname, body, timeoutMs, signals, method),
+        serverRequest: (pathname, body, timeoutMs, method) => serverRequest(pathname, body, timeoutMs, method === 'GET' ? signals : [], method),
         waitForApproval: (approval) => waitForApproval(approval, ctx)
       })
         .then((outcome) => {

@@ -4,6 +4,12 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Fixed
+
+- An agent that stops waiting in the moment its question is created no longer leaves an open question on your phone and in the panel. Before, you could still approve it, although nobody waited for the answer.
+- Plugins follow "less motion" also when you switch it on in the moment a plugin opens.
+- **Open** works right after you install a plugin. Before, a click during the short animation could be lost: a slow press in Chrome, sometimes any click in Firefox.
+
 ## [0.7.0-rc.4] - 2026-12-31
 
 ### Added

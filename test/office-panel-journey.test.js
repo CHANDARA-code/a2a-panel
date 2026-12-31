@@ -314,6 +314,18 @@ test('the market fails during the installation: the user reads why, and Install 
   assert.deepStrictEqual(page.errors, []);
 });
 
+test('a slow press on Open right after the installation still opens the plugin', options, async () => {
+  await panel('DELETE', '/api/plugins/agent-office');
+  page = await browser.openPage(`${base}/dashboard/#plugins`, { width: 1280, height: 860, phone: false, privateWindow: false });
+  await page.tap('Install');
+  const at = await page.place('Open');
+  await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, button: 'left', clickCount: 1 });
+  await sleep(450);
+  await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at, button: 'left', clickCount: 1 });
+  await page.until('the page of the plugin', `location.hash === '#plugins/agent-office'`, 5000);
+  await ready();
+});
+
 test('a message at the top blocks no button in the header', options, async () => {
   page = await browser.openPage(`${base}/dashboard/#settings`, { width: 1280, height: 860, phone: false });
   await page.tap('Copy setup text');
@@ -325,6 +337,20 @@ test('a message at the top blocks no button in the header', options, async () =>
   await page.tapAt(at);
   await page.until('the other theme', `${button}.getAttribute('aria-label') !== ${JSON.stringify(before)}`, 1000);
   assert.strictEqual(await page.run(`!!document.querySelector('.ant-message-notice')`), true);
+});
+
+test('a browser test may ask thousands of questions and get very long answers', options, async () => {
+  const asked = await browser.openPage('about:blank');
+  try {
+    const answers = await Promise.all(Array.from({ length: 4200 }, (_, index) => asked.run(`${index} + 1`)));
+    assert.deepStrictEqual(answers, Array.from({ length: 4200 }, (_, index) => index + 1));
+    for (const size of [100, 30000, 400000]) {
+      const long = 'é'.repeat(size);
+      assert.ok(await asked.run(`${JSON.stringify(long)} + '!'`) === `${long}!`, `${size} letters`);
+    }
+  } finally {
+    await asked.close();
+  }
 });
 
 test('the browser tests end at once even when the browser leaves another program behind', { ...options, skip: missing || cannot('be started by a script') || (process.platform === 'win32' && 'needs a shell script') }, async () => {

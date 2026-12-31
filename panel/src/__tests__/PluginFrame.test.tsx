@@ -136,6 +136,7 @@ function renderFrame(overrides: Partial<Parameters<typeof PluginFrame>[0]> = {})
 describe("PluginFrame", () => {
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllGlobals();
     if ("userActivation" in navigator) {
       delete (navigator as unknown as Record<string, unknown>).userActivation;
     }
@@ -186,6 +187,32 @@ describe("PluginFrame", () => {
       "*",
     );
     expect(iframe.classList.contains("plugin-iframe-ready")).toBe(true);
+  });
+
+  it("notices less motion that was switched on while the page was being drawn, and every later change", () => {
+    let less = false;
+    let changed = () => {};
+    const usual = window.matchMedia;
+    vi.stubGlobal("matchMedia", (query: string) => {
+      const answer = usual(query);
+      if (query !== "(prefers-reduced-motion: reduce)") return answer;
+      const addEventListener = (_name: string, listener: () => void) => {
+        less = true;
+        changed = listener;
+      };
+      return Object.defineProperty({ ...answer, addEventListener }, "matches", { get: () => less });
+    });
+    vi.useFakeTimers();
+    renderFrame();
+    const { fakeWin, postMessage } = attachFakeContentWindow(screen.getByTitle("Hello Agents") as HTMLIFrameElement);
+    dispatchPluginMessage(fakeWin, { a2a: 1, type: "ready" });
+    expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ reducedMotion: true }), "*");
+    less = false;
+    act(() => {
+      changed();
+      vi.advanceTimersByTime(300);
+    });
+    expect(postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ reducedMotion: false }), "*");
   });
 
   it("throttles state updates to at most once per 250 ms, always sends the newest, and skips duplicates", () => {

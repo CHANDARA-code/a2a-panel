@@ -79,6 +79,7 @@ export function PluginFrame({
     if (!mq) return;
     const onChange = () => setReducedMotion(mq.matches);
     mq.addEventListener?.("change", onChange);
+    onChange();
     return () => mq.removeEventListener?.("change", onChange);
   }, []);
 

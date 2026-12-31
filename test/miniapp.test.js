@@ -594,6 +594,46 @@ test('the approval tool: approved, rejected, no answer, and withdrawn when the a
   }
 });
 
+test('an agent that stops while its question is still being created leaves no open question behind', async () => {
+  const id = 'ap_0123456789abcdef';
+  const tools = [
+    { name: 'a2a_request_approval', args: { title: 'Publish version 9?' }, created: '/api/approvals' },
+    { name: 'a2a_config_change', args: { changes: [{ action: 'settings.set', values: { A2A_MAX_CONCURRENT: 4 } }] }, created: '/api/config/changes' }
+  ];
+  const stops = {
+    cancelled: (mcp) => mcp.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 1 } })}\n`),
+    closed: (mcp) => mcp.stdin.end()
+  };
+  for (const { name, args, created } of tools) {
+    for (const [how, stop] of Object.entries(stops)) {
+      const calls = [];
+      let mcp;
+      const panel = http.createServer((req, res) => {
+        calls.push(req.url);
+        const reply = () => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ status: 'pending', approval: { id, state: 'pending' } }));
+        if (req.url !== created) return void reply();
+        stop(mcp);
+        setTimeout(reply, 300);
+      });
+      await new Promise((resolve) => panel.listen(0, '127.0.0.1', resolve));
+      mcp = spawn(process.execPath, [path.join(ROOT, 'mcp-server.js')], { env: { ...main.env, A2A_PORT: String(panel.address().port) }, stdio: ['pipe', 'pipe', 'ignore'] });
+      let output = '';
+      mcp.stdout.on('data', (chunk) => (output += chunk));
+      try {
+        mcp.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })}\n`);
+        await waitFor(() => calls.includes(`/api/approvals/${id}/withdraw`), `${name}, ${how}: the withdrawal`);
+        assert.deepStrictEqual(calls, [created, `/api/approvals/${id}/withdraw`]);
+        if (how === 'closed') await waitFor(() => mcp.exitCode !== null, `${name}: the end of the tool server`);
+        assert.strictEqual(output, '');
+      } finally {
+        mcp.kill();
+        panel.closeAllConnections();
+        panel.close();
+      }
+    }
+  }
+});
+
 test('a team from the phone: the leader plans, the plan is a card of its own, a run can be stopped', async () => {
   const plan = {
     summary: 'One step',
