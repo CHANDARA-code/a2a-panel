@@ -4,6 +4,8 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.7.0-rc.3] - 2026-12-31
+
 ### Added
 
 - **Plugin market**: a new Plugins page in the panel. A plugin adds its own page, is one HTML file, and is downloaded only when you install it, so the panel stays small. Install, update and remove with one click or with `a2a-panel plugin`. Anyone can write one and add it to the market. See [docs/plugins.md](https://github.com/CHANDARA-code/a2a-panel/blob/main/docs/plugins.md).
@@ -14,6 +16,7 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 ### Fixed
 
 - **Move here** ends only Claude Code in the other window. Before, another program could be taken for Claude Code when "claude" was only part of a folder name in its command.
+- Stopping a task, or cancelling a sign-in on Windows, only stops programs that belong to it. Computers reuse process numbers. Before, an older, unrelated program on Windows could be stopped too, and the harder second stop after a cancel could reach a new agent that got the same number.
 
 ## [0.7.0-rc.2] - 2026-12-30
 
@@ -304,7 +307,8 @@ First release on npm.
 - Task logs show each tool call with its argument, failed tool steps, and actions `agy` denied.
 - `GET /tasks/:id` and JSON-RPC `tasks/get` return usage, verification, conversation id and changes for async tasks.
 
-[Unreleased]: https://github.com/CHANDARA-code/a2a-panel/compare/v0.7.0-rc.2...HEAD
+[Unreleased]: https://github.com/CHANDARA-code/a2a-panel/compare/v0.7.0-rc.3...HEAD
+[0.7.0-rc.3]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.7.0-rc.3
 [0.7.0-rc.2]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.7.0-rc.2
 [0.7.0-rc.1]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.7.0-rc.1
 [0.6.0]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.6.0
