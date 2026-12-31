@@ -3,7 +3,7 @@ const fs = require('fs');
 const os = require('os');
 const { resolvePreferences } = require('./presets');
 const { MODEL_PATTERN, PROVIDERS, resolveBin, buildCommand, createParser, authFailurePattern, signInPromptPattern } = require('./providers');
-const { resolveAccount, accountEnv, markSignedOut, signInAdvice } = require('./accounts');
+const { resolveAccount, accountEnv, withoutConnectionKeys, markSignedOut, signInAdvice } = require('./accounts');
 const { claudeTools } = require('./api-services');
 const { snapshotWorkspace, describeChanges } = require('./workspace-changes');
 const {
@@ -294,7 +294,7 @@ function runVerification(command, cwd, logStream, taskId) {
     let memoryReason = null;
     let settled = false;
     const vCmd = verificationShellCommand(command);
-    const child = spawnCommand(vCmd.bin, vCmd.args, { cwd, env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'], detached: !isWindows, ...vCmd.options });
+    const child = spawnCommand(vCmd.bin, vCmd.args, { cwd, env: withoutConnectionKeys(), stdio: ['ignore', 'pipe', 'pipe'], detached: !isWindows, ...vCmd.options });
     const trackFiles = taskId && child.pid ? [`${taskId}.pid`, `${taskId}.start`, `${taskId}.verify`].map((file) => path.join(LOGS_DIR, file)) : [];
     if (trackFiles.length) {
       try {

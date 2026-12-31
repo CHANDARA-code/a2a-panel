@@ -714,6 +714,12 @@ test('the bridge runs the verification command itself and a pass keeps the task 
   assert.ok(result.log.indexOf('VERIFICATION PASSED') < result.log.indexOf('TASK FINISHED'));
 });
 
+test('the verification command does not get the keys of the mini app connection', () => {
+  const { result } = runInProcess('stream', { A2A_RELAY_KEY: 'k'.repeat(40), A2A_TUNNEL_TOKEN: 't'.repeat(60) }, { verification_command: 'node -e "console.log([process.env.A2A_RELAY_KEY, process.env.A2A_TUNNEL_TOKEN].join()); process.exit(3)"' });
+  assert.strictEqual(result.verification.exitCode, 3);
+  assert.ok(!/k{40}|t{60}/.test(result.verification.outputTail));
+});
+
 test('a failing verification command marks an otherwise successful task failed and keeps the output', () => {
   const { result } = runInProcess('stream', {}, { verification_command: 'node -e "console.log(\'boom-output\'); process.exit(3)"' });
   assert.strictEqual(result.status, 'failed');
