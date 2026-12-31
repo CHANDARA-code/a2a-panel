@@ -836,7 +836,7 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
                                 {accountEmail(acc)}
                               </Typography.Text>
                             )}
-                            <Typography.Text code copyable style={{ fontSize: 12, maxWidth: "100%" }} ellipsis>
+                            <Typography.Text code copyable style={{ fontSize: 12, overflowWrap: "anywhere" }}>
                               {acc.id}
                             </Typography.Text>
                           </div>
