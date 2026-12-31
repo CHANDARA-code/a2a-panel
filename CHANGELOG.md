@@ -4,6 +4,8 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.7.0-rc.4] - 2026-12-31
+
 ### Added
 
 - **Your own server for the mini app**: use the Telegram mini app without Cloudflare. A small server of yours with Docker passes everything between your phone and your computer. The panel creates the key and shows the commands to copy. See [docs/own-server.md](https://github.com/CHANDARA-code/a2a-panel/blob/main/docs/own-server.md).
@@ -324,7 +326,8 @@ First release on npm.
 - Task logs show each tool call with its argument, failed tool steps, and actions `agy` denied.
 - `GET /tasks/:id` and JSON-RPC `tasks/get` return usage, verification, conversation id and changes for async tasks.
 
-[Unreleased]: https://github.com/CHANDARA-code/a2a-panel/compare/v0.7.0-rc.3...HEAD
+[Unreleased]: https://github.com/CHANDARA-code/a2a-panel/compare/v0.7.0-rc.4...HEAD
+[0.7.0-rc.4]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.7.0-rc.4
 [0.7.0-rc.3]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.7.0-rc.3
 [0.7.0-rc.2]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.7.0-rc.2
 [0.7.0-rc.1]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.7.0-rc.1

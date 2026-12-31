@@ -1,7 +1,7 @@
 cask "a2a-panel" do
   arch arm: "aarch64", intel: "x64"
 
-  version "0.7.0-rc.3"
+  version "0.7.0-rc.4"
   sha256 arm:   "REPLACE_WITH_ARM64_DMG_SHA256",
          intel: "REPLACE_WITH_X64_DMG_SHA256"
 
