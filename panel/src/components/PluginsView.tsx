@@ -33,14 +33,31 @@ function prefersReducedMotion(): boolean {
 }
 
 function runViewTransition(update: () => void): void {
-  const doc = document as Document & { startViewTransition?: (cb: () => void) => unknown };
-  if (typeof doc.startViewTransition === "function" && !prefersReducedMotion()) {
-    doc.startViewTransition(() => {
+  if (typeof document.startViewTransition === "function" && !prefersReducedMotion()) {
+    keepClicks(document.startViewTransition(() => {
       flushSync(update);
-    });
+    }));
     return;
   }
   update();
+}
+
+function keepClicks(animation: ViewTransition): void {
+  const page = document.documentElement;
+  const clickBelow = (event: MouseEvent) => {
+    if (event.target !== page) return;
+    void animation.finished.then(() => {
+      document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-click-through]")?.click();
+    });
+  };
+  const endAnimation = (event: Event) => {
+    if (event.target !== page) return;
+    animation.skipTransition();
+    window.addEventListener("click", clickBelow, { capture: true, once: true });
+  };
+  window.addEventListener("pointerdown", endAnimation, { capture: true, once: true });
+  animation.ready.catch(() => {});
+  void animation.finished.finally(() => window.removeEventListener("pointerdown", endAnimation, { capture: true }));
 }
 
 function safeAccent(accent: string | null, fallback: string): string {
@@ -100,6 +117,7 @@ export function PluginsView({ isMobile, onOpenPlugin }: PluginsViewProps) {
 
   const timersRef = useRef<Set<number>>(new Set());
   const mountedRef = useRef(true);
+  const busyIdsRef = useRef(new Set<string>());
 
   useEffect(() => {
     mountedRef.current = true;
@@ -213,7 +231,8 @@ export function PluginsView({ isMobile, onOpenPlugin }: PluginsViewProps) {
   }, [scheduleTimer]);
 
   const handleInstall = async (plugin: MarketPlugin) => {
-    if (installPhases[plugin.id]) return;
+    if (installPhases[plugin.id] || busyIdsRef.current.has(plugin.id)) return;
+    busyIdsRef.current.add(plugin.id);
     setInstallPhases((prev) => ({ ...prev, [plugin.id]: "installing" }));
     try {
       const result = await api.installPlugin(plugin.id);
@@ -244,11 +263,14 @@ export function PluginsView({ isMobile, onOpenPlugin }: PluginsViewProps) {
         return next;
       });
       message.error(err instanceof Error ? err.message : `Could not install ${plugin.name}`);
+    } finally {
+      busyIdsRef.current.delete(plugin.id);
     }
   };
 
   const handleUpdate = async (plugin: Plugin) => {
-    if (updatingIds.has(plugin.id)) return;
+    if (busyIdsRef.current.has(plugin.id)) return;
+    busyIdsRef.current.add(plugin.id);
     setUpdatingIds((prev) => new Set(prev).add(plugin.id));
     try {
       const updated = await api.installPlugin(plugin.id);
@@ -274,6 +296,7 @@ export function PluginsView({ isMobile, onOpenPlugin }: PluginsViewProps) {
       if (!mountedRef.current) return;
       message.error(err instanceof Error ? err.message : `Could not update ${plugin.name}`);
     } finally {
+      busyIdsRef.current.delete(plugin.id);
       if (mountedRef.current) {
         setUpdatingIds((prev) => {
           const next = new Set(prev);
@@ -285,7 +308,8 @@ export function PluginsView({ isMobile, onOpenPlugin }: PluginsViewProps) {
   };
 
   const handleRemove = async (plugin: Plugin) => {
-    if (removingIds.has(plugin.id)) return;
+    if (busyIdsRef.current.has(plugin.id)) return;
+    busyIdsRef.current.add(plugin.id);
     setRemovingIds((prev) => new Set(prev).add(plugin.id));
     try {
       await api.removePlugin(plugin.id);
@@ -310,6 +334,7 @@ export function PluginsView({ isMobile, onOpenPlugin }: PluginsViewProps) {
       if (!mountedRef.current) return;
       message.error(err instanceof Error ? err.message : `Could not remove ${plugin.name}`);
     } finally {
+      busyIdsRef.current.delete(plugin.id);
       if (mountedRef.current) {
         setRemovingIds((prev) => {
           const next = new Set(prev);
@@ -435,6 +460,7 @@ export function PluginsView({ isMobile, onOpenPlugin }: PluginsViewProps) {
                   size="small"
                   icon={<FolderOpenOutlined />}
                   className={springOpen ? "plugin-action-btn plugin-open-spring" : "plugin-action-btn"}
+                  data-click-through
                   onClick={() => runViewTransition(() => onOpenPlugin(plugin))}
                 >
                   Open

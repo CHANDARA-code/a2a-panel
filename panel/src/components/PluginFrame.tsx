@@ -192,7 +192,7 @@ export function PluginFrame({
       window.clearTimeout(timer);
       clearThrottleTimer();
     };
-  }, [activePlugin?.id, reloadKey, clearThrottleTimer]);
+  }, [activePlugin?.id, activePlugin?.sha256, reloadKey, clearThrottleTimer]);
 
   const stopPlugin = useCallback(() => {
     readyRef.current = false;
@@ -356,7 +356,7 @@ export function PluginFrame({
         <div className="plugin-frame-stage" style={stageStyle}>
           {!stopped && (
             <iframe
-              key={`${activePlugin.id}:${reloadKey}`}
+              key={`${activePlugin.id}:${activePlugin.sha256}:${reloadKey}`}
               ref={iframeRef}
               src={`/dashboard/plugins/${encodeURIComponent(activePlugin.id)}/`}
               sandbox="allow-scripts"
