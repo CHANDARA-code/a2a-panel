@@ -274,10 +274,13 @@ function watchAll(targets, onChange) {
 
 const windowsOf = (id) => places().filter(({ tool }) => tool === 'claude').flatMap(({ folder }) => windowRows(folder)).filter((row) => row.sessionId === id);
 
+const CLAUDE_CODE = /(^|[\\/\s"])claude(\.exe|\.cmd)?(?=[\s"]|$)|[\\/](@anthropic-ai[\\/]claude-code|claude[\\/]versions)[\\/]/i;
+const isClaudeCode = (command) => CLAUDE_CODE.test(command);
+
 function isItsProgram({ pid, startedAt }) {
   const row = processRow(pid);
   const started = Date.parse(row?.start);
-  return Boolean(row && /claude/i.test(row.command) && !(started > startedAt + START_TOLERANCE_MS));
+  return Boolean(row && isClaudeCode(row.command) && !(started > startedAt + START_TOLERANCE_MS));
 }
 
 async function endWindows(id) {
