@@ -437,7 +437,10 @@ describe("PluginsView", () => {
     expect(transition).toHaveBeenCalledTimes(1);
   });
 
-  it("gives a click during the page animation to the button below it, once, and only while it runs", async () => {
+  it.each([
+    ["the page", () => document.documentElement],
+    ["what is behind the moving card, as in Firefox", () => document.querySelector(".plugin-grid") as HTMLElement],
+  ])("gives a click during the page animation to the button below it, once, and only while it runs, when it lands on %s", async (_where, landsOn) => {
     const user = userEvent.setup();
     let end = () => {};
     const finished = new Promise<void>((resolve) => { end = resolve; });
@@ -451,7 +454,7 @@ describe("PluginsView", () => {
     const open = screen.getByRole("button", { name: /Open/ });
     const below = vi.fn(() => open);
     Object.defineProperty(document, "elementFromPoint", { configurable: true, value: below });
-    const pressPage = () => { for (const kind of ["pointerdown", "click"]) fireEvent(document.documentElement, new MouseEvent(kind, { bubbles: true, button: 0, clientX: 5, clientY: 6 })); };
+    const pressPage = () => { for (const kind of ["pointerdown", "pointerup", "click"]) fireEvent(landsOn(), new MouseEvent(kind, { bubbles: true, button: 0, clientX: 5, clientY: 6 })); };
     pressPage();
     await waitFor(() => expect(onOpenPlugin).toHaveBeenCalledTimes(1));
     expect(skipTransition).toHaveBeenCalledTimes(1);
@@ -460,6 +463,23 @@ describe("PluginsView", () => {
     await Promise.resolve();
     expect(onOpenPlugin).toHaveBeenCalledTimes(1);
     Reflect.deleteProperty(document, "elementFromPoint");
+  });
+
+  it("starts no page animation while a button is held down, because the browser would lose that click", async () => {
+    const user = userEvent.setup();
+    const transition = vi.fn((run: () => void) => { run(); return { ready: Promise.resolve(), finished: Promise.resolve(), skipTransition: () => {} }; });
+    Object.defineProperty(document, "startViewTransition", { configurable: true, value: transition });
+    mockMarket([], [makeMarketPlugin(), makeMarketPlugin({ id: "other-page", name: "Other Page" })]);
+    vi.spyOn(api, "installPlugin").mockImplementation(async (id) => makePlugin({ id, name: id }));
+    const { onOpenPlugin } = renderPluginsView();
+    await user.click((await screen.findAllByRole("button", { name: /Install/ }))[0]);
+    fireEvent.pointerDown(document.body);
+    const open = await screen.findByRole("button", { name: /Open/ });
+    expect(transition).not.toHaveBeenCalled();
+    fireEvent.pointerUp(document.body);
+    fireEvent.click(open);
+    expect(transition).toHaveBeenCalledTimes(1);
+    expect(onOpenPlugin).toHaveBeenCalledTimes(1);
   });
 
   it("never passes a click during the page animation on to Remove or Install", async () => {

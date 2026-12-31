@@ -21,9 +21,12 @@
     "node": ">=18"
   },
   "scripts": {
-    "test": "node --test test/server.test.js test/accounts.test.js test/teams.test.js test/resilience.test.js test/task-limits.test.js test/team-healing.test.js test/usage.test.js test/provider-icons.test.js test/events.test.js test/updates.test.js test/team-templates.test.js test/settings.test.js test/telegram.test.js test/api-keys.test.js test/gateways.test.js test/release-readiness.test.js test/stress-scale.test.js test/coverage-gate.test.js test/sessions.test.js test/session-remote.test.js test/session-safety.test.js test/cli-output.test.js test/docker.test.js test/mcp-protocol.test.js test/sign-ins.test.js test/approvals.test.js test/miniapp.test.js test/relay.test.js test/config-tools.test.js test/setup-guide.test.js test/plugins.test.js test/plugins-errors.test.js",
+    "test": "node --test test/server.test.js test/accounts.test.js test/teams.test.js test/resilience.test.js test/task-limits.test.js test/team-healing.test.js test/usage.test.js test/provider-icons.test.js test/events.test.js test/updates.test.js test/team-templates.test.js test/settings.test.js test/telegram.test.js test/api-keys.test.js test/gateways.test.js test/release-readiness.test.js test/stress-scale.test.js test/coverage-gate.test.js test/sessions.test.js test/session-remote.test.js test/session-safety.test.js test/cli-output.test.js test/docker.test.js test/mcp-protocol.test.js test/sign-ins.test.js test/approvals.test.js test/miniapp.test.js test/relay.test.js test/config-tools.test.js test/setup-guide.test.js test/plugins.test.js test/plugins-errors.test.js test/browser-socket.test.js",
     "test:ui": "npm --prefix panel run test",
-    "test:journeys": "node --test --test-concurrency=3 test/miniapp-journey.test.js test/plugin-journey.test.js test/office-people.test.js test/office-input.test.js test/office-smooth.test.js test/office-messages.test.js test/office-details.test.js test/office-keyboard.test.js test/office-panel-journey.test.js test/office-sessions-journey.test.js",
+    "test:journeys": "node scripts/run-journeys.js",
+    "test:firefox": "node scripts/run-journeys.js firefox",
+    "test:safari": "node scripts/run-journeys.js safari",
+    "test:iphone": "node scripts/run-journeys.js iphone",
     "test:desktop": "cargo test --manifest-path desktop/Cargo.toml",
     "test:coverage": "node scripts/run-coverage.js",
     "test:coverage:ui": "npm --prefix panel run test:coverage",

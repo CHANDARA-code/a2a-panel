@@ -10,7 +10,7 @@ const { spawn } = require('node:child_process');
 const { codeFor } = require('../src/remote-lock');
 const { killProcessTree } = require('../src/platform');
 const { recordedTasks, stopOwnPrograms } = require('./own-programs');
-const { findBrowser, openBrowser, openLine, removeFolder, sleep } = require('./browser-driver');
+const { cannot, noBrowser, openBrowser, openLine, removeFolder, sleep } = require('./browser-driver');
 
 const ROOT = path.join(__dirname, '..');
 const TOKEN = 'j'.repeat(64);
@@ -19,7 +19,7 @@ const USER = 7770001;
 const FINISHED_TASKS = 45;
 const missing = !fs.existsSync(path.join(ROOT, 'panel', 'dist', 'miniapp', 'index.html')) ? 'the mini app is not built (npm run build:panel)'
   : typeof WebSocket === 'undefined' ? 'needs Node 22'
-    : !findBrowser() ? 'no Chrome, Chromium or Edge on this computer' : false;
+    : noBrowser();
 if (missing && process.env.A2A_REQUIRE_BROWSER) throw new Error(`The browser tests must run here, but ${missing}`);
 
 const script = (name) => path.join(__dirname, process.platform === 'win32' ? `${name}.cmd` : `${name}.sh`);
@@ -271,6 +271,7 @@ journey('Back returns to the same place in a long list', async () => {
   await page.shows('Finished job number 20');
   const target = `[...document.querySelectorAll('.list-card')].find((card) => card.textContent.includes('Finished job number 20'))`;
   await page.run(`${target}.scrollIntoView({ block: 'center' })`);
+  await sleep(300);
   const before = await page.run('Math.round(scrollY)');
   assert.ok(before > 500, 'the list must be long enough for this test');
   await page.tapAt(await page.run(`(() => { const { left, top, width, height } = ${target}.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; })()`));
@@ -326,7 +327,7 @@ journey('a phone that is online again does not wait for the next try', async () 
   await page.network();
   const waited = await page.timed(() => page.until('live', LIVE, 40000));
   assert.ok(waited < 2000, `the phone was online again, but the page needed ${waited} ms`);
-});
+}, cannot('be offline'));
 
 journey('a double tap on Approve never decides the next request', async () => {
   const [first, second, third] = [await server.ask('Question one?'), await server.ask('Question two?'), await server.ask('Question three?')];
@@ -406,7 +407,7 @@ journey('pages that were open before show their content at once on a slow connec
   await page.until('usage', `!document.body.innerText.includes('Loading usage')`);
   await goTo('New');
   await page.until('the form', `!!document.querySelector('#new-prompt')`);
-  await page.network({ latency: 1500 });
+  line.slow(1500);
   await goTo('Usage');
   await sleep(150);
   assert.ok(!(await page.text()).includes('Loading'), 'Usage shows only "Loading usage..." again');
@@ -416,7 +417,7 @@ journey('pages that were open before show their content at once on a slow connec
 });
 
 journey('the New page does not jump away while its choices arrive', async () => {
-  await page.network({ latency: 700 });
+  line.slow(700);
   await goTo('New');
   const topOfMessage = `Math.round(document.querySelector('#leader-message')?.getBoundingClientRect().top + scrollY)`;
   const early = await page.until('the message field', topOfMessage);

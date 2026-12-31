@@ -1,6 +1,6 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert');
-const { missing, openOffices, task, ago } = require('./office-page');
+const { cannot, missing, openOffices, task, ago } = require('./office-page');
 
 let office;
 
@@ -768,7 +768,7 @@ test('twenty updates per second changing only updatedAt do not relayout, recreat
   }
 });
 
-test('a single error inside a frame does not stop the animation once the next update repairs the data', { skip: missing, timeout: 60000 }, async () => {
+test('a single error inside a frame does not stop the animation once the next update repairs the data', { skip: missing || cannot('report a repeated error once'), timeout: 60000 }, async () => {
   const page = await office.open({ width: 1280, height: 820 });
   try {
     const first = task({ id: 'e1', project: 'alpha', role: 'web-engineer' });
@@ -805,13 +805,13 @@ test('a single error inside a frame does not stop the animation once the next up
     assert.ok(progress.clockDelta > 0.1, `expected office clock to keep advancing after repair, got ${progress.clockDelta.toFixed(3)}s`);
     assert.ok(progress.draws >= 3, `expected pictures to keep drawing after repair, got ${progress.draws}`);
     assert.strictEqual(page.errors.length, 1, 'the same error is reported once, not in every picture');
-    assert.match(page.errors[0], /reading 'floor'/);
+    assert.match(page.errors[0], /reading 'floor'|\.floor/);
   } finally {
     await page.close();
   }
 });
 
-test('at every usual screen size the desks are visible and people are large enough to see', { skip: missing, timeout: 60000 }, async () => {
+test('at every usual screen size the desks are visible and people are large enough to see', { skip: missing || cannot('change the pixel ratio'), timeout: 60000 }, async () => {
   const page = await office.open({ width: 1280, height: 800 });
   try {
     await page.state({ tasks: ['shop', 'blog', 'panel'].map((project) => task({ project })), sessions: [], approvals: [] });

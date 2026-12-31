@@ -6,7 +6,7 @@ const http = require('node:http');
 const net = require('node:net');
 const path = require('node:path');
 const { execFileSync, spawn } = require('node:child_process');
-const { findBrowser, openBrowser, removeFolder, sleep } = require('./browser-driver');
+const { noBrowser, openBrowser, removeFolder, sleep } = require('./browser-driver');
 const { buildMarketData } = require('../scripts/build-market');
 
 const ROOT = path.join(__dirname, '..');
@@ -15,7 +15,7 @@ const TOKEN = 'q'.repeat(64);
 const OTHER_TOKEN = 'z'.repeat(64);
 const missing = !fs.existsSync(path.join(ROOT, 'panel', 'dist', 'index.html')) ? 'the panel is not built (npm run build:panel)'
   : typeof WebSocket === 'undefined' ? 'needs Node 22'
-    : !findBrowser() ? 'no Chrome, Chromium or Edge on this computer' : false;
+    : noBrowser();
 if (missing && process.env.A2A_REQUIRE_BROWSER) throw new Error(`The browser tests must run here, but ${missing}`);
 const windows = process.platform === 'win32';
 const options = { skip: missing, timeout: 30000 };
@@ -250,8 +250,8 @@ async function pressButton(opened, selector, text = '') {
   await opened.until(`the button ${text || selector}`, `!!${find}`);
   let last = null;
   for (const end = Date.now() + 5000; Date.now() < end; await sleep(60)) {
-    const at = await opened.run(`(() => { const button = ${find}; button.scrollIntoView({ block: 'nearest' }); const { left, top, width, height } = button.getBoundingClientRect(); return { x: Math.round(left + width / 2), y: Math.round(top + height / 2) }; })()`);
-    if (last && last.x === at.x && last.y === at.y) return opened.tapAt(at);
+    const at = await opened.run(`(() => { const button = ${find}; button.scrollIntoView({ block: 'nearest' }); const { left, top, width, height } = button.getBoundingClientRect(); const x = Math.round(left + width / 2); return { x, y: Math.round(top + height / 2), visible: x > 0 && x < innerWidth }; })()`);
+    if (at.visible && last && last.x === at.x && last.y === at.y) return opened.tapAt(at);
     last = at;
   }
   throw new Error(`the button ${text || selector} never stopped moving`);

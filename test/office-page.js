@@ -1,10 +1,10 @@
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
-const { findBrowser, openBrowser } = require('./browser-driver');
+const { cannot, noBrowser, openBrowser } = require('./browser-driver');
 
 const OFFICE_HTML = process.env.A2A_OFFICE_HTML || path.join(__dirname, '..', 'plugins', 'agent-office', 'index.html');
-const missing = typeof WebSocket === 'undefined' ? 'needs Node 22' : !findBrowser() ? 'no Chrome, Chromium or Edge on this computer' : false;
+const missing = typeof WebSocket === 'undefined' ? 'needs Node 22' : noBrowser();
 if (missing && process.env.A2A_REQUIRE_BROWSER) throw new Error(`The browser tests must run here, but ${missing}`);
 
 const ago = (seconds) => new Date(Date.now() - seconds * 1000).toISOString();
@@ -63,4 +63,4 @@ async function openOffices() {
   };
 }
 
-module.exports = { missing, openOffices, task, session, approval, ago };
+module.exports = { cannot, missing, openOffices, task, session, approval, ago };

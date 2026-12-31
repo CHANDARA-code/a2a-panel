@@ -6,7 +6,7 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawn } = require('node:child_process');
-const { findBrowser, openBrowser, removeFolder, sleep } = require('./browser-driver');
+const { cannot, findBrowser, noBrowser, openBrowser, removeFolder, sleep } = require('./browser-driver');
 const { buildMarketData } = require('../scripts/build-market');
 
 const ROOT = path.join(__dirname, '..');
@@ -14,7 +14,7 @@ const MARKET_DIR = path.join(ROOT, 'plugins');
 const TOKEN = 'q'.repeat(64);
 const missing = !fs.existsSync(path.join(ROOT, 'panel', 'dist', 'index.html')) ? 'the panel is not built (npm run build:panel)'
   : typeof WebSocket === 'undefined' ? 'needs Node 22'
-    : !findBrowser() ? 'no Chrome, Chromium or Edge on this computer' : false;
+    : noBrowser();
 if (missing && process.env.A2A_REQUIRE_BROWSER) throw new Error(`The browser tests must run here, but ${missing}`);
 const options = { skip: missing, timeout: 90000 };
 
@@ -222,7 +222,7 @@ test('the panel server stops and starts again: the office stays on the screen an
   assert.deepStrictEqual(page.errors, []);
 });
 
-test('the browser is offline for a while: afterwards the office gets the newest work without a reload', options, async () => {
+test('the browser is offline for a while: afterwards the office gets the newest work without a reload', { ...options, skip: missing || cannot('be offline') }, async () => {
   await openOffice();
   await page.inFrame('window.sameOffice = true');
   await page.network({ offline: true });
@@ -261,7 +261,7 @@ test('an impatient user: ten quick reloads and ten times back and forth end in o
   assert.deepStrictEqual(page.errors, []);
 });
 
-test('light, dark and less motion are followed at once, without loading the office again', options, async () => {
+test('light, dark and less motion are followed at once, without loading the office again', { ...options, skip: missing || cannot('change the motion setting') }, async () => {
   await openOffice();
   await page.inFrame('window.sameOffice = true');
   const theme = () => page.inFrame('document.documentElement.dataset.theme');
@@ -314,6 +314,18 @@ test('the market fails during the installation: the user reads why, and Install 
   assert.deepStrictEqual(page.errors, []);
 });
 
+test('a slow press on Open right after the installation still opens the plugin', options, async () => {
+  await panel('DELETE', '/api/plugins/agent-office');
+  page = await browser.openPage(`${base}/dashboard/#plugins`, { width: 1280, height: 860, phone: false, privateWindow: false });
+  await page.tap('Install');
+  const at = await page.place('Open');
+  await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, button: 'left', clickCount: 1 });
+  await sleep(450);
+  await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at, button: 'left', clickCount: 1 });
+  await page.until('the page of the plugin', `location.hash === '#plugins/agent-office'`, 5000);
+  await ready();
+});
+
 test('a message at the top blocks no button in the header', options, async () => {
   page = await browser.openPage(`${base}/dashboard/#settings`, { width: 1280, height: 860, phone: false });
   await page.tap('Copy setup text');
@@ -327,7 +339,21 @@ test('a message at the top blocks no button in the header', options, async () =>
   assert.strictEqual(await page.run(`!!document.querySelector('.ant-message-notice')`), true);
 });
 
-test('the browser tests end at once even when the browser leaves another program behind', { ...options, skip: missing || (process.platform === 'win32' && 'needs a shell script') }, async () => {
+test('a browser test may ask thousands of questions and get very long answers', options, async () => {
+  const asked = await browser.openPage('about:blank');
+  try {
+    const answers = await Promise.all(Array.from({ length: 4200 }, (_, index) => asked.run(`${index} + 1`)));
+    assert.deepStrictEqual(answers, Array.from({ length: 4200 }, (_, index) => index + 1));
+    for (const size of [100, 30000, 400000]) {
+      const long = 'é'.repeat(size);
+      assert.ok(await asked.run(`${JSON.stringify(long)} + '!'`) === `${long}!`, `${size} letters`);
+    }
+  } finally {
+    await asked.close();
+  }
+});
+
+test('the browser tests end at once even when the browser leaves another program behind', { ...options, skip: missing || cannot('be started by a script') || (process.platform === 'win32' && 'needs a shell script') }, async () => {
   const wrapper = path.join(box, 'browser.sh');
   fs.writeFileSync(wrapper, `#!/bin/sh\nsleep 40 >/dev/null </dev/null &\nexec "${findBrowser()}" "$@"\n`, { mode: 0o755 });
   const script = `require(${JSON.stringify(path.join(__dirname, 'browser-driver.js'))}).openBrowser().then((browser) => browser.close())`;

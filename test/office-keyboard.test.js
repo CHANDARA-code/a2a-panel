@@ -1,6 +1,6 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert');
-const { missing, openOffices, task } = require('./office-page');
+const { cannot, missing, openOffices, task } = require('./office-page');
 
 let office;
 
@@ -236,7 +236,7 @@ test('arrow keys, plus, minus, and zero move the office, even when nobody is the
   });
 });
 
-test('shortcuts with Ctrl, Cmd, or Alt are left for the browser', { skip: missing, timeout: 60000 }, async () => {
+test('shortcuts with Ctrl, Cmd, or Alt are left for the browser', { skip: missing || cannot('leave Cmd and the arrows to the page'), timeout: 60000 }, async () => {
   await withPage({}, async (page) => {
     await page.state(twoPeople());
     await page.run(`togglePeople(true); openCard(people.get('task:t1'));`);
@@ -331,7 +331,7 @@ test('Escape closes the card, then the list, and does nothing when nothing is op
   });
 });
 
-test('Tab and Shift+Tab reach every button and skip hidden ones', { skip: missing, timeout: 60000 }, async () => {
+test('Tab and Shift+Tab reach every button and skip hidden ones', { skip: missing || cannot('reach buttons with Tab'), timeout: 60000 }, async () => {
   await withPage({}, async (page) => {
     await page.state(twoPeople());
     let cycle = await tabStops(page);
@@ -616,7 +616,7 @@ test('keys still work when the office data is damaged', { skip: missing, timeout
   });
 });
 
-test('every button has a readable name', { skip: missing, timeout: 60000 }, async () => {
+test('every button has a readable name', { skip: missing || cannot('read the page like a screen reader'), timeout: 60000 }, async () => {
   await withPage({}, async (page) => {
     await page.state(twoPeople());
     await page.run('togglePeople(true); openCard(people.get("task:t1"));');
@@ -643,7 +643,7 @@ test('every button has a readable name', { skip: missing, timeout: 60000 }, asyn
   });
 });
 
-test('the hud and feed can be read by a screen reader', { skip: missing, timeout: 60000 }, async () => {
+test('the hud and feed can be read by a screen reader', { skip: missing || cannot('read the page like a screen reader'), timeout: 60000 }, async () => {
   await withPage({}, async (page) => {
     await page.state({
       tasks: [task({ id: 't1', role: 'web-engineer', project: 'shop', title: 'Fix the login form' })],

@@ -532,12 +532,12 @@ test('HTML-like text in role, title, project and account is shown as plain text 
     assert.ok(card.facts.includes(badAccount));
 
     const domCheck = await page.run(`({
-      xss: window.xss,
+      xss: typeof window.xss,
       imgs: document.querySelectorAll('img').length,
       scripts: document.querySelectorAll('script').length,
       injected: document.querySelectorAll('#list img, #list script, #card img, #card script, #feed img, #feed script').length
     })`);
-    assert.strictEqual(domCheck.xss, undefined);
+    assert.strictEqual(domCheck.xss, 'undefined');
     assert.strictEqual(domCheck.imgs, 0);
     assert.strictEqual(domCheck.scripts, 1);
     assert.strictEqual(domCheck.injected, 0);
