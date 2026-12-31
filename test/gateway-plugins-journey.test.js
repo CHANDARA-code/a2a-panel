@@ -388,7 +388,7 @@ test('in full screen, Connect leaves full screen so that the form can be seen', 
   if (entered) await sleep(300);
   await pressInPlugin(page, 'Connect Claude Code');
   await page.until('the form', `${field('id')}?.value === 'openrouter-1'`);
-  assert.strictEqual(await page.run('document.fullscreenElement'), null);
+  await page.until('the end of full screen', 'document.fullscreenElement === null', 3000);
   assert.ok(entered, 'this browser can show a plugin in full screen');
   await page.tap('Cancel', '[role="dialog"]');
   await closed(page);
