@@ -9,6 +9,8 @@
   <a href="https://www.npmjs.com/package/a2a-panel"><img src="https://img.shields.io/npm/dm/a2a-panel?logo=npm&color=cb3837" alt="npm downloads" /></a>
 </p>
 
+[![Poster: "Ask once. A whole office gets to work." A pixel art office at dusk, where every person is a coding agent at work on a project. Outside, a person approves a request on the phone.](docs/posters/office.png)](docs/posters/office.png)
+
 Delegate coding work from **Claude Code** to a team of **Google Antigravity** (`agy`) specialists, or to teams that mix Antigravity, Claude Code and Codex accounts, and watch and control it from a web panel or from Telegram.
 
 Claude Code stays the team leader: it plans, splits the work and reviews the result. The heavy reading, editing and test running happens in the delegated agents, on their own quota instead of your Claude context. Claude reads back a short result: status, token usage, a `git` change summary and the tail of the output.
@@ -20,6 +22,8 @@ https://github.com/user-attachments/assets/9fc3335d-5e1a-44a3-8db2-5e69468beff8
 ![Tasks page](docs/screenshots/17-tasks.png)
 
 ## Features
+
+[![Poster: "What a2a-panel can do". A building with four floors and sixteen rooms, one for each feature. The list below has the same features as text.](docs/posters/features.png)](docs/posters/features.png)
 
 - **13 specialist roles**: `solution-architect`, `web-engineer`, `api-engineer`, `mobile-engineer`, `desktop-engineer`, `lead-software-engineer`, `test-engineer`, `bug-triager`, `code-reviewer`, `security-auditor`, `web-performance-auditor`, `devops-engineer`, `release-manager`.
 - **Desktop App (Rust + Tauri v2)**: tiny native binary (~2–3 MB) with system tray, auto-managed local server, macOS Homebrew Cask, Ubuntu `.deb` / `AppImage`, and Windows `.exe` / `.msi` / Scoop support.
