@@ -822,7 +822,7 @@ function onFakeWindows(script) {
       const next = lookups.length > 1 ? lookups.shift() : lookups[0];
       if (next === 'fails') throw new Error('lookup failed');
       const only = /ProcessId=(\\d+)/.exec(args.join(' '));
-      return JSON.stringify(next.filter(([id]) => !only || id === Number(only[1])).map(([ProcessId, ParentProcessId, CreationDate = 'x']) => ({ ProcessId, ParentProcessId, CreationDate, CommandLine: 'c' + ProcessId })));
+      return JSON.stringify(next.filter(([id]) => !only || id === Number(only[1])).map(([ProcessId, ParentProcessId, CreationDate = 'x', CommandLine = 'c' + ProcessId]) => ({ ProcessId, ParentProcessId, CreationDate, CommandLine })));
     };
     process.kill = (pid) => { if (!alive.has(pid)) throw Object.assign(new Error('gone'), { code: 'ESRCH' }); return true; };
     const { killProcessTree, isGroupAlive, processRows, processStart } = require('./src/platform');
@@ -893,6 +893,91 @@ test('on Windows a task stays stoppable when its process number was used before 
   `);
   fs.rmSync(logs, { recursive: true, force: true });
   assert.strictEqual(out, 'our program, true, true, false');
+});
+
+test('on Windows stopping a task never ends an older program that only carries a reused parent number', () => {
+  const out = onFakeWindows(`
+    const at = (ms) => '/Date(' + ms + ')/';
+    const table = [[900001, 1, at(5000)], [900002, 900001, at(1000)], [900003, 900002, at(1500)], [900004, 900001, at(5000)], [900005, 900004, at(7000)]];
+    lookups = [table];
+    alive.add(900002).add(900003).add(900004).add(900005);
+    killProcessTree(900001, 'SIGTERM');
+    const mixed = stopped.splice(0).join(', ');
+    lookups = [table.filter(([id]) => id !== 900002 && id !== 900003)];
+    killProcessTree(900001, 'SIGTERM');
+    const own = stopped.splice(0).join(', ');
+    lookups = [[[900001, 1, at(5000)], [900002, 900001, at(1000)]]];
+    alive.delete(900001);
+    processRows(true);
+    console.log([mixed, own, isGroupAlive(900001)].join(' | '));
+  `);
+  assert.strictEqual(out, '/PID 900001 /F, /PID 900004 /F, /PID 900005 /F | /PID 900001 /T /F, /PID 900004 /T /F, /PID 900005 /T /F | false');
+});
+
+test('the harder second stop after a cancel never reaches a new program that got the same process number', () => {
+  const secondStop = (afterwards) => {
+    const logs = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-win-'));
+    const out = onFakeWindows(`
+      process.env.A2A_LOGS_DIR = ${JSON.stringify(logs)};
+      const { writeFileSync, rmSync } = require('fs');
+      const { cancelTask } = require('./src/dispatcher');
+      const later = [];
+      global.setTimeout = (run) => { later.push(run); return { unref() {} }; };
+      let now = 5000000;
+      Date.now = () => now;
+      const at = (ms) => '/Date(' + ms + ')/';
+      const file = (ext) => ${JSON.stringify(logs)} + '/a2a_1700000000000_win02.' + ext;
+      writeFileSync(file('pid'), '900001');
+      writeFileSync(file('start'), at(5000));
+      alive.add(900001);
+      lookups = [[[900001, 1, at(5000)]]];
+      const answer = cancelTask('a2a_1700000000000_win02').status;
+      const first = stopped.splice(0).join(', ');
+      rmSync(file('pid'));
+      rmSync(file('start'));
+      now += 5000;
+      alive.clear();
+      ${afterwards}
+      later.forEach((run) => run());
+      console.log([answer, first, stopped.join(', ') || 'nothing'].join(' | '));
+    `);
+    fs.rmSync(logs, { recursive: true, force: true });
+    return out;
+  };
+  const first = 'cancelled | /PID 900001 /T /F | ';
+  assert.strictEqual(secondStop('alive.add(900001); lookups = [[[900001, 1, at(9000), "node claude.js"]]];'), `${first}nothing`, 'a new agent with the same number');
+  assert.strictEqual(secondStop('alive.add(900002); lookups = [[[900002, 900001, at(1000)]]];'), `${first}nothing`, 'an older program whose parent had the same number');
+  assert.strictEqual(secondStop('alive.add(900001); lookups = [[[900001, 1, at(5000)]]];'), `${first}/PID 900001 /T /F`, 'the task itself, still running');
+  assert.strictEqual(secondStop('alive.add(900002); lookups = [[[900002, 900001, at(6000)]]];'), `${first}/PID 900001 /T /F, /PID 900002 /T /F`, 'a program the task left behind');
+});
+
+test('on Windows the harder second stop of a cancelled sign-in is only sent while that sign-in is still running', () => {
+  const secondStop = (exitCode) => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-win-'));
+    const out = onFakeWindows(`
+      Object.assign(process.env, { A2A_HOME: ${JSON.stringify(home)}, A2A_ACCOUNTS_DIR: ${JSON.stringify(home)}, A2A_REAL_HOME: ${JSON.stringify(home)}, CODEX_BIN: process.execPath });
+      const Emitter = require('events');
+      const proc = Object.assign(new Emitter(), { pid: 900001, exitCode: null, signalCode: null, stdin: Object.assign(new Emitter(), { write() {}, end() {} }), stdout: new Emitter(), stderr: new Emitter(), kill() {}, unref() {} });
+      child.spawn = () => proc;
+      delete require.cache[require.resolve('./src/platform')];
+      const { startLogin, cancelLogin } = require('./src/account-login');
+      require('./src/accounts').createAccount({ id: 'win-codex', provider: 'codex', label: 'Win' });
+      const later = [];
+      global.setTimeout = (run, ms) => { if (ms === 3000) later.push(run); return { unref() {} }; };
+      lookups = [[[900001, 1]]];
+      alive.add(900001);
+      cancelLogin(startLogin('win-codex', 'device').id);
+      const first = stopped.splice(0).join(', ');
+      proc.exitCode = ${exitCode};
+      later.forEach((run) => run());
+      console.log([first, later.length, stopped.join(', ') || 'nothing'].join(' | '));
+      process.exit(0);
+    `);
+    fs.rmSync(home, { recursive: true, force: true });
+    return out;
+  };
+  assert.strictEqual(secondStop(1), '/PID 900001 /T /F | 1 | nothing');
+  assert.strictEqual(secondStop(null), '/PID 900001 /T /F | 1 | /PID 900001 /T /F');
 });
 
 test('on Windows a tree that seems to contain a2a-panel itself is stopped one process at a time', () => {
