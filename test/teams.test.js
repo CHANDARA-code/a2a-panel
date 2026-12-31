@@ -2112,8 +2112,19 @@ test('a cancel from another process keeps every task of the run cancelled', asyn
   setClaudeMode('xc-dev', 'hang');
   teamsModule.executeRun(started.id);
   await waitFor(() => teamsModule.getRun(started.id).tasks[0].taskId);
-  const other = spawnNode(nodeScript(`teams.cancelRun(${JSON.stringify(started.id)}); process.exit(0);`));
-  assert.strictEqual((await other.closed).code, 0);
+  const other = spawnNode(nodeScript(`
+    const fs = require('fs');
+    const write = fs.writeFileSync;
+    fs.writeFileSync = (file, ...rest) => {
+      if (String(file).endsWith('.cancelled')) console.log('saved before the agent is stopped:', JSON.parse(fs.readFileSync(teams.runFile(${JSON.stringify(started.id)}), 'utf-8')).status);
+      return write(file, ...rest);
+    };
+    teams.cancelRun(${JSON.stringify(started.id)});
+    process.exit(0);
+  `));
+  const ended = await other.closed;
+  assert.strictEqual(ended.code, 0);
+  assert.match(ended.stdout, /^saved before the agent is stopped: cancelled$/m);
   const onDisk = () => JSON.parse(fs.readFileSync(teamsModule.runFile(started.id), 'utf-8'));
   await waitFor(() => onDisk().tasks[0].output !== undefined, 15000);
   const run = onDisk();

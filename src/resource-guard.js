@@ -6,6 +6,8 @@ const { isWindows } = require('./platform');
 const PS_ENV = { ...process.env, LC_ALL: 'C' };
 const MAX_PAUSE_MS = 1000;
 const LINUX_TICK_MS = 10;
+const LOW_PRIORITY = isWindows ? os.constants.priority.PRIORITY_BELOW_NORMAL : 10;
+const PRIORITY_CHECKS_MS = [50, 250, 1000];
 
 function sampleIntervalMs() {
   const override = process.env.A2A_RESOURCE_SAMPLE_MS;
@@ -343,20 +345,27 @@ function ensureSampler() {
   samplerTimer.unref();
 }
 
+function keepLowPriority(pid) {
+  const lower = () => {
+    try {
+      if (os.getPriority(pid) < LOW_PRIORITY) os.setPriority(pid, LOW_PRIORITY);
+    } catch (err) {}
+  };
+  lower();
+  const timers = PRIORITY_CHECKS_MS.map((wait) => setTimeout(lower, wait).unref());
+  return () => timers.forEach(clearTimeout);
+}
+
 function watch({ pid, maxMemoryMb = 0, maxCpuPercent = 0, lowPriority = false, onMemory } = {}) {
   const id = Number(pid);
   if (!Number.isInteger(id) || id <= 1 || id === process.pid) {
     return () => {};
   }
-  if (lowPriority) {
-    try {
-      os.setPriority(id, isWindows ? os.constants.priority.PRIORITY_BELOW_NORMAL : 10);
-    } catch (err) {}
-  }
+  const stopLowering = lowPriority ? keepLowPriority(id) : () => {};
   const memLimit = Number(maxMemoryMb) > 0 ? Number(maxMemoryMb) : 0;
   const cpuLimit = !isWindows && Number(maxCpuPercent) > 0 ? Number(maxCpuPercent) : 0;
   if (memLimit === 0 && cpuLimit === 0) {
-    return () => {};
+    return stopLowering;
   }
 
   const watchId = nextWatchId++;
@@ -384,6 +393,7 @@ function watch({ pid, maxMemoryMb = 0, maxCpuPercent = 0, lowPriority = false, o
   return function release() {
     if (entry.released) return;
     entry.released = true;
+    stopLowering();
     resumeEntry(entry);
     watched.delete(watchId);
     guardStopSignals();

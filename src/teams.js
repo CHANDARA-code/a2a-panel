@@ -1773,30 +1773,29 @@ function cancelClaimedRun(runId) {
   const run = getRawRun(runId);
   if (!run) throw new TeamError(`Run "${runId}" not found`, 404);
 
-  run.status = 'cancelled';
-  run.finishedAt = new Date().toISOString();
+  const finishedAt = new Date().toISOString();
+  const running = run.tasks.filter((t) => t.status === 'running');
+  const taskIds = [run.leader, run.review, ...running].map((t) => t && t.taskId).filter(Boolean);
 
-  if (run.leader && run.leader.taskId) {
-    try { cancelTask(run.leader.taskId); } catch (err) {}
-  }
-  if (run.review && run.review.taskId) {
-    try { cancelTask(run.review.taskId); } catch (err) {}
-    run.review.status = 'cancelled';
-  }
+  run.status = 'cancelled';
+  run.finishedAt = finishedAt;
+  if (run.review && run.review.taskId) run.review.status = 'cancelled';
   for (const t of run.tasks) {
     t.notBefore = null;
     delete t.retryPrompt;
     delete t.retryConversationId;
-    if (t.status === 'running' && t.taskId) {
-      try { cancelTask(t.taskId); } catch (err) {}
+    if (t.status === 'pending' || (t.status === 'running' && t.taskId)) {
       t.status = 'cancelled';
-      t.finishedAt = new Date().toISOString();
-    } else if (t.status === 'pending') {
-      t.status = 'cancelled';
-      t.finishedAt = new Date().toISOString();
+      t.finishedAt = finishedAt;
     }
   }
-  atomicWriteJson(runFile(runId), run);
+  try {
+    atomicWriteJson(runFile(runId), run);
+  } finally {
+    for (const taskId of taskIds) {
+      try { cancelTask(taskId); } catch (err) {}
+    }
+  }
   activeRuns.delete(runId);
   return formatRun(run);
 }

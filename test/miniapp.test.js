@@ -10,6 +10,7 @@ const os = require('node:os');
 const path = require('node:path');
 const readline = require('node:readline');
 const { codeFor } = require('../src/remote-lock');
+const { stopOwnPrograms } = require('./own-programs');
 
 const ROOT = path.join(__dirname, '..');
 const IS_WIN = process.platform === 'win32';
@@ -248,7 +249,7 @@ function stopSessionHost(sandbox) {
 after(async () => {
   if (!IS_WIN) await stopSessionHost(main.sandbox);
   for (const instance of instances) {
-    for (const { pid } of instance.starts()) if (alive(pid)) process.kill(pid, 'SIGKILL');
+    stopOwnPrograms(instance.starts().slice(-1).map(({ pid }) => ({ pid, name: 'fake-cloudflared' })));
     if (!IS_WIN && instance.proc.exitCode === null && instance.proc.signalCode === null) {
       instance.proc.kill('SIGTERM');
       await waitFor(() => instance.proc.exitCode !== null || instance.proc.signalCode !== null, 'the end of the server', 5000).catch(() => {});

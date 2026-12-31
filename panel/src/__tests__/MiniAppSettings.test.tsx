@@ -452,7 +452,7 @@ describe("SettingsView Telegram mini app and limits", () => {
 
     renderSettings();
 
-    const miniCard = (await screen.findByText("Tunnel address")).closest(".ant-card") as HTMLElement;
+    const miniCard = (await screen.findByText("How your phone reaches this computer")).closest(".ant-card") as HTMLElement;
     expect(within(miniCard).getByLabelText("Approvals expire after (minutes)")).toBeInTheDocument();
     expect(within(miniCard).queryByLabelText("Local port of the mini app")).not.toBeInTheDocument();
     expect(within(miniCard).queryByLabelText("cloudflared command")).not.toBeInTheDocument();
@@ -539,7 +539,7 @@ describe("SettingsView Telegram mini app and limits", () => {
     expect(await screen.findByText("Connect Telegram remote control first")).toBeInTheDocument();
     expect(telegramSpy).toHaveBeenCalledTimes(1);
 
-    const miniCard = screen.getByText("Tunnel address").closest(".ant-card") as HTMLElement;
+    const miniCard = screen.getByText("How your phone reaches this computer").closest(".ant-card") as HTMLElement;
     expect(within(miniCard).getByRole("switch", { name: "Telegram mini app" })).toBeDisabled();
     expect(within(miniCard).getByRole("radio", { name: /Temporary address/i })).toBeDisabled();
     expect(within(miniCard).getByRole("radio", { name: /Your own address/i })).toBeDisabled();

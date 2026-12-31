@@ -1049,6 +1049,8 @@ function readConfig() {
         tunnelMode: appStatus.tunnel.mode || (settings.get('A2A_TUNNEL_HOSTNAME') ? 'own' : 'quick'),
         tunnelHostname: settings.get('A2A_TUNNEL_HOSTNAME') || null,
         tunnelTokenSet: Boolean(settings.get('A2A_TUNNEL_TOKEN')),
+        relayHost: settings.get('A2A_RELAY_HOST') || null,
+        relayKeySet: Boolean(settings.get('A2A_RELAY_KEY')),
         tunnelUrl: appStatus.tunnel.url || null,
         tunnelError: appStatus.tunnel.lastError ? hideSecrets(appStatus.tunnel.lastError) : null,
         accessWho: appStatus.access.who,

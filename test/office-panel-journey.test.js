@@ -314,6 +314,19 @@ test('the market fails during the installation: the user reads why, and Install 
   assert.deepStrictEqual(page.errors, []);
 });
 
+test('a message at the top blocks no button in the header', options, async () => {
+  page = await browser.openPage(`${base}/dashboard/#settings`, { width: 1280, height: 860, phone: false });
+  await page.tap('Copy setup text');
+  await page.until('the message', `!!document.querySelector('.ant-message-notice')`);
+  await page.run(`scrollTo({ top: 0, behavior: 'instant' })`);
+  const button = `document.querySelector('header button[aria-label^="Switch to"]')`;
+  const at = await page.until('the header', `(() => { const { left, top, width, height } = ${button}.getBoundingClientRect(); return top >= 0 && { x: left + width / 2, y: top + height / 2 }; })()`);
+  const before = await page.run(`${button}.getAttribute('aria-label')`);
+  await page.tapAt(at);
+  await page.until('the other theme', `${button}.getAttribute('aria-label') !== ${JSON.stringify(before)}`, 1000);
+  assert.strictEqual(await page.run(`!!document.querySelector('.ant-message-notice')`), true);
+});
+
 test('the browser tests end at once even when the browser leaves another program behind', { ...options, skip: missing || (process.platform === 'win32' && 'needs a shell script') }, async () => {
   const wrapper = path.join(box, 'browser.sh');
   fs.writeFileSync(wrapper, `#!/bin/sh\nsleep 40 >/dev/null </dev/null &\nexec "${findBrowser()}" "$@"\n`, { mode: 0o755 });

@@ -81,7 +81,7 @@ Leader plans are untrusted text: a leader model reads repository content that co
 
 ## Telegram mini app and Cloudflare tunnel
 
-- Off by default. The tunnel never leads to the panel itself, because the panel hands its token to every page it serves. It leads to a second listener on `127.0.0.1` (port 5189) that knows only the few routes of the mini app. Accounts, settings, keys, files and the panel token cannot be reached through it.
+- Off by default. The tunnel never leads to the panel itself, because the panel hands its token to every page it serves. It leads to a second listener on `127.0.0.1` (port 5189) that knows only the few routes of the mini app. Accounts, settings, keys, files and the panel token cannot be reached through it. The same is true for your own server.
 - Opening the page needs launch data signed by Telegram for your bot (HMAC-SHA256, at most 15 minutes old) from an allowed user id. The page then gets a random session token that is kept only in memory: 2 hours without use, 12 hours at most, ended by a restart. An id you remove from the list is out at once.
 - Requests with another `Host` or `Origin` are refused. The page runs under a strict Content-Security-Policy and can only be framed by Telegram.
 - Limits: 64 requests at once, 6 per session, 120 per minute per session, 10 sign-ins per minute per address, 64 KB per request.
@@ -91,6 +91,17 @@ Leader plans are untrusted text: a leader model reads repository content that co
 - Cloudflare ends the encryption on its servers and could read what passes through the tunnel. Known kinds of secrets are hidden first, but this cannot catch all of them.
 - Whoever holds your unlocked phone can use the page. Terminal sessions also need the unlock code.
 - `a2a_request_approval` relies on the agent asking. It does not stop an agent that never asks, so it does not replace `plan` mode.
+
+## Your own server for the mini app
+
+- Used instead of Cloudflare when `A2A_RELAY_HOST` and `A2A_RELAY_KEY` are set. If only one of them is set, the mini app stays off and says why. It never falls back to Cloudflare.
+- Your computer opens one outgoing https connection to your server and checks its certificate. No port is opened on your computer. The connection leads only to the mini app gateway described above.
+- The key (at least 32 characters) is compared in constant time and is never returned by the API or written to a log. Wrong keys get no information, and an address has to wait after 10 of them within a minute.
+- Whoever has the key can take the place of your computer and show your phone a false page. They cannot reach your computer with it.
+- The encryption ends on your server, so whoever controls that server could read what passes through. The relay stores nothing and does not log requests.
+- The relay passes on only a fixed list of request headers and tells your computer the address of the visitor itself. Limits: 64 requests at once, 64 KB per request, 60 seconds for an answer.
+- The container runs without root rights, without extra capabilities and with a read-only file system.
+- If you set this key or the token of the Cloudflare tunnel as an environment variable, agents, check commands and terminal sessions do not get it. A saved key is in `settings.json`, readable only by your user. Programs you run as this user, agents included, could open that file.
 
 ## The local HTTP server
 

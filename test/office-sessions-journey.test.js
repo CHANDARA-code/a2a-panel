@@ -215,7 +215,7 @@ async function openOffice() {
   page = opened;
   await opened.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   await ready(opened);
-  await frameUntil(opened, 'the first data', 'started');
+  await frameUntil(opened, 'the first data and picture', 'started && currentView !== null');
   await frameUntil(opened, 'less motion', 'reduced === true');
   return opened;
 }
@@ -281,7 +281,7 @@ const middleOf = (opened, id) => opened.inFrame(`(() => { const { left, top, wid
 async function backToOffice(opened) {
   await opened.run(`location.hash = '#plugins/agent-office'`);
   await ready(opened);
-  await frameUntil(opened, 'the office after Back', 'started');
+  await frameUntil(opened, 'the office after Back', 'started && currentView !== null');
 }
 
 async function cleanSessions() {

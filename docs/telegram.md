@@ -39,7 +39,7 @@ Tell your leader, for example: "When you finish a step or need a decision, messa
 
 ## Control page
 
-The [mini app](mini-app.md) opens inside Telegram and shows your agents, logs, requests that wait for you and your terminal sessions. It needs a Cloudflare tunnel and is off until you turn it on.
+The [mini app](mini-app.md) opens inside Telegram and shows your agents, logs, requests that wait for you and your terminal sessions. It needs a Cloudflare tunnel or [your own server](own-server.md) and is off until you turn it on.
 
 ## Terminal sessions
 

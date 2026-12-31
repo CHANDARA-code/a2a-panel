@@ -47,7 +47,7 @@ Say what you want in Claude Code, Codex, Antigravity or any other program that u
 
 | Changes at once | Needs your approval |
 |---|---|
-| Limits for tasks, teams and sessions, and which Telegram messages you get | Everything else in Settings: Telegram, the mini app, the tunnel, programs, addresses |
+| Limits for tasks, teams and sessions, and which Telegram messages you get | Everything else in Settings: Telegram, the mini app, the tunnel, your own server, programs, addresses |
 | Creating and changing teams and presets, the default preset | Deleting a team, a preset or an account |
 | Adding an account you sign in to yourself, its name, model and budget | Adding an account with an API key or its own address |
 | Making a budget stricter | Removing or loosening a budget that stops the account |

@@ -3,7 +3,7 @@
 Open `http://127.0.0.1:5188/dashboard` (or run `a2a-panel dashboard`).
 
 - Pages: Tasks, Sessions, Teams, Accounts, Usage, Presets, [Plugins](plugins.md) and Settings (the gear button). Updates are pushed to the page over one event stream, so an idle panel sends no repeating requests. After the first full list, the stream sends only the tasks that changed, and an open task's log loads only the new output.
-- Settings includes **Copy setup text** to copy a safe setup guide (no tokens, ids or addresses) for Claude Code, Codex or Antigravity to help configure Telegram, the mini app and the tunnel.
+- Settings includes **Copy setup text** to copy a safe setup guide (no tokens, ids or addresses) for Claude Code, Codex or Antigravity to help configure Telegram, the mini app and the tunnel or your own server.
 - Update button: when npm has a newer version, the header shows "Update to x.y.z". For a global npm install, Update now installs it and restarts the server (refused while tasks or team runs are running), and the page reloads on the new version; for a git clone it shows the commands to run. The check asks the npm registry at most every 6 hours; `A2A_UPDATE_CHECK=0` turns it off.
 - Monitor: stat cards, status filter, search, per-task detail with live log. Works on mobile.
 - Control: dispatch a task (specialist, workspace, prompt, preset, plan/edit mode, effort), preview the exact prompt, cancel a running task, run a task again.

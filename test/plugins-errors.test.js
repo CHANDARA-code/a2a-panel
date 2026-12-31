@@ -285,7 +285,8 @@ function rawHttpRequest(port, { method = 'GET', reqPath = '/', headers = {}, bod
       port,
       path: reqPath,
       method,
-      headers: reqHeaders
+      headers: reqHeaders,
+      agent: false
     }, (res) => {
       const chunks = [];
       res.on('data', (c) => chunks.push(c));

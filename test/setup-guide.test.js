@@ -118,7 +118,7 @@ test('fresh state renders exact sections, plain status, JSON snippet and no fini
   const text = buildSetupGuide(baseState());
   const topHeadings = text.match(/^#{1,2} .+$/gm);
   assert.deepStrictEqual(topHeadings, [
-    '# Set up a2a-panel: Telegram bot, mini app and Cloudflare tunnel',
+    '# Set up a2a-panel: Telegram bot, mini app and its connection',
     '## Rules',
     '## Now on this computer',
     '## Steps',
@@ -351,5 +351,20 @@ test('GET /api/setup-guide enforces token and origin and never leaks private val
     if (proc.exitCode === null) {
       try { proc.kill('SIGKILL'); } catch (err) {}
     }
+  }
+});
+
+test('the guide for an own server needs no cloudflared and is only done when hostname and key are there', () => {
+  const own = (overrides) => buildSetupGuide(baseState({ miniAppEnabled: true, tunnelMode: 'relay', ...overrides }));
+  const complete = own({ relayHostSet: true, relayKeySet: true });
+  assert.ok(complete.includes('Address: own server'));
+  assert.ok(complete.includes('### 4. cloudflared. Done.'));
+  assert.ok(complete.includes('### 6. Address. Done.'));
+  assert.ok(complete.includes('do not ask for it in the chat'));
+
+  for (const half of [{ relayHostSet: true, relayKeySet: false }, { relayHostSet: false, relayKeySet: true }]) {
+    const text = own(half);
+    assert.ok(text.includes('### 6. Address\n'), JSON.stringify(half));
+    assert.ok(!text.includes('### 6. Address. Done.'));
   }
 });

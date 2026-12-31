@@ -4,6 +4,28 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.7.0-rc.4] - 2026-12-31
+
+### Added
+
+- **Your own server for the mini app**: use the Telegram mini app without Cloudflare. A small server of yours with Docker passes everything between your phone and your computer. The panel creates the key and shows the commands to copy. See [docs/own-server.md](https://github.com/CHANDARA-code/a2a-panel/blob/main/docs/own-server.md).
+- The mini app now also works when a2a-panel runs in Docker, through your own server.
+- Your own server can stand behind a web server that is already there (Caddy, nginx, OpenResty) or behind a tunnel, for example at home.
+- README: a FAQ about the mini app and your own server.
+- Settings: `A2A_RELAY_HOST`, `A2A_RELAY_KEY`.
+
+### Changed
+
+- Agents, check commands and terminal sessions no longer get the token of your Cloudflare tunnel when you set it as an environment variable.
+
+### Fixed
+
+- Agents give way to your other programs also when they are started by a small script. Before, macOS sometimes lost their lower priority while the script was starting them.
+- A team run that you cancel from the command line or from another program always ends as cancelled. Before, it could end as failed, and the next agent of the run could still start.
+- The buttons at the top of the panel work while a short message like "Log copied" is shown. Before, clicks beside the message were lost for about 3 seconds.
+- Safari: the Accounts page shows the name of each account. Before, it showed only "...".
+- Windows: stopping a task never ends another program that got the number of a just ended child program in that moment.
+
 ## [0.7.0-rc.3] - 2026-12-31
 
 ### Added
@@ -307,7 +329,8 @@ First release on npm.
 - Task logs show each tool call with its argument, failed tool steps, and actions `agy` denied.
 - `GET /tasks/:id` and JSON-RPC `tasks/get` return usage, verification, conversation id and changes for async tasks.
 
-[Unreleased]: https://github.com/CHANDARA-code/a2a-panel/compare/v0.7.0-rc.3...HEAD
+[Unreleased]: https://github.com/CHANDARA-code/a2a-panel/compare/v0.7.0-rc.4...HEAD
+[0.7.0-rc.4]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.7.0-rc.4
 [0.7.0-rc.3]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.7.0-rc.3
 [0.7.0-rc.2]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.7.0-rc.2
 [0.7.0-rc.1]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.7.0-rc.1

@@ -53,6 +53,8 @@ function currentState() {
   const allowedIds = settings.get('A2A_TELEGRAM_ALLOWED_USER_IDS').split(',').filter(Boolean);
   const tunnelHostnameSet = Boolean(settings.get('A2A_TUNNEL_HOSTNAME'));
   const tunnelTokenSet = Boolean(settings.get('A2A_TUNNEL_TOKEN'));
+  const relayHostSet = Boolean(settings.get('A2A_RELAY_HOST'));
+  const relayKeySet = Boolean(settings.get('A2A_RELAY_KEY'));
   const tgStatus = telegram.getStatus();
   const appStatus = miniapp.status();
   const lockStatus = remoteLock.status();
@@ -74,9 +76,11 @@ function currentState() {
     workspaceSet: Boolean(settings.get('A2A_TELEGRAM_WORKSPACE')),
     miniAppEnabled: settings.get('A2A_MINIAPP_ENABLED'),
     cloudflaredFound: Boolean(tunnel.findBinary()),
-    tunnelMode: tunnelHostnameSet || tunnelTokenSet ? 'own' : 'temporary',
+    tunnelMode: relayHostSet || relayKeySet ? 'relay' : tunnelHostnameSet || tunnelTokenSet ? 'own' : 'temporary',
     tunnelHostnameSet,
     tunnelTokenSet,
+    relayHostSet,
+    relayKeySet,
     tunnelState: appStatus.tunnel.state,
     unlockConfigured: Boolean(lockStatus.configured),
     terminalsEnabled: settings.get('A2A_TELEGRAM_TERMINALS'),
@@ -92,16 +96,19 @@ function buildSetupGuide(state) {
     ? `set (${state.chatType === 'group' ? 'group' : 'private'})`
     : 'not set';
   const allowedSummary = state.allowedUsersCount || (state.chatIdSet && state.chatType !== 'group' ? 'only the owner of the private chat' : 'none');
-  const addressSummary = state.tunnelMode === 'own' ? 'own address' : 'temporary';
+  const ownServer = state.tunnelMode === 'relay';
+  const addressSummary = ownServer ? 'own server' : state.tunnelMode === 'own' ? 'own address' : 'temporary';
   const tunnelWords = TUNNEL_STATE_WORDS[state.tunnelState] || 'off';
 
   const botDone = Boolean(state.botTokenSet);
   const chatDone = Boolean(state.chatIdSet && (state.chatType !== 'group' || state.allowedUsersCount > 0));
-  const cloudflaredDone = Boolean(state.cloudflaredFound);
+  const cloudflaredDone = Boolean(state.cloudflaredFound || ownServer);
   const enabledDone = Boolean(state.telegramEnabled && state.miniAppEnabled);
-  const addressDone = state.tunnelMode === 'own'
-    ? Boolean(state.tunnelHostnameSet && state.tunnelTokenSet)
-    : Boolean(state.miniAppEnabled || state.tunnelState === 'online');
+  const addressDone = ownServer
+    ? Boolean(state.relayHostSet && state.relayKeySet)
+    : state.tunnelMode === 'own'
+      ? Boolean(state.tunnelHostnameSet && state.tunnelTokenSet)
+      : Boolean(state.miniAppEnabled || state.tunnelState === 'online');
   const terminalsDone = Boolean(state.unlockConfigured && state.terminalsEnabled);
   const checkDone = Boolean(state.tunnelState === 'online' && state.telegramState === 'listening');
 
@@ -118,9 +125,9 @@ function buildSetupGuide(state) {
   });
 
   const lines = [
-    '# Set up a2a-panel: Telegram bot, mini app and Cloudflare tunnel',
+    '# Set up a2a-panel: Telegram bot, mini app and its connection',
     '',
-    'You help the user set up the Telegram bot, the Telegram mini app and the Cloudflare tunnel on this computer. Go through the steps in order, skip what is already done, ask the user for the steps only they can do, and wait for the answer.',
+    'You help the user set up the Telegram bot, the Telegram mini app and its connection on this computer. The connection is a Cloudflare tunnel or the user\'s own server; ask which one they want. Go through the steps in order, skip what is already done, ask the user for the steps only they can do, and wait for the answer.',
     '',
     '## Rules',
     '',
@@ -156,7 +163,7 @@ function buildSetupGuide(state) {
     'Ask the user to press Start in the bot (for a group: add the bot and send a message there), then press Find my chat in the panel and select their chat. A group needs Allowed user ids and also a private chat with the bot, because Telegram opens the mini app only from a private chat.',
     '',
     stepHeading(4, 'cloudflared', cloudflaredDone),
-    `Install cloudflared on this system: ${installLine(state.platform)}`,
+    `Install cloudflared on this system: ${installLine(state.platform)}. Not needed with the user's own server.`,
     '',
     stepHeading(5, 'Turn it on', enabledDone),
     'Call a2a_config_change with:',
@@ -169,6 +176,8 @@ function buildSetupGuide(state) {
     '',
     stepHeading(6, 'Address', addressDone),
     `Temporary address: nothing to do; the address changes at each start and the button in the bot is updated automatically. Own address: create a tunnel in the Cloudflare dashboard (Networks, Tunnels), add a public hostname with service http://localhost:${miniAppPort}, then ask the user to choose "Your own address" in the panel and enter the hostname and the tunnel token there.`,
+    '',
+    'Own server, without Cloudflare: the user needs a server with a public address, Docker, open ports 80 and 443, and a hostname that points to it. Ask them to choose "Your own server" in the panel, enter the hostname, press "Create key", save, and run the commands shown there on the server. The key is a secret: do not ask for it in the chat. Guide: https://github.com/CHANDARA-code/a2a-panel/blob/main/docs/own-server.md',
     '',
     stepHeading(7, 'Terminals on the phone', terminalsDone),
     'Optional. Ask the user to press "Set up unlock code" in the panel, scan it with an authenticator app, and confirm the 6-digit code. Then turn on A2A_TELEGRAM_TERMINALS (with a2a_config_change or in the panel). Use a private chat.',
@@ -186,8 +195,8 @@ function buildSetupGuide(state) {
     '',
     '- cloudflared is not installed: install it, then press Reconnect.',
     '- Cloudflare did not publish its temporary address: a problem at Cloudflare, or the internet provider blocks trycloudflare.com; the panel tries again automatically, or use your own address.',
-    `- ... does not lead to the mini app: set the public hostname service in Cloudflare to http://localhost:${miniAppPort}.`,
-    '- Cloudflare does not accept the tunnel token: copy the token again and enter it in the panel.',
+    `- ... does not lead to the mini app: set the public hostname service in Cloudflare to http://localhost:${miniAppPort}. Cloudflare does not accept the tunnel token: copy the token again and enter it in the panel.`,
+    '- Own server: the key in the panel and A2A_RELAY_KEY in the .env file on the server have to be the same. Without a valid certificate, wait a minute after the first start, then check the DNS record and that ports 80 and 443 are open.',
     '- Your Telegram account is not allowed: add the number from the message to Allowed user ids.',
     '- This page was open for too long: close the page and open it again from the bot.'
   ];

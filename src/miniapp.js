@@ -5,6 +5,7 @@ const approvals = require('./approvals');
 const actions = require('./remote-actions');
 const remoteLock = require('./remote-lock');
 const tunnel = require('./tunnel');
+const relay = require('./relay-client');
 const { create: createGateway, GatewayError } = require('./miniapp-gateway');
 const { hideSecrets } = require('./secret-filter');
 const usage = require('./usage');
@@ -36,7 +37,10 @@ function connect(next) {
 }
 
 const teams = () => require('./teams');
+const relayChosen = () => Boolean(settings.get('A2A_RELAY_HOST') || settings.get('A2A_RELAY_KEY'));
+const connection = () => (relayChosen() ? relay : tunnel);
 const publicHost = () => {
+  if (relayChosen()) return settings.get('A2A_RELAY_HOST') || null;
   const { url } = tunnel.getStatus();
   return url ? new URL(url).host.toLowerCase() : settings.get('A2A_TUNNEL_HOSTNAME') || null;
 };
@@ -173,10 +177,10 @@ const source = {
 };
 
 function tunnelView() {
-  const state = tunnel.getStatus();
+  const state = connection().getStatus();
   if (!settings.get('A2A_MINIAPP_ENABLED')) return { ...state, state: 'off', url: null };
   const problem = tunnelProblem();
-  return problem ? { ...state, state: 'error', mode: 'own', url: null, lastError: problem, nextTryAt: null } : state;
+  return problem ? { ...state, state: 'error', mode: relayChosen() ? 'relay' : 'own', url: null, lastError: problem, nextTryAt: null } : state;
 }
 
 function status() {
@@ -197,6 +201,10 @@ function changed(topic) {
 }
 
 function tunnelProblem() {
+  if (relayChosen()) {
+    if (!settings.get('A2A_RELAY_KEY')) return 'Add the server key too, or remove the address of your server.';
+    return settings.get('A2A_RELAY_HOST') ? null : 'Add the address of your server too, or remove the server key.';
+  }
   const hostname = settings.get('A2A_TUNNEL_HOSTNAME');
   const token = settings.get('A2A_TUNNEL_TOKEN');
   if (Boolean(hostname) === Boolean(token)) return null;
@@ -257,6 +265,11 @@ async function openGateway(port) {
 let applied = '';
 let tokenUsed = '';
 
+function disconnect() {
+  tunnel.configure(null);
+  relay.configure(null);
+}
+
 async function reconfigure() {
   const enabled = settings.get('A2A_MINIAPP_ENABLED');
   const botToken = settings.get('A2A_TELEGRAM_BOT_TOKEN');
@@ -269,7 +282,7 @@ async function reconfigure() {
     if (applied) {
       applied = '';
       auth.signOutAll();
-      tunnel.configure(null);
+      disconnect();
       closeGateway();
     }
     publish();
@@ -279,15 +292,22 @@ async function reconfigure() {
   const port = settings.get('A2A_MINIAPP_PORT');
   if (applied !== String(port) || !listening.listening) {
     applied = String(port);
-    tunnel.configure(null);
+    disconnect();
     if (!(await openGateway(port))) {
       publish();
       return;
     }
   }
-  const token = settings.get('A2A_TUNNEL_TOKEN');
-  if (tunnelProblem()) tunnel.configure(null);
-  else tunnel.configure({ port: listening.port, instance, hostname: settings.get('A2A_TUNNEL_HOSTNAME'), token, bin: settings.get('A2A_CLOUDFLARED_BIN') });
+  const { port: used } = listening;
+  if (tunnelProblem()) {
+    disconnect();
+  } else if (relayChosen()) {
+    tunnel.configure(null);
+    relay.configure({ port: used, instance, hostname: settings.get('A2A_RELAY_HOST'), key: settings.get('A2A_RELAY_KEY') });
+  } else {
+    relay.configure(null);
+    tunnel.configure({ port: used, instance, hostname: settings.get('A2A_TUNNEL_HOSTNAME'), token: settings.get('A2A_TUNNEL_TOKEN'), bin: settings.get('A2A_CLOUDFLARED_BIN') });
+  }
   changed();
   publish();
   await updateButton();
@@ -297,7 +317,7 @@ function reconnect() {
   if (!settings.get('A2A_MINIAPP_ENABLED')) return status();
   buttonKey = buttonKey && 'changed';
   if (!listening.listening) reconfigure().catch(() => {});
-  else tunnel.reconnect();
+  else connection().reconnect();
   return status();
 }
 
@@ -311,13 +331,16 @@ function telegramReady() {
 
 function stopNow() {
   tunnel.stopNow();
+  relay.stopNow();
   closeGateway();
 }
 
-tunnel.onChange(() => {
-  publish();
-  updateButton().catch(() => {});
-});
+for (const way of [tunnel, relay]) {
+  way.onChange(() => {
+    publish();
+    updateButton().catch(() => {});
+  });
+}
 approvals.onChange(() => changed());
 
 module.exports = { connect, reconfigure, reconnect, status, changed, stopNow, telegramReady, publicUrl: () => tunnelView().url, isListening: () => listening.listening };

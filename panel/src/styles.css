@@ -59,6 +59,10 @@ textarea.preset-editor {
   white-space: nowrap;
 }
 
+.ant-message .ant-message-list-content {
+  pointer-events: none;
+}
+
 .session-terminal-host .xterm {
   height: 100%;
 }

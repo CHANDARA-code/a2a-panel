@@ -34,7 +34,8 @@ https://github.com/user-attachments/assets/9fc3335d-5e1a-44a3-8db2-5e69468beff8
 - **Presets**: your coding style and stack as markdown, sent to the specialists they apply to.
 - **Terminal sessions**: shells and agents that keep running, on this computer or over SSH. Agents in different sessions can hand each other tasks and share notes.
 - **Telegram remote control**: check on agents, start work, approve plans, answer your leader and, with an unlock code, use your terminal sessions from your phone.
-- **Telegram mini app**: a control page inside Telegram with live status, logs and approval cards. It reaches your computer through a Cloudflare tunnel, without an open port.
+- **Telegram mini app**: a control page inside Telegram with live status, logs and approval cards. It reaches your computer without an open port, through a Cloudflare tunnel or your own server.
+- **Your own server instead of Cloudflare**: a small Docker setup on a server of yours connects your phone with your computer. See [docs/own-server.md](docs/own-server.md).
 - **Approvals**: agents ask before a risky step, and you decide in the panel or on your phone.
 - **Setup by asking**: tell your AI what you want, and it sets limits, budgets, teams, presets and accounts. Risky changes wait for your approval.
 - **Teams that repair themselves**: a failed task is tried again in a different way, and the leader can order fixes after its review.
@@ -118,6 +119,23 @@ docker compose up -d
 ```
 
 Open http://localhost:5188/dashboard and sign in to your agents under **Accounts**. Sign-ins, settings, updates, Claude Code and Telegram: [docs/docker.md](docs/docker.md).
+
+### Your own server for the Telegram mini app (optional)
+
+The mini app works through a free Cloudflare tunnel. If you don't want to depend on it, use a small server of yours with Docker and a hostname. In the panel choose **Settings, Telegram mini app, Your own server** and press **Create key**. Then run the commands it shows on your server:
+
+```bash
+mkdir -p a2a-relay && cd a2a-relay
+curl -fsSLO https://raw.githubusercontent.com/CHANDARA-code/a2a-panel/main/docker/relay/compose.yaml
+cat > .env <<'END'
+A2A_RELAY_HOST=panel.example.com
+A2A_RELAY_KEY=your-key
+END
+chmod 600 .env
+docker compose up -d
+```
+
+It gets its https certificate by itself. Your agents and projects stay on your computer; the server only passes the mini app on. Needs 0.7.0-rc.4 or newer. Without a domain, updates and more: [docs/own-server.md](docs/own-server.md). Problems: [FAQ](#faq).
 
 ### Verify download integrity (optional)
 
@@ -542,11 +560,72 @@ do myself.
 
 </details>
 
+## FAQ
+
+<details>
+<summary>Do I need a server or Cloudflare at all?</summary>
+
+No. The panel on your computer and the Telegram bot work without both. Only the **mini app**, the control page on your phone, needs a way to your computer: a free Cloudflare tunnel or [your own server](docs/own-server.md).
+
+</details>
+
+<details>
+<summary>My server already uses the ports 80 and 443</summary>
+
+Start only the relay on another local port and let your web server pass the hostname on. Ready settings for Caddy, nginx and OpenResty: [The server already has a web server](docs/own-server.md#the-server-already-has-a-web-server).
+
+</details>
+
+<details>
+<summary>My server is at home, behind a router</summary>
+
+`curl -4 https://ifconfig.co/port/443` on the server shows whether it can be reached from the internet. If not, forward the ports 80 and 443 in your router, or [let a tunnel lead to the relay](docs/own-server.md#the-server-is-at-home-or-cannot-be-reached-from-the-internet).
+
+</details>
+
+<details>
+<summary>My domain is at Cloudflare: grey or orange cloud?</summary>
+
+Grey (**DNS only**). Then only your own server is between your phone and your computer. Connections through Cloudflare work too, but then Cloudflare can read them.
+
+</details>
+
+<details>
+<summary>The panel says my hostname does not answer, and names an address I don't know</summary>
+
+The DNS record is probably missing. Some internet providers answer with an address of their own instead of "not found". Ask another DNS server: `dig @1.1.1.1 +short panel.example.com`. If it prints nothing, add a record of type A with the address of your server.
+
+</details>
+
+<details>
+<summary>No valid certificate</summary>
+
+Wait a minute after the first start. Then check that the DNS record points to your server and that port 80 is open. `docker compose logs https` shows the reason.
+
+</details>
+
+<details>
+<summary>Docker is installed, but does not work</summary>
+
+`docker: command not found` over ssh on a Mac: `export PATH="$PATH:/usr/local/bin:/opt/homebrew/bin"`. Commands that hang and never answer: quit Docker Desktop and open it again.
+
+</details>
+
+<details>
+<summary>How do I remove my own server again?</summary>
+
+`docker compose down --volumes --rmi all` in the folder `a2a-relay`, then delete the folder and the DNS record. In the panel switch the mini app off or back to Cloudflare.
+
+</details>
+
+More messages and what to do: [Your own server](docs/own-server.md#when-something-does-not-work).
+
 ## How it works
 
 ```
  Claude Code (leader)          Telegram (your phone)
-        | MCP stdio                   | long polling, no open port
+        | MCP stdio                   | bot: long polling, no open port
+        |                             | mini app: Cloudflare or your own server
         v                             v
  a2a-panel MCP server  <---->  a2a-panel server (127.0.0.1:5188)
                                 web panel, tasks, teams, usage
@@ -570,6 +649,7 @@ do myself.
 | [Terminal sessions](docs/sessions.md) | Shells and agents that keep running, teamwork between them, SSH computers |
 | [Telegram remote control](docs/telegram.md) | Bot setup, commands, talking to your team leader, terminals on your phone |
 | [Telegram mini app](docs/mini-app.md) | Control page on your phone, Cloudflare tunnel, approvals |
+| [Your own server](docs/own-server.md) | The mini app without Cloudflare: a small Docker relay on your server |
 | [Plugins](docs/plugins.md) | The market, what a plugin can and cannot do, writing your own |
 | [Security, limits and verification](docs/limits-and-safety.md) | Security model, settings and limits, usage tracking, verification gate |
 | [HTTP and JSON-RPC API](docs/api.md) | Endpoints and the event stream |

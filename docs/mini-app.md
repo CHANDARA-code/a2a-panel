@@ -1,15 +1,15 @@
 # Telegram mini app
 
-A control page for your agents that opens inside Telegram: see what runs, read logs, start work, answer requests. It reaches your computer through a Cloudflare tunnel, so no port is opened on your computer or router.
+A control page for your agents that opens inside Telegram: see what runs, read logs, start work, answer requests. It reaches your computer through a Cloudflare tunnel or [your own server](own-server.md), so no port is opened on your computer or router.
 
 ```
-your phone ── Telegram ── Cloudflare ── tunnel ── mini app gateway (this computer)
+your phone ── Telegram ── Cloudflare or your own server ── mini app gateway (this computer)
 ```
 
 ## Set it up
 
 1. Connect your bot first: see [telegram.md](telegram.md).
-2. Install `cloudflared`, the program that opens the tunnel:
+2. Install `cloudflared`, the program that opens the tunnel. With [your own server](own-server.md) you don't need it:
 
    | System | Command |
    |---|---|
@@ -25,21 +25,23 @@ If your bot works in a group, add your Telegram user id under **Allowed user ids
 
 In the panel under Settings, press **Copy setup text** in the card **Set up Telegram and the mini app with an AI** and paste it into Claude Code, Codex or Antigravity. It lists every step, marks what is already done on this computer, and contains no tokens, ids or addresses.
 
-### Temporary or own address
+### Three ways to reach your computer
 
-| | Temporary address | Your own address |
-|---|---|---|
-| Needs | Nothing | A free Cloudflare account and a domain there |
-| Address | New at every start. The button in the bot is updated for you | Always the same |
-| Reliability | For trying. Cloudflare promises nothing, and sometimes an address never becomes reachable. The panel then asks for another one | For daily use |
+| | Temporary address | Your own address | Your own server |
+|---|---|---|---|
+| Needs | Nothing | A free Cloudflare account and a domain there | A small server with Docker, and a hostname |
+| Uses Cloudflare | Yes | Yes | No |
+| Address | New at every start. The button in the bot is updated for you | Always the same | Always the same |
+| Reliability | For trying. Cloudflare promises nothing, and sometimes an address never becomes reachable. The panel then asks for another one | For daily use | For daily use, as reliable as your server |
+| Guide | Nothing to do | Below | [Your own server](own-server.md) |
 
-For your own address:
+For your own address at Cloudflare:
 
 1. In the Cloudflare dashboard open Networks, Tunnels and create a tunnel. Copy its token, the long text after `--token`.
 2. Add a public hostname, for example `panel.example.com`, with the service `http://localhost:5189`.
 3. Enter the hostname and the token in the panel and save.
 
-Send only this port to the tunnel, never the panel's own port 5188. The panel is made for this computer only and refuses requests from other addresses.
+Send only this port to a tunnel, never the panel's own port 5188. The panel is made for this computer only and refuses requests from other addresses.
 
 ## What you can do
 
@@ -116,11 +118,11 @@ What to know:
 
 Telegram signs who opened the page, and the panel checks this signature with your bot token. Only the allowed user ids get in (or you alone, when the bot works in a private chat). A copied link is useless without that.
 
-The page can reach only what is listed here. Of your accounts it shows the name, tokens, limits and budget. Sign-ins, settings, keys and the rest of the panel cannot be reached through the tunnel. Text that looks like a password or key is hidden in logs.
+The page can reach only what is listed here. Of your accounts it shows the name, tokens, limits and budget. Sign-ins, settings, keys and the rest of the panel cannot be reached through the tunnel or your server. Text that looks like a password or key is hidden in logs.
 
 Whoever controls your unlocked phone and your Telegram account can use the page. Terminal sessions and your own conversations also need the code from your authenticator app. If your phone is lost: turn the mini app off in the panel, and end the Telegram sessions of that phone.
 
-Your agents' texts pass through Cloudflare, encrypted on the way to and from it. Cloudflare could technically read them.
+Your agents' texts pass through Cloudflare, encrypted on the way to and from it. Cloudflare could technically read them. With [your own server](own-server.md) they pass only through that server.
 
 ## When something does not work
 
@@ -133,4 +135,6 @@ Your agents' texts pass through Cloudflare, encrypted on the way to and from it.
 | Your Telegram account is not allowed | Add the number from the message to **Allowed user ids** |
 | This page was open for too long | Close the page and open it again from the bot |
 
-In Docker, `cloudflared` is not part of the image, so the mini app is not available there.
+Messages about your own server are explained in [own-server.md](own-server.md#when-something-does-not-work).
+
+In Docker, `cloudflared` is not part of the image. Use [your own server](own-server.md) there.

@@ -1,0 +1,41 @@
+name: a2a-relay
+
+services:
+  relay:
+    image: ghcr.io/chandara-code/a2a-panel:${A2A_VERSION:-next}
+    build: https://github.com/CHANDARA-code/a2a-panel.git#main
+    restart: unless-stopped
+    user: "65534:65534"
+    entrypoint: ["tini", "--", "node", "/app/src/relay-server.js"]
+    command: []
+    environment:
+      A2A_RELAY_KEY: ${A2A_RELAY_KEY:?Write A2A_RELAY_KEY=... into the .env file next to compose.yaml. Create one with openssl rand -hex 32}
+      A2A_RELAY_BIND: 0.0.0.0
+    healthcheck:
+      test: ["CMD", "node", "/app/src/relay-server.js", "--check"]
+      interval: 30s
+      timeout: 5s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 100
+    mem_limit: 256m
+
+  https:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    command: ["caddy", "reverse-proxy", "--from", "${A2A_RELAY_HOST:?Write A2A_RELAY_HOST=panel.example.com into the .env file next to compose.yaml}", "--to", "relay:8080"]
+    depends_on: [relay]
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - certificates:/data
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  certificates:

@@ -400,9 +400,17 @@ function accountOverrides(target) {
   return {};
 }
 
+const CONNECTION_KEYS = ['A2A_TUNNEL_TOKEN', 'A2A_RELAY_KEY'];
+
+function withoutConnectionKeys(baseEnv = process.env) {
+  const env = { ...baseEnv };
+  for (const name of CONNECTION_KEYS) delete env[name];
+  return env;
+}
+
 function accountEnv(target, baseEnv = process.env) {
   const account = signInAccount(target);
-  const env = { ...baseEnv, ...accountOverrides(account) };
+  const env = { ...withoutConnectionKeys(baseEnv), ...accountOverrides(account) };
   if (!account.system) {
     for (const name of REMOVED_ENV[account.provider] || []) delete env[name];
   }
@@ -1258,6 +1266,7 @@ module.exports = {
   deleteAccount,
   resolveAccount,
   accountEnv,
+  withoutConnectionKeys,
   listModels,
   accountOverrides,
   withoutAccount,

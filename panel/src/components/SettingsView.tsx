@@ -6,6 +6,7 @@ import { api } from "../api";
 import type { MiniAppStatus, RemoteLockStatus, SettingEntry, SettingValue, TelegramChat, TelegramStatus } from "../api";
 import { useServerEvent } from "../events";
 import { formatDateTime } from "../format";
+import { OwnServerSetup } from "./OwnServerSetup";
 import { RemoteLockModal } from "./RemoteLockModal";
 
 interface SettingsViewProps {
@@ -33,6 +34,7 @@ const PLACEHOLDERS: Record<string, string> = {
   A2A_TELEGRAM_WORKSPACE: "/Users/you/projects/my-app",
   A2A_TUNNEL_HOSTNAME: "panel.example.com",
   A2A_TUNNEL_TOKEN: "eyJhIjoi...",
+  A2A_RELAY_HOST: "panel.example.com",
   A2A_CLOUDFLARED_BIN: "Empty looks for cloudflared on this computer",
 };
 
@@ -56,12 +58,23 @@ const TUNNEL_STATUS_BADGES: Record<MiniAppStatus["tunnel"]["state"], "success" |
 
 const CLOUDFLARED_LINUX_URL = "https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/";
 
-type TunnelAddressMode = "temporary" | "own";
+type TunnelAddressMode = "temporary" | "own" | "relay";
+
+const TUNNEL_KEYS = ["A2A_TUNNEL_HOSTNAME", "A2A_TUNNEL_TOKEN"];
+const RELAY_KEYS = ["A2A_RELAY_HOST", "A2A_RELAY_KEY"];
+const REMOVED_BY_MODE: Record<TunnelAddressMode, string[]> = {
+  temporary: [...TUNNEL_KEYS, ...RELAY_KEYS],
+  own: RELAY_KEYS,
+  relay: [],
+};
+const HIDDEN_BY_MODE: Record<TunnelAddressMode, string[]> = { ...REMOVED_BY_MODE, relay: TUNNEL_KEYS };
+
+const isFilled = (entry?: SettingEntry) => Boolean(entry?.isSet) || Boolean(String(entry?.value ?? "").trim());
 
 function savedTunnelMode(entries: SettingEntry[]): TunnelAddressMode {
-  const host = entries.find((entry) => entry.key === "A2A_TUNNEL_HOSTNAME");
-  const token = entries.find((entry) => entry.key === "A2A_TUNNEL_TOKEN");
-  return Boolean(String(host?.value ?? "").trim()) || Boolean(token?.isSet) ? "own" : "temporary";
+  const anyOf = (keys: string[]) => entries.some((entry) => keys.includes(entry.key) && isFilled(entry));
+  if (anyOf(RELAY_KEYS)) return "relay";
+  return anyOf(TUNNEL_KEYS) ? "own" : "temporary";
 }
 
 const unitOf = (entry: SettingEntry) => DISPLAY_UNITS[entry.key] ?? { unit: entry.unit ?? "", factor: 1 };
@@ -142,7 +155,7 @@ function SettingField({ entry, value, onChange, onReset, extra, disabled }: Fiel
         disabled={locked}
         autoComplete="off"
         aria-label={entry.label}
-        placeholder={entry.isSet ? "Saved. Type a new token to replace it" : PLACEHOLDERS[entry.key]}
+        placeholder={entry.isSet ? "Saved. Type a new one to replace it" : PLACEHOLDERS[entry.key]}
         onChange={(event) => onChange(event.target.value.trim())}
       />
     );
@@ -258,6 +271,8 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
     setDraft((current) => ({ ...current, [key]: value }));
   };
 
+  const [justSavedRelayKey, setJustSavedRelayKey] = useState("");
+
   const save = async (group: Group, values: Record<string, SettingValue | null>) => {
     if (!Object.keys(values).length) return;
     setSaving(group);
@@ -268,6 +283,7 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
       entriesRef.current = next;
       setEntries(next);
       setDraft(merged);
+      if ("A2A_RELAY_KEY" in values) setJustSavedRelayKey(String(values.A2A_RELAY_KEY ?? ""));
       if (group === "miniapp") {
         tunnelModeDirtyRef.current = false;
         setTunnelMode(savedTunnelMode(next));
@@ -294,38 +310,27 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
 
   const tunnelHostEntry = byKey.get("A2A_TUNNEL_HOSTNAME");
   const tunnelTokenEntry = byKey.get("A2A_TUNNEL_TOKEN");
-  const tunnelModeLocked = tunnelHostEntry?.source === "env" || tunnelTokenEntry?.source === "env";
+  const relayHostEntry = byKey.get("A2A_RELAY_HOST");
+  const relayKeyEntry = byKey.get("A2A_RELAY_KEY");
+  const tunnelModeLocked = [tunnelHostEntry, tunnelTokenEntry, relayHostEntry, relayKeyEntry].some((entry) => entry?.source === "env");
   const ownHostFilled = Boolean(String(draft.A2A_TUNNEL_HOSTNAME ?? tunnelHostEntry?.value ?? "").trim());
   const ownTokenFilled = Boolean(String(draft.A2A_TUNNEL_TOKEN ?? "").trim()) || Boolean(tunnelTokenEntry?.isSet);
+  const relayHostTyped = String(draft.A2A_RELAY_HOST ?? relayHostEntry?.value ?? "").trim();
+  const relayKeyTyped = String(draft.A2A_RELAY_KEY ?? "").trim();
+  const ownServerIncomplete = tunnelMode === "relay" && (!relayHostTyped || !(relayKeyTyped || relayKeyEntry?.isSet));
   const ownAddressIncomplete = tunnelMode === "own" && (!ownHostFilled || !ownTokenFilled);
 
   const changedIn = (group: Group) => {
     const values: Record<string, SettingValue | null> = {};
     for (const entry of entries ?? []) {
       if (entry.group !== group || entry.source === "env") continue;
-      if (
-        group === "miniapp" &&
-        tunnelMode === "temporary" &&
-        (entry.key === "A2A_TUNNEL_HOSTNAME" || entry.key === "A2A_TUNNEL_TOKEN")
-      ) {
-        continue;
-      }
+      if (group === "miniapp" && HIDDEN_BY_MODE[tunnelMode].includes(entry.key)) continue;
       if (isDirty(entry, draft[entry.key])) values[entry.key] = draft[entry.key];
     }
-    if (group === "miniapp" && tunnelMode === "temporary") {
-      if (
-        tunnelHostEntry &&
-        tunnelHostEntry.source !== "env" &&
-        (Boolean(String(tunnelHostEntry.value ?? "").trim()) || tunnelHostEntry.source === "file")
-      ) {
-        values.A2A_TUNNEL_HOSTNAME = null;
-      }
-      if (
-        tunnelTokenEntry &&
-        tunnelTokenEntry.source !== "env" &&
-        (Boolean(tunnelTokenEntry.isSet) || tunnelTokenEntry.source === "file")
-      ) {
-        values.A2A_TUNNEL_TOKEN = null;
+    if (group === "miniapp") {
+      for (const key of REMOVED_BY_MODE[tunnelMode]) {
+        const entry = byKey.get(key);
+        if (entry && entry.source !== "env" && (isFilled(entry) || entry.source === "file")) values[key] = null;
       }
     }
     return values;
@@ -335,14 +340,11 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
     if (tunnelModeLocked) return;
     tunnelModeDirtyRef.current = nextMode !== savedTunnelMode(entriesRef.current);
     setTunnelMode(nextMode);
-    if (nextMode === "temporary") {
-      setDraft((current) => {
-        const next = { ...current };
-        if (tunnelHostEntry?.source !== "env") next.A2A_TUNNEL_HOSTNAME = "";
-        if (tunnelTokenEntry?.source !== "env") next.A2A_TUNNEL_TOKEN = "";
-        return next;
-      });
-    }
+    setDraft((current) => {
+      const next = { ...current };
+      for (const key of REMOVED_BY_MODE[nextMode]) if (byKey.has(key)) next[key] = "";
+      return next;
+    });
   };
 
   const handleReconnectMiniApp = async () => {
@@ -350,9 +352,9 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
     try {
       const next = await api.reconnectMiniApp();
       setMiniApp(next);
-      message.success("Reconnecting tunnel");
+      message.success("Reconnecting");
     } catch (err) {
-      message.error(err instanceof Error ? err.message : "Could not reconnect the tunnel");
+      message.error(err instanceof Error ? err.message : "Could not reconnect");
     } finally {
       setReconnectingMiniApp(false);
     }
@@ -529,16 +531,18 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
 
   const miniAppStatusLine = (() => {
     if (!miniApp) return "Checking…";
+    const ownServer = miniApp.tunnel.mode === "relay";
     if (miniApp.tunnel.state === "off") return "Off. Turn the switch on and save to open the mini app.";
     if (miniApp.tunnel.state === "missing") return "cloudflared is not installed.";
-    if (miniApp.tunnel.state === "starting") return "Starting tunnel…";
-    if (miniApp.tunnel.state === "online") return "Online.";
+    if (miniApp.tunnel.state === "starting") return ownServer ? "Connecting to your server…" : "Starting tunnel…";
+    if (miniApp.tunnel.state === "online") return ownServer ? "Online through your own server." : "Online.";
     if (miniApp.tunnel.state === "reconnecting") {
       const parts = ["Reconnecting…"];
       if (miniApp.tunnel.nextTryAt) parts.push(`Next try: ${formatDateTime(miniApp.tunnel.nextTryAt)}.`);
       if (miniApp.tunnel.lastError) parts.push(`Last problem: ${miniApp.tunnel.lastError}`);
       return parts.join(" ");
     }
+    if (ownServer) return `Not connected to your server. ${miniApp.tunnel.lastError ?? ""}`.trim();
     return miniApp.tunnel.lastError ? `Tunnel error: ${miniApp.tunnel.lastError}` : "Tunnel error: could not start the tunnel.";
   })();
 
@@ -843,7 +847,7 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
       <Card title="Telegram mini app">
         <Flex vertical gap={20}>
           <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
-            A control page inside Telegram, reached through a Cloudflare tunnel with no open port on your computer. Only the people allowed to use your bot can open it, and everything sensitive waits for approval.
+            A control page inside Telegram, reached through a Cloudflare tunnel or your own server, with no open port on your computer. Only the people allowed to use your bot can open it, and everything sensitive waits for approval.
           </Typography.Paragraph>
 
           {telegramNeedsSetup && (
@@ -861,7 +865,7 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
             <Card size="small">
               <Flex vertical gap={10}>
                 <Flex justify="space-between" align={isMobile ? "flex-start" : "center"} vertical={isMobile} gap={8}>
-                  <Flex align="center" gap={8} wrap style={{ minWidth: 0 }}>
+                  <Flex align="baseline" gap={8} style={{ minWidth: 0 }}>
                     <Badge status={miniApp ? TUNNEL_STATUS_BADGES[miniApp.tunnel.state] : "default"} />
                     <Typography.Text style={{ wordBreak: "break-word", overflowWrap: "anywhere" }}>
                       {miniAppStatusLine}
@@ -953,7 +957,7 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
           </Flex>
 
           <Flex vertical gap={12}>
-            <Typography.Text strong>Tunnel address</Typography.Text>
+            <Typography.Text strong>How your phone reaches this computer</Typography.Text>
             <Radio.Group
               value={tunnelMode}
               disabled={tunnelModeLocked}
@@ -973,6 +977,14 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
                     <Typography.Text strong>Your own address</Typography.Text>
                     <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                       Keep the same hostname every time using your own Cloudflare tunnel.
+                    </Typography.Text>
+                  </Flex>
+                </Radio>
+                <Radio value="relay">
+                  <Flex vertical gap={2}>
+                    <Typography.Text strong>Your own server</Typography.Text>
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      Without Cloudflare: a small server of yours with Docker passes everything on.
                     </Typography.Text>
                   </Flex>
                 </Radio>
@@ -1014,6 +1026,23 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
                 </Flex>
               </Card>
             )}
+
+            {tunnelMode === "relay" && (
+              <OwnServerSetup
+                host={relayHostTyped}
+                newKey={relayKeyTyped || (relayKeyEntry?.isSet ? justSavedRelayKey : "")}
+                keySaved={Boolean(relayKeyEntry?.isSet)}
+                keyLocked={relayKeyEntry?.source === "env"}
+                onCreateKey={(key) => change("A2A_RELAY_KEY", key)}
+                fields={
+                  <div style={grid}>
+                    {field("A2A_RELAY_HOST")}
+                    {field("A2A_RELAY_KEY")}
+                  </div>
+                }
+                incomplete={ownServerIncomplete}
+              />
+            )}
           </Flex>
 
           {field("A2A_APPROVAL_MINUTES")}
@@ -1036,7 +1065,7 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
             ]}
           />
 
-          {groupFooter("miniapp", ownAddressIncomplete)}
+          {groupFooter("miniapp", ownAddressIncomplete || ownServerIncomplete)}
         </Flex>
       </Card>
 

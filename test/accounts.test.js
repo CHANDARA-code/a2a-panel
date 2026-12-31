@@ -895,6 +895,18 @@ test('on Windows a task stays stoppable when its process number was used before 
   assert.strictEqual(out, 'our program, true, true, false');
 });
 
+test('on Windows a program that got the number of a child that just ended is left alone', () => {
+  const out = onFakeWindows(`
+    const at = (ms) => '/Date(' + ms + ')/';
+    const table = [[900001, 1, at(5000)], [900002, 900001, at(6000)], [900003, 900001, at(6000)], [900004, 900001, at(6000)]];
+    alive.add(900002).add(900003).add(900004);
+    lookups = [table, [[900002, 1, at(9000)], [900003, 900001, at(6000)]]];
+    killProcessTree(900001, 'SIGTERM');
+    console.log(stopped.join(', '));
+  `);
+  assert.strictEqual(out, '/PID 900001 /T /F, /PID 900003 /T /F');
+});
+
 test('on Windows stopping a task never ends an older program that only carries a reused parent number', () => {
   const out = onFakeWindows(`
     const at = (ms) => '/Date(' + ms + ')/';

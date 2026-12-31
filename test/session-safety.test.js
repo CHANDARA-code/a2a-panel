@@ -288,6 +288,16 @@ test('withoutAccount removes account values and restores the home folder', () =>
   assert.ok(nested.A2A_ACCOUNT_VARS.split(',').includes('SOME_KEY'));
 });
 
+test('no agent gets the keys of the mini app connection, whatever its account', () => {
+  const base = { PATH: '/bin', A2A_RELAY_KEY: 'relay-secret', A2A_TUNNEL_TOKEN: 'tunnel-secret', A2A_RELAY_HOST: 'panel.example.com' };
+  for (const [id, provider, system] of [['claude', 'claude', true], ['claude-2', 'claude', false], ['codex', 'codex', true], ['agy', 'agy', true]]) {
+    const env = accounts.accountEnv({ id, provider, system, home: path.join(accountsDir, id) }, base);
+    assert.ok(!JSON.stringify(env).includes('-secret'), id);
+    assert.strictEqual(env.A2A_RELAY_HOST, 'panel.example.com');
+  }
+  assert.strictEqual(base.A2A_RELAY_KEY, 'relay-secret');
+});
+
 test('hiding secrets stays fast on long text without spaces', () => {
   for (const text of ['token-'.repeat(3400), 'a-'.repeat(10000), 'a+'.repeat(10000), `http://${'u'.repeat(20000)}`]) {
     const times = [1, 2, 3].map(() => {
