@@ -92,6 +92,8 @@ jobs:
         env:
           A2A_TEST_AGENTS: claude codex agy
         run: ./docker/test.sh --no-build
+      - name: Connect a computer through the own-server relay
+        run: ./docker/relay/test.sh
 
   test:
     needs: panel

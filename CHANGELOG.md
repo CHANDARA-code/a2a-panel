@@ -4,6 +4,16 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- **Your own server for the mini app**: use the Telegram mini app without Cloudflare. A small server of yours with Docker passes everything between your phone and your computer. The panel creates the key and shows the commands to copy. See [docs/own-server.md](https://github.com/CHANDARA-code/a2a-panel/blob/main/docs/own-server.md).
+- The mini app now also works when a2a-panel runs in Docker, through your own server.
+- Settings: `A2A_RELAY_HOST`, `A2A_RELAY_KEY`.
+
+### Changed
+
+- Agents, check commands and terminal sessions no longer get the token of your Cloudflare tunnel when you set it as an environment variable.
+
 ## [0.7.0-rc.3] - 2026-12-31
 
 ### Added

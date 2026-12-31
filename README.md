@@ -34,7 +34,8 @@ https://github.com/user-attachments/assets/9fc3335d-5e1a-44a3-8db2-5e69468beff8
 - **Presets**: your coding style and stack as markdown, sent to the specialists they apply to.
 - **Terminal sessions**: shells and agents that keep running, on this computer or over SSH. Agents in different sessions can hand each other tasks and share notes.
 - **Telegram remote control**: check on agents, start work, approve plans, answer your leader and, with an unlock code, use your terminal sessions from your phone.
-- **Telegram mini app**: a control page inside Telegram with live status, logs and approval cards. It reaches your computer through a Cloudflare tunnel, without an open port.
+- **Telegram mini app**: a control page inside Telegram with live status, logs and approval cards. It reaches your computer without an open port, through a Cloudflare tunnel or your own server.
+- **Your own server instead of Cloudflare**: a small Docker setup on a server of yours connects your phone with your computer. See [docs/own-server.md](docs/own-server.md).
 - **Approvals**: agents ask before a risky step, and you decide in the panel or on your phone.
 - **Setup by asking**: tell your AI what you want, and it sets limits, budgets, teams, presets and accounts. Risky changes wait for your approval.
 - **Teams that repair themselves**: a failed task is tried again in a different way, and the leader can order fixes after its review.
@@ -118,6 +119,23 @@ docker compose up -d
 ```
 
 Open http://localhost:5188/dashboard and sign in to your agents under **Accounts**. Sign-ins, settings, updates, Claude Code and Telegram: [docs/docker.md](docs/docker.md).
+
+### Your own server for the Telegram mini app (optional)
+
+The mini app works through a free Cloudflare tunnel. If you don't want to depend on it, use a small server of yours with a public address, Docker and a hostname. In the panel choose **Settings, Telegram mini app, Your own server** and press **Create key**. Then run the commands it shows on your server:
+
+```bash
+mkdir -p a2a-relay && cd a2a-relay
+curl -fsSLO https://raw.githubusercontent.com/CHANDARA-code/a2a-panel/main/docker/relay/compose.yaml
+cat > .env <<'END'
+A2A_RELAY_HOST=panel.example.com
+A2A_RELAY_KEY=your-key
+END
+chmod 600 .env
+docker compose up -d
+```
+
+It gets its https certificate by itself. Your agents and projects stay on your computer; the server only passes the mini app on. Needs 0.7.0-rc.4 or newer. Without a domain, updates and problems: [docs/own-server.md](docs/own-server.md).
 
 ### Verify download integrity (optional)
 
@@ -546,7 +564,8 @@ do myself.
 
 ```
  Claude Code (leader)          Telegram (your phone)
-        | MCP stdio                   | long polling, no open port
+        | MCP stdio                   | bot: long polling, no open port
+        |                             | mini app: Cloudflare or your own server
         v                             v
  a2a-panel MCP server  <---->  a2a-panel server (127.0.0.1:5188)
                                 web panel, tasks, teams, usage
@@ -570,6 +589,7 @@ do myself.
 | [Terminal sessions](docs/sessions.md) | Shells and agents that keep running, teamwork between them, SSH computers |
 | [Telegram remote control](docs/telegram.md) | Bot setup, commands, talking to your team leader, terminals on your phone |
 | [Telegram mini app](docs/mini-app.md) | Control page on your phone, Cloudflare tunnel, approvals |
+| [Your own server](docs/own-server.md) | The mini app without Cloudflare: a small Docker relay on your server |
 | [Plugins](docs/plugins.md) | The market, what a plugin can and cannot do, writing your own |
 | [Security, limits and verification](docs/limits-and-safety.md) | Security model, settings and limits, usage tracking, verification gate |
 | [HTTP and JSON-RPC API](docs/api.md) | Endpoints and the event stream |

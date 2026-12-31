@@ -272,7 +272,9 @@ function formatOverview(config) {
   }
   if (!app.enabled) {
     missing.push('Mini app is off: { action: "settings.set", values: { A2A_MINIAPP_ENABLED: true } }.');
-  } else if (Boolean(app.tunnelHostname) !== Boolean(app.tunnelTokenSet)) {
+  } else if (Boolean(app.relayHost) !== Boolean(app.relayKeySet)) {
+    missing.push(`The connection to the user's own server is incomplete: { action: "settings.set", values: { ${app.relayHost ? 'A2A_RELAY_KEY' : 'A2A_RELAY_HOST'}: "<value>" } }.`);
+  } else if (!app.relayHost && Boolean(app.tunnelHostname) !== Boolean(app.tunnelTokenSet)) {
     const key = app.tunnelHostname ? 'A2A_TUNNEL_TOKEN' : 'A2A_TUNNEL_HOSTNAME';
     missing.push(`Mini app custom tunnel is incomplete: { action: "settings.set", values: { ${key}: "<value>" } }.`);
   }
@@ -396,7 +398,8 @@ function formatTelegram(config) {
     `Workspace: ${tg.workspace || 'not set'}`,
     `Terminal control: ${tg.terminals ? 'on' : 'off'}`,
     `Mini app: ${app.enabled ? 'on' : 'off'} (gateway: ${app.gatewayListening ? `listening on port ${app.port}` : `not listening, port ${app.port}`}, access: ${app.accessWho}, ${app.accessCount} allowed)`,
-    `Tunnel: ${app.tunnelState} (mode: ${app.tunnelMode}${app.tunnelHostname ? `, hostname: ${app.tunnelHostname}` : ''}, token: ${app.tunnelTokenSet ? 'set' : 'not set'}${app.tunnelUrl ? `, url: ${app.tunnelUrl}` : ''})`
+    `Tunnel: ${app.tunnelState} (mode: ${app.tunnelMode}${app.tunnelHostname ? `, hostname: ${app.tunnelHostname}` : ''}, token: ${app.tunnelTokenSet ? 'set' : 'not set'}${app.tunnelUrl ? `, url: ${app.tunnelUrl}` : ''})`,
+    `Own server: ${app.relayHost || 'not set'}, key: ${app.relayKeySet ? 'set' : 'not set'}`
   ];
   if (tg.lastError) lines.push(`Telegram error: ${tg.lastError}`);
   if (app.tunnelError) lines.push(`Tunnel error: ${app.tunnelError}`);
@@ -408,7 +411,9 @@ function formatTelegram(config) {
   if (!tg.enabled) missing.push('Enable Telegram (A2A_TELEGRAM_ENABLED: true)');
   if (tg.chatType === 'group' && tg.allowedUsersCount === 0) missing.push('Allowed user ids for group chat (A2A_TELEGRAM_ALLOWED_USER_IDS)');
   if (tg.allowRun && !tg.workspace) missing.push('Workspace for /run (A2A_TELEGRAM_WORKSPACE)');
-  if (app.enabled && Boolean(app.tunnelHostname) !== Boolean(app.tunnelTokenSet)) {
+  if (app.enabled && Boolean(app.relayHost) !== Boolean(app.relayKeySet)) {
+    missing.push(app.relayHost ? 'Server key (A2A_RELAY_KEY)' : 'Address of the own server (A2A_RELAY_HOST)');
+  } else if (app.enabled && !app.relayHost && Boolean(app.tunnelHostname) !== Boolean(app.tunnelTokenSet)) {
     missing.push(app.tunnelHostname ? 'Tunnel token (A2A_TUNNEL_TOKEN)' : 'Tunnel hostname (A2A_TUNNEL_HOSTNAME)');
   }
   if (missing.length) {

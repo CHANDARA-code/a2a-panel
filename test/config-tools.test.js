@@ -24,6 +24,7 @@ const FAKE_CODEX = path.join(__dirname, `fake-codex${FAKE_EXT}`);
 const TOKEN = 'f'.repeat(64);
 const BOT_TOKEN = '123456789:AAH' + 'b'.repeat(32);
 const TUNNEL_TOKEN = 'T'.repeat(32) + 'SecretTunnelToken9900';
+const RELAY_KEY = 'R'.repeat(32) + 'SecretRelayKey7711';
 const API_KEY_SECRET = 'sk-ant-secret-key-' + 'k'.repeat(24);
 
 const FREE_SETTINGS_EXPECTED = new Set([
@@ -319,6 +320,8 @@ function sampleSettingValue(setting, sb) {
   if (setting.key === 'A2A_TELEGRAM_CHAT_ID') return '7770001';
   if (setting.key === 'A2A_TELEGRAM_ALLOWED_USER_IDS') return '7770001,7770002';
   if (setting.key === 'A2A_TUNNEL_HOSTNAME') return 'panel.example.com';
+  if (setting.key === 'A2A_RELAY_HOST') return 'relay.invalid';
+  if (setting.key === 'A2A_RELAY_KEY') return RELAY_KEY;
   if (setting.key === 'A2A_NPM_REGISTRY') return 'https://registry.example.com';
   if (setting.key === 'A2A_PLUGIN_MARKET') return 'https://plugins.example.com/market.json';
   if (setting.type === 'path') return sb.workspace;
@@ -608,16 +611,16 @@ test('secrets (bot token, tunnel token, API key) never appear in answers, approv
   try {
     const call = mcp.startToolCall('a2a_config_change', {
       changes: [
-        { action: 'settings.set', values: { A2A_TELEGRAM_BOT_TOKEN: BOT_TOKEN, A2A_TUNNEL_TOKEN: TUNNEL_TOKEN } },
+        { action: 'settings.set', values: { A2A_TELEGRAM_BOT_TOKEN: BOT_TOKEN, A2A_TUNNEL_TOKEN: TUNNEL_TOKEN, A2A_RELAY_KEY: RELAY_KEY } },
         { action: 'account.create', id: 'api-secret-acc', service: 'anthropic', label: 'Anthropic API', apiKey: API_KEY_SECRET }
       ],
-      reason: `Configure secrets ${BOT_TOKEN} ${TUNNEL_TOKEN} ${API_KEY_SECRET}`
+      reason: `Configure secrets ${BOT_TOKEN} ${TUNNEL_TOKEN} ${RELAY_KEY} ${API_KEY_SECRET}`
     });
 
     const card = await waitFor(async () => (await sb.pendingApprovals()).find((a) => a.kind === 'config-change'));
     assert.strictEqual(card.risk, 'high');
     const cardJson = JSON.stringify(card);
-    for (const secret of [BOT_TOKEN, TUNNEL_TOKEN, API_KEY_SECRET]) {
+    for (const secret of [BOT_TOKEN, TUNNEL_TOKEN, RELAY_KEY, API_KEY_SECRET]) {
       assert.ok(!cardJson.includes(secret), 'secret leaked in approval card');
     }
     assert.ok(card.facts.some((f) => f.label === 'Bot token' && f.value.includes('new value (hidden)')));
@@ -645,7 +648,7 @@ test('secrets (bot token, tunnel token, API key) never appear in answers, approv
       sb.output,
       mcp.getStderr()
     ];
-    for (const secret of [BOT_TOKEN, TUNNEL_TOKEN, API_KEY_SECRET]) {
+    for (const secret of [BOT_TOKEN, TUNNEL_TOKEN, RELAY_KEY, API_KEY_SECRET]) {
       for (const blob of textsToCheck) {
         assert.ok(!blob.includes(secret), 'secret leaked in output');
       }
@@ -663,7 +666,7 @@ test('secrets (bot token, tunnel token, API key) never appear in answers, approv
     for (const file of walkFiles(sb.root)) {
       if (allowedSecretFiles.has(path.resolve(file))) continue;
       const content = fs.readFileSync(file, 'utf-8');
-      for (const secret of [BOT_TOKEN, TUNNEL_TOKEN, API_KEY_SECRET]) {
+      for (const secret of [BOT_TOKEN, TUNNEL_TOKEN, RELAY_KEY, API_KEY_SECRET]) {
         assert.ok(!content.includes(secret), `secret leaked in ${file}`);
       }
     }
@@ -958,4 +961,27 @@ test('accounts read and GET /api/config never expose emails or sign-in folders',
     await mcp.close();
     await sb.stopServer();
   }
+});
+
+test('a half filled own server is reported with the part that is missing, never with the key', async () => {
+  const cases = [
+    [{ A2A_RELAY_HOST: 'relay.invalid' }, 'A2A_RELAY_KEY', 'Server key (A2A_RELAY_KEY)'],
+    [{ A2A_RELAY_KEY: RELAY_KEY }, 'A2A_RELAY_HOST', 'Address of the own server (A2A_RELAY_HOST)']
+  ];
+  await Promise.all(cases.map(async ([extraEnv, missingKey, missingWords]) => {
+    const sb = await createSandbox({ A2A_MINIAPP_ENABLED: 'true', ...extraEnv });
+    sb.env.A2A_MINIAPP_PORT = String(sb.appPort);
+    await sb.startServer();
+    const mcp = spawnMcp(sb.env);
+    try {
+      const overview = await mcp.callTool('a2a_config_read', { area: 'overview' });
+      assert.ok(overview.text.includes(`The connection to the user's own server is incomplete: { action: "settings.set", values: { ${missingKey}: "<value>" } }.`), overview.text);
+      const telegramArea = await mcp.callTool('a2a_config_read', { area: 'telegram' });
+      assert.ok(telegramArea.text.includes(missingWords), telegramArea.text);
+      for (const text of [overview.text, telegramArea.text, sb.output]) assert.ok(!text.includes(RELAY_KEY));
+    } finally {
+      await mcp.close();
+      await sb.stopServer();
+    }
+  }));
 });

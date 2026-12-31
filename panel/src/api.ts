@@ -522,7 +522,7 @@ export interface MiniAppStatus {
   gateway: { listening: boolean; port: number; error: string | null };
   tunnel: {
     state: MiniAppTunnelState;
-    mode: "temporary" | "own";
+    mode: "temporary" | "own" | "relay";
     url: string | null;
     since: string | null;
     restarts: number;
