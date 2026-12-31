@@ -11,6 +11,10 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 - Plugins run in a closed frame. They get only the data shown on their card, never the token or logs, and they cannot start or approve anything. The panel stops a plugin that tries to open another page.
 - Setting: `A2A_PLUGIN_MARKET`.
 
+### Fixed
+
+- **Move here** ends only Claude Code in the other window. Before, another program could be taken for Claude Code when "claude" was only part of a folder name in its command.
+
 ## [0.7.0-rc.2] - 2026-12-30
 
 ### Added

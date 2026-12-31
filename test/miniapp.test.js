@@ -994,6 +994,7 @@ test('sessions from the phone: start, rename, interrupt, stop, start again, dele
     return (await main.app('GET', `/api/sessions/${id}/screen`, { token })).body.text;
   };
   const lastStart = () => main.agentStarts().at(-1);
+  const programs = [];
 
   await refused('session-start', { kind: 'claude', workspace: main.workspace }, /locked/, 423);
   for (const url of ['/api/conversations', `/api/conversations/claude/${TALK}`]) assert.strictEqual((await main.app('GET', url, { token })).status, 423);
@@ -1112,13 +1113,21 @@ test('sessions from the phone: start, rename, interrupt, stop, start again, dele
       return file;
     };
     fs.rmSync(saved.running);
-    const program = (code) => {
-      const child = spawn(process.execPath, ['-e', code, 'claude'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    const program = (code, name = 'claude') => {
+      const child = spawn(process.execPath, ['-e', code, name], { stdio: ['ignore', 'pipe', 'ignore'] });
+      programs.push(child);
       return new Promise((resolve) => child.stdout.once('data', () => resolve(child)));
     };
     const desk = await program('console.log(1); setInterval(() => {}, 1000)');
     const deskFile = openAt(desk.pid, Date.now() - 3600000);
     assert.match((await decide(await ask('session-continue', window))).error, /left alone/, 'a newer program with the same number is not it');
+    const stranger = await program('console.log(1); setInterval(() => {}, 1000)', '/projects/claude-tools/server.js');
+    const strangerFile = openAt(stranger.pid);
+    fs.rmSync(deskFile);
+    assert.match((await decide(await ask('session-continue', window))).error, /left alone/, 'a folder named claude does not make it Claude Code');
+    assert.strictEqual(stranger.signalCode, null);
+    stranger.kill();
+    fs.rmSync(strangerFile);
     openAt(desk.pid, Date.now(), 'claude-desktop');
     assert.match((await ask('session-continue', window)).body.approval.title, /^Continue a copy of/);
     openAt(desk.pid);
@@ -1168,6 +1177,7 @@ test('sessions from the phone: start, rename, interrupt, stop, start again, dele
     assert.strictEqual((await main.app('POST', `/api/approvals/${beforeLock.body.approval.id}/decision`, { token, body: { decision: 'approve', fingerprint: beforeLock.body.approval.fingerprint } })).status, 423);
     assert.strictEqual((await sessions()).length, starts);
   } finally {
+    for (const child of programs) child.kill();
     for (const { id, state } of await sessions()) {
       if (state !== 'stopped') await main.panel('POST', `/api/sessions/${id}/stop`, {});
       await main.panel('DELETE', `/api/sessions/${id}`);
