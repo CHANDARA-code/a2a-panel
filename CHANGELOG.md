@@ -7,7 +7,7 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 ### Added
 
 - **Plugin market**: a new Plugins page in the panel. A plugin adds its own page, is one HTML file, and is downloaded only when you install it, so the panel stays small. Install, update and remove with one click or with `a2a-panel plugin`. Anyone can write one and add it to the market. See [docs/plugins.md](https://github.com/CHANDARA-code/a2a-panel/blob/main/docs/plugins.md).
-- **Agent Office**, the first plugin: your agents are people in a small pixel office. They type while they work, wave when they need you, take a break and go home when the work is done. Click a person to open the task or session.
+- **Agent Office**, the first plugin: your agents are people in a small pixel office. They type while they work, wave when they need you, take a break and go home when the work is done. Click a person to open the task or session. It keeps going when a task fails, is cancelled or ends at once, when the panel restarts and when data is damaged.
 - Plugins run in a closed frame. They get only the data shown on their card, never the token or logs, and they cannot start or approve anything. The panel stops a plugin that tries to open another page.
 - Setting: `A2A_PLUGIN_MARKET`.
 
