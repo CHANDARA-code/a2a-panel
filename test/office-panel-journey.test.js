@@ -23,6 +23,10 @@ const home = path.join(box, 'home');
 const logs = path.join(box, 'logs');
 const workspace = path.join(box, 'coffee-shop');
 const market = { broken: false };
+const officeMarket = () => {
+  const { plugins, ...list } = buildMarketData(MARKET_DIR);
+  return { ...list, plugins: plugins.filter(({ id }) => id === 'agent-office') };
+};
 let base;
 let env;
 let server;
@@ -110,7 +114,7 @@ before(async () => {
   for (const folder of [home, logs, workspace, path.join(box, 'data')]) fs.mkdirSync(folder);
   fs.writeFileSync(path.join(box, 'data', 'token'), TOKEN);
   market.server = http.createServer((req, res) => {
-    if (req.url === '/market.json') return res.end(JSON.stringify(buildMarketData(MARKET_DIR)));
+    if (req.url === '/market.json') return res.end(JSON.stringify(officeMarket()));
     if (market.broken || req.url !== '/agent-office/index.html') { res.statusCode = 500; return res.end('broken'); }
     return res.end(fs.readFileSync(path.join(MARKET_DIR, 'agent-office', 'index.html')));
   });
