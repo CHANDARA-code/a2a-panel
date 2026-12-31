@@ -348,6 +348,7 @@ const FAKE_SERVICE_TOOL = `#!/bin/sh
 pidfile="$FAKE_SERVICE/pid"
 begin() {
   [ -f "$FAKE_SERVICE/refuse" ] && { echo "service refused" >&2; exit 5; }
+  [ -f "$pidfile" ] && kill -0 "$(cat "$pidfile")" 2>/dev/null && return
   "$FAKE_NODE" "$FAKE_SERVER" >/dev/null 2>&1 &
   echo $! > "$pidfile"
 }

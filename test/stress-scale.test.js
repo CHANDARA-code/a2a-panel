@@ -164,15 +164,18 @@ test('checkAccount enforces concurrency cap (<= 6) and deduplicates simultaneous
   let current = 0;
   let maxSeen = 0;
   let totalRequests = 0;
+  let openGateway;
+  const allRequestsArrived = new Promise((resolve) => { openGateway = resolve; });
   const gateway = http.createServer((req, res) => {
     current++;
     totalRequests++;
     if (current > maxSeen) maxSeen = current;
-    setTimeout(() => {
+    if (current === 6) setTimeout(openGateway, 500);
+    allRequestsArrived.then(() => setTimeout(() => {
       current--;
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ data: [{ id: 'model-1' }] }));
-    }, 40);
+    }, 40));
   });
   await new Promise((resolve) => gateway.listen(0, '127.0.0.1', resolve));
   cleanups.push(() => gateway.close());

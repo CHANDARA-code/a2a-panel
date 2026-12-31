@@ -50,6 +50,7 @@ async function openBrowser({ args = [] } = {}) {
     '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check',
     '--disable-extensions', '--disable-background-networking', '--use-mock-keychain', ...(process.env.CI ? ['--no-sandbox'] : []), ...args, 'about:blank'
   ], { stdio: ['ignore', 'ignore', 'pipe'] });
+  proc.stderr.unref();
   let output = '';
   const address = await new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -104,26 +105,51 @@ async function openBrowser({ args = [] } = {}) {
     socket.send(JSON.stringify({ id: next, method, params, sessionId }));
   });
 
-  async function openPage(url, { width = 390, height = 844, privateWindow = true } = {}) {
+  async function openPage(url, { width = 390, height = 844, phone = true, privateWindow = true } = {}) {
     const { browserContextId } = privateWindow ? await call('Target.createBrowserContext') : {};
     const { targetId } = await call('Target.createTarget', { url: 'about:blank', browserContextId });
     const { sessionId } = await call('Target.attachToTarget', { targetId, flatten: true });
     const send = (method, params) => call(method, params, sessionId);
     const errors = [];
+    const frames = new Map();
+    const inside = new Map();
     pages.set(sessionId, ({ method, params }) => {
+      if (method === 'Target.attachedToTarget' && params.targetInfo.type === 'iframe') {
+        frames.set(params.sessionId, params.targetInfo.url);
+        pages.set(params.sessionId, (message) => {
+          if (message.method === 'Runtime.exceptionThrown') errors.push(message.params.exceptionDetails.exception?.description || message.params.exceptionDetails.text);
+        });
+        call('Runtime.enable', {}, params.sessionId).catch(() => {});
+      }
+      if (method === 'Target.detachedFromTarget') {
+        frames.delete(params.sessionId);
+        pages.delete(params.sessionId);
+      }
+      if (method === 'Runtime.executionContextCreated' && params.context.auxData?.isDefault) inside.set(params.context.id, params.context.auxData.frameId);
+      if (method === 'Runtime.executionContextDestroyed') inside.delete(params.executionContextId);
+      if (method === 'Runtime.executionContextsCleared') inside.clear();
       if (method === 'Fetch.requestPaused') {
         send('Fetch.fulfillRequest', { requestId: params.requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'text/javascript' }], body: Buffer.from(TELEGRAM_SCRIPT).toString('base64') }).catch(() => {});
       }
       if (method === 'Runtime.exceptionThrown') errors.push(params.exceptionDetails.exception?.description || params.exceptionDetails.text);
     });
+    await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
     await send('Fetch.enable', { patterns: [{ urlPattern: 'https://telegram.org/*' }] });
     await send('Runtime.enable');
     await send('Network.enable');
-    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true });
+    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: phone ? 2 : 1, mobile: phone });
 
     const page = { errors, send };
     page.run = async (expression) => {
       const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+      if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text);
+      return result.value;
+    };
+    page.inFrame = async (expression) => {
+      const own = [...frames.keys()].at(-1);
+      const context = [...inside].filter(([, frameId]) => frameId !== targetId).at(-1);
+      if (!own && !context) return null;
+      const { result, exceptionDetails } = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, ...(own ? {} : { contextId: context[0] }) }, own || sessionId);
       if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text);
       return result.value;
     };
