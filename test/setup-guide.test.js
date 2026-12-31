@@ -30,7 +30,7 @@ function trackProc(proc) {
 }
 
 function stopProc(proc) {
-  if (!proc || proc.exitCode !== null) return;
+  if (!proc || proc.exitCode !== null || proc.signalCode !== null) return;
   try {
     if (proc.pid) killProcessTree(proc.pid, 'SIGTERM');
     else proc.kill('SIGTERM');

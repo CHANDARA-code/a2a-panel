@@ -283,29 +283,41 @@ function localeProcessStart(pid) {
   }
 }
 
-function listDescendants(rootPid, force = false) {
+const startTime = (start) => Number((/Date\((\d+)/.exec(start || '') || [])[1]) || 0;
+
+function processTree(rootPid, force = false, rootStart = '') {
   const rows = processRows(force);
+  const startOf = (pid) => startTime(rows.has(pid) ? rows.get(pid).start : pid === Number(rootPid) ? rootStart : '');
   const children = new Map();
   for (const [pid, row] of rows) {
     if (!children.has(row.ppid)) children.set(row.ppid, []);
     children.get(row.ppid).push(pid);
   }
   const found = [];
+  let touchesOtherPrograms = false;
   const queue = [Number(rootPid)];
   while (queue.length) {
-    for (const child of children.get(queue.shift()) || []) {
+    const parent = queue.shift();
+    for (const child of children.get(parent) || []) {
       if (child === process.pid) continue;
+      const childStart = startOf(child);
+      if (childStart && childStart < startOf(parent)) {
+        touchesOtherPrograms = true;
+        continue;
+      }
       found.push(child);
       queue.push(child);
     }
   }
-  return found;
+  return { found, touchesOtherPrograms };
 }
 
-function isGroupAlive(pid) {
+const listDescendants = (rootPid, force) => processTree(rootPid, force).found;
+
+function isGroupAlive(pid, start = '') {
   if (isWindows) {
     if (processExists(pid)) return true;
-    return listDescendants(pid).some((child) => processExists(child));
+    return processTree(pid, false, start).found.some((child) => processExists(child));
   }
   try {
     process.kill(-pid, 0);
@@ -321,15 +333,15 @@ function forceStopOnWindows(pid, withChildren) {
   } catch (err) {}
 }
 
-function killProcessTree(pid, signal = 'SIGTERM') {
+function killProcessTree(pid, signal = 'SIGTERM', start = '') {
   const id = Number(pid);
   if (!Number.isInteger(id) || id <= 0) return;
   if (isWindows) {
-    const descendants = listDescendants(id, true);
-    const containsUs = process.ppid === id || descendants.includes(process.ppid);
-    forceStopOnWindows(id, !containsUs);
+    const { found: descendants, touchesOtherPrograms } = processTree(id, true, start);
+    const wholeTree = !touchesOtherPrograms && process.ppid !== id && !descendants.includes(process.ppid);
+    forceStopOnWindows(id, wholeTree);
     for (const target of descendants) {
-      if (processExists(target)) forceStopOnWindows(target, !containsUs);
+      if (processExists(target)) forceStopOnWindows(target, wholeTree);
     }
     return;
   }
