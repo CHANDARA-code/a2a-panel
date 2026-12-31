@@ -19,6 +19,7 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 ### Fixed
 
 - Agents give way to your other programs also when they are started by a small script. Before, macOS sometimes lost their lower priority while the script was starting them.
+- A team run that you cancel from the command line or from another program always ends as cancelled. Before, it could end as failed, and the next agent of the run could still start.
 
 ## [0.7.0-rc.3] - 2026-12-31
 
