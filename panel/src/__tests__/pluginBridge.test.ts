@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Approval, Session, Task } from "../api";
-import { buildState, folderName, parseMessage } from "../pluginBridge";
+import type { Account, Approval, Session, Task } from "../api";
+import { accountsOf, buildState, folderName, parseMessage } from "../pluginBridge";
 
 function makeTask(overrides: Partial<Task> = {}): Task {
   return {
@@ -248,5 +248,31 @@ describe("pluginBridge", () => {
     expect(parseMessage({ a2a: 1, type: "open", what: "task", id: "" })).toBeNull();
     expect(parseMessage({ a2a: 1, type: "open", what: "task", id: "x".repeat(200) })).toBeNull();
     expect(parseMessage({ a2a: 1, type: "open", what: "settings" })).toBeNull();
+  });
+
+  it("keeps accounts out until a plugin asks for them and never invents a list", () => {
+    const sources = { tasks: [], sessions: [], approvals: [] };
+    const options = { theme: "light", reducedMotion: false, services: ["openrouter"] } as const;
+    const secret = { id: "or-1", provider: "claude", label: "  Work\n key  ", model: null, status: { state: "signed-out", detail: "SECRET" }, apiKey: { service: "openrouter", last4: "9999", baseUrl: "http://secret" } } as unknown as Account;
+
+    expect(buildState(["tasks"], { ...sources, accounts: [secret] }, options).data).toEqual({ tasks: [] });
+    expect(buildState(["accounts"], sources, options).data).toEqual({});
+    expect(buildState(["accounts"], { ...sources, accounts: null }, options).data).toEqual({ accounts: null });
+    expect(buildState(["accounts"], { ...sources, accounts: [secret] }, { theme: "light", reducedMotion: false }).data).toEqual({ accounts: [] });
+    expect(buildState(["accounts"], { ...sources, accounts: [secret] }, options).data).toEqual({
+      accounts: [{ id: "or-1", label: "Work key", service: "openrouter", provider: "claude", model: null, state: "signed-out" }],
+    });
+    expect(accountsOf([{ ...secret, label: "" }], ["openrouter"])[0].label).toBe("or-1");
+  });
+
+  it("accepts the account messages only with a usable id", () => {
+    const open = (fields: Record<string, unknown>) => parseMessage({ a2a: 1, type: "open", ...fields });
+    expect(open({ what: "accounts", id: { evil: true } })).toEqual({ type: "open", what: "accounts" });
+    expect(open({ what: "connect", id: "openrouter" })).toEqual({ type: "open", what: "connect", id: "openrouter" });
+    expect(open({ what: "new-task", id: "or-1" })).toEqual({ type: "open", what: "new-task", id: "or-1" });
+    for (const what of ["connect", "new-task"]) {
+      for (const id of [undefined, null, "", 5, {}, ["openrouter"], "x".repeat(129)]) expect(open({ what, id })).toBeNull();
+    }
+    expect(open({ what: "settings" })).toBeNull();
   });
 });

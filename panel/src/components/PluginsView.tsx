@@ -21,6 +21,7 @@ const READ_LABELS: Record<PluginRead, string> = {
   titles: "their titles",
   sessions: "your sessions",
   approvals: "waiting approvals",
+  accounts: "your accounts of this service (name, model and state, never the key)",
 };
 
 const DOCS_URL = "https://github.com/CHANDARA-code/a2a-panel/blob/main/docs/plugins.md";

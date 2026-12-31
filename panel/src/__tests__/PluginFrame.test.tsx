@@ -119,6 +119,8 @@ function renderFrame(overrides: Partial<Parameters<typeof PluginFrame>[0]> = {})
     onOpenTask: vi.fn(),
     onOpenSession: vi.fn(),
     onOpenApprovals: vi.fn(),
+    onOpenAccounts: vi.fn(),
+    onNewTask: vi.fn(),
     ...overrides,
   };
   const view = render(

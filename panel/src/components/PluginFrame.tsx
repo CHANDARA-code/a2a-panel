@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { Alert, Button, Flex, Skeleton, Typography, theme } from "antd";
 import { ArrowLeftOutlined, FullscreenExitOutlined, FullscreenOutlined, ReloadOutlined } from "@ant-design/icons";
 import { api } from "../api";
-import type { Approval, Plugin, Session, Task } from "../api";
+import type { Approval, Plugin, ProviderId, Session, Task } from "../api";
 import { useServerEvent } from "../events";
-import { buildState, parseMessage } from "../pluginBridge";
+import { accountsOf, buildState, parseMessage } from "../pluginBridge";
 import { useTheme } from "../theme";
+import { usePluginAccounts } from "../usePluginAccounts";
+
+const ApiKeyModal = lazy(() => import("./ApiKeyModal").then((m) => ({ default: m.ApiKeyModal })));
 
 export interface PluginFrameProps {
   pluginId: string;
@@ -19,11 +22,15 @@ export interface PluginFrameProps {
   onOpenTask: (id: string) => void;
   onOpenSession: (id?: string) => void;
   onOpenApprovals: () => void;
+  onOpenAccounts: () => void;
+  onNewTask: (account: string) => void;
 }
 
 const READY_TIMEOUT_MS = 8000;
 const STATE_THROTTLE_MS = 250;
 const OPEN_THROTTLE_MS = 500;
+const ALL_ENGINES: ProviderId[] = ["claude", "codex"];
+const NO_SERVICES: string[] = [];
 
 function readReducedMotion(): boolean {
   return Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
@@ -40,6 +47,8 @@ export function PluginFrame({
   onOpenTask,
   onOpenSession,
   onOpenApprovals,
+  onOpenAccounts,
+  onNewTask,
 }: PluginFrameProps) {
   const { token } = theme.useToken();
   const { mode } = useTheme();
@@ -53,6 +62,7 @@ export function PluginFrame({
   const [stopped, setStopped] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(readReducedMotion);
+  const [connecting, setConnecting] = useState<string | null>(null);
 
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -73,6 +83,10 @@ export function PluginFrame({
   onOpenSessionRef.current = onOpenSession;
   const onOpenApprovalsRef = useRef(onOpenApprovals);
   onOpenApprovalsRef.current = onOpenApprovals;
+  const onOpenAccountsRef = useRef(onOpenAccounts);
+  onOpenAccountsRef.current = onOpenAccounts;
+  const onNewTaskRef = useRef(onNewTask);
+  onNewTaskRef.current = onNewTask;
 
   useEffect(() => {
     const mq = window.matchMedia?.("(prefers-reduced-motion: reduce)");
@@ -113,11 +127,20 @@ export function PluginFrame({
   });
 
   const activePlugin = resolvedPlugin?.id === pluginId ? resolvedPlugin : null;
+  const services = activePlugin?.services ?? NO_SERVICES;
+  const { known, refresh: refreshAccounts } = usePluginAccounts(Boolean(activePlugin?.reads.includes("accounts")));
+  const accounts = known && known.accounts;
+  const servicesRef = useRef(services);
+  servicesRef.current = services;
+  const connectingRef = useRef(connecting);
+  connectingRef.current = connecting;
+  const accountsRef = useRef(accounts);
+  accountsRef.current = accounts;
 
   const statePayload = useMemo(() => {
     if (!activePlugin) return null;
-    return buildState(activePlugin.reads, { tasks, sessions, approvals }, { theme: mode, reducedMotion });
-  }, [activePlugin, tasks, sessions, approvals, mode, reducedMotion]);
+    return buildState(activePlugin.reads, { tasks, sessions, approvals, accounts }, { theme: mode, reducedMotion, services });
+  }, [activePlugin, tasks, sessions, approvals, accounts, services, mode, reducedMotion]);
 
   const stateJson = useMemo(() => (statePayload ? JSON.stringify(statePayload) : null), [statePayload]);
 
@@ -180,6 +203,7 @@ export function PluginFrame({
     setReady(false);
     setTimedOut(false);
     setStopped(false);
+    setConnecting(null);
     loadsRef.current = 0;
 
     if (!activePlugin) return;
@@ -235,28 +259,46 @@ export function PluginFrame({
       if (parsed.type === "open") {
         const activation = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
         if (activation && !activation.isActive) return;
+        if (connectingRef.current !== null) return;
 
         const now = Date.now();
         if (now - lastOpenAtRef.current < OPEN_THROTTLE_MS) return;
+        const open = (show: () => void) => {
+          lastOpenAtRef.current = now;
+          if (document.fullscreenElement) void document.exitFullscreen?.().catch(() => {});
+          show();
+        };
 
         if (parsed.what === "task") {
-          if (!tasksRef.current.some((item) => item.id === parsed.id)) return;
-          lastOpenAtRef.current = now;
-          onOpenTaskRef.current(parsed.id);
+          if (tasksRef.current.some((item) => item.id === parsed.id)) open(() => onOpenTaskRef.current(parsed.id));
           return;
         }
 
         if (parsed.what === "session") {
-          if (parsed.id !== undefined && !sessionsRef.current.some((item) => item.id === parsed.id)) return;
-          lastOpenAtRef.current = now;
-          onOpenSessionRef.current(parsed.id);
+          const { id } = parsed;
+          if (id === undefined || sessionsRef.current.some((item) => item.id === id)) open(() => onOpenSessionRef.current(id));
           return;
         }
 
         if (parsed.what === "approvals") {
-          lastOpenAtRef.current = now;
-          onOpenApprovalsRef.current();
+          open(() => onOpenApprovalsRef.current());
+          return;
         }
+
+        if (!servicesRef.current.length) return;
+
+        if (parsed.what === "accounts") {
+          open(() => onOpenAccountsRef.current());
+          return;
+        }
+
+        if (parsed.what === "connect") {
+          if (servicesRef.current.includes(parsed.id)) open(() => setConnecting(parsed.id));
+          return;
+        }
+
+        const own = accountsOf(accountsRef.current ?? [], servicesRef.current);
+        if (own.some((account) => account.id === parsed.id)) open(() => onNewTaskRef.current(parsed.id));
       }
     };
 
@@ -394,6 +436,24 @@ export function PluginFrame({
             </div>
           )}
         </div>
+      )}
+
+      {activePlugin && connecting !== null && (
+        <Suspense fallback={null}>
+          <ApiKeyModal
+            open
+            account={null}
+            accounts={accounts ?? []}
+            installed={known?.installed ?? ALL_ENGINES}
+            isMobile={isMobile}
+            initialService={connecting}
+            onClose={() => setConnecting(null)}
+            onSaved={() => {
+              setConnecting(null);
+              void refreshAccounts();
+            }}
+          />
+        </Suspense>
       )}
     </div>
   );

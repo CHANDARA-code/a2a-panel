@@ -1306,6 +1306,21 @@ async function afterSettingsChange() {
   broadcastEvent('settings', {});
 }
 
+function announceAccounts() {
+  broadcastEvent('accounts', {});
+  broadcastEvent('usage', {});
+  miniapp.changed();
+}
+
+const accountsPicture = () => JSON.stringify(accounts.listAccounts().map(({ status, ...account }) => ({ ...account, status: { ...status, checkedAt: undefined } })));
+
+async function handleAccountsAndAnnounce(req, res, method, pathname) {
+  const before = method === 'GET' ? null : accountsPicture();
+  const handled = await handleAccounts(req, res, method, pathname);
+  if (handled && before !== null && accountsPicture() !== before) announceAccounts();
+  return handled;
+}
+
 configChanges.connect({
   onSettingsChanged: afterSettingsChange,
   onTeamsChanged: () => {
@@ -1313,11 +1328,7 @@ configChanges.connect({
     miniapp.changed();
   },
   onPresetsChanged: () => broadcastEvent('presets', {}),
-  onAccountsChanged: () => {
-    broadcastEvent('accounts', {});
-    broadcastEvent('usage', {});
-    miniapp.changed();
-  }
+  onAccountsChanged: announceAccounts
 });
 
 async function handleConfig(req, res, method, pathname, token) {
@@ -1417,12 +1428,12 @@ function servePluginPage(res, pathname) {
   const prefix = `${BASE_PATH}/plugins/`;
   if (!pathname.startsWith(prefix) || pathname === prefix) return false;
   const rest = pathname.slice(prefix.length);
-  const slashMatch = rest.match(/^([a-z][a-z0-9-]{2,39})(\/)?$/);
-  if (!slashMatch) {
+  const trailing = rest.endsWith('/');
+  const id = trailing ? rest.slice(0, -1) : rest;
+  if (!plugins.ID_PATTERN.test(id)) {
     sendText(res, 404, 'Not found');
     return true;
   }
-  const [, id, trailing] = slashMatch;
   if (!trailing) {
     res.writeHead(308, { Location: `${prefix}${id}/`, 'Cache-Control': 'no-store' });
     res.end();
@@ -1680,7 +1691,7 @@ async function handle(req, res, pathname, { token }) {
   }
 
   if (pathname === '/api/accounts' || pathname.startsWith('/api/accounts/')) {
-    if (await handleAccounts(req, res, method, pathname)) return true;
+    if (await handleAccountsAndAnnounce(req, res, method, pathname)) return true;
   }
 
   const iconMatch = pathname.match(/^\/api\/providers\/([\w-]+)\/icon$/);

@@ -274,7 +274,7 @@ test('checkManifest validates every field, strips extras, and rejects bad values
     nested: { a: 1 }
   });
   assert.deepStrictEqual(Object.keys(cleaned).sort(), [
-    'accent', 'art', 'author', 'homepage', 'id', 'license', 'name', 'reads', 'summary', 'version'
+    'accent', 'art', 'author', 'homepage', 'id', 'license', 'name', 'reads', 'services', 'summary', 'version'
   ]);
   assert.deepStrictEqual(cleaned.reads, ['tasks', 'sessions']);
   assert.strictEqual(cleaned.extraField, undefined);
@@ -292,13 +292,14 @@ test('checkManifest validates every field, strips extras, and rejects bad values
   assert.strictEqual(minimal.accent, null);
   assert.strictEqual(minimal.art, null);
   assert.deepStrictEqual(minimal.reads, []);
+  assert.deepStrictEqual(minimal.services, []);
 
   const invalidCases = [
     null,
     [],
     sampleManifest({ id: '' }),
     sampleManifest({ id: 'ab' }),
-    sampleManifest({ id: '1abc' }),
+    sampleManifest({ id: '-abc' }),
     sampleManifest({ id: 'Upper' }),
     sampleManifest({ id: '../x' }),
     sampleManifest({ id: 'x/y' }),
@@ -1206,4 +1207,42 @@ test('the plugin API answers wrong methods and wrong ids clearly, and the comman
   assert.match(broken.stdout, /Market list is not valid JSON/);
   assert.match(broken.stdout, /No plugins offered/);
   await empty.close();
+});
+
+test('a plugin that reads accounts names its services, and ids may start with a digit', () => {
+  const { checkManifest, PluginError } = require('../src/plugins');
+  const good = checkManifest(sampleManifest({ id: '9router', reads: ['accounts', 'tasks'], services: ['9router', '9router', '9router-codex'] }));
+  assert.deepStrictEqual([good.id, good.reads, good.services], ['9router', ['accounts', 'tasks'], ['9router', '9router-codex']]);
+
+  const refused = [
+    [{ reads: ['accounts'] }, /must name its services/],
+    [{ reads: ['accounts'], services: [] }, /must name its services/],
+    ...['openrouter', {}, 5, [5], [null], [''], ['A'], ['-x'], ['a b'], ['../x'], ['x'.repeat(41)], Array.from({ length: 11 }, (_, n) => `service-${n}`)]
+      .map((services) => [{ reads: ['accounts'], services }, /services must be a list/]),
+    ...['123', '-abc', '9R', '9_r', '..', '9/router', 'ab'].map((id) => [{ id }, /at least one letter/])
+  ];
+  for (const [fields, reason] of refused) {
+    assert.throws(() => checkManifest(sampleManifest(fields)), (err) => err instanceof PluginError && err.code === 400 && reason.test(err.message), JSON.stringify(fields));
+  }
+});
+
+test('the gateway plugins in the market are built from their source and stay readable', () => {
+  const { outdatedFiles } = require('../scripts/build-gateway-plugins');
+  const { getService } = require('../src/api-services');
+  assert.deepStrictEqual(outdatedFiles(), []);
+  const { plugins } = JSON.parse(fs.readFileSync(path.join(ROOT, 'plugins', 'market.json'), 'utf-8'));
+  for (const id of ['omniroute', 'openrouter', '9router']) {
+    const plugin = plugins.find((item) => item.id === id);
+    assert.deepStrictEqual(plugin.reads, ['tasks', 'accounts']);
+    assert.deepStrictEqual(plugin.services.map((service) => getService(service).engine), ['claude', 'codex']);
+    const html = fs.readFileSync(path.join(ROOT, 'plugins', id, 'index.html'), 'utf-8');
+    assert.doesNotMatch(html, /__[A-Z_]+__/, 'no placeholder is left');
+    assert.ok(html.split('\n').every((line) => line.length < 900), 'no minified lines');
+  }
+
+  const copy = makeTempDir('a2a-gateway-plugins-');
+  fs.cpSync(path.join(ROOT, 'plugins'), path.join(copy, 'plugins'), { recursive: true });
+  fs.appendFileSync(path.join(copy, 'plugins', 'omniroute', 'index.html'), ' ');
+  fs.rmSync(path.join(copy, 'plugins', '9router', 'plugin.json'));
+  assert.deepStrictEqual(outdatedFiles(copy).map(({ file }) => file.split(path.sep).join('/')), ['plugins/omniroute/index.html', 'plugins/9router/plugin.json']);
 });

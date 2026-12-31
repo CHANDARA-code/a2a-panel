@@ -2,6 +2,27 @@
   "schema": 1,
   "plugins": [
     {
+      "id": "9router",
+      "name": "9Router",
+      "version": "1.0.0",
+      "summary": "Run Claude Code and Codex through 9Router on your computer, with a fallback when a provider is used up.",
+      "author": "CHANDARA-code",
+      "license": "MIT",
+      "homepage": "https://github.com/CHANDARA-code/a2a-panel/blob/main/docs/plugins.md#9router",
+      "reads": [
+        "tasks",
+        "accounts"
+      ],
+      "services": [
+        "9router",
+        "9router-codex"
+      ],
+      "accent": "#b0410e",
+      "art": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 320 180\"><style>@keyframes m{to{stroke-dashoffset:-100}}.p{stroke:#fff;stroke-width:5;stroke-dasharray:0 100;animation:m 2.5s linear infinite}.l{fill:#b0410e;opacity:.45}@media (prefers-reduced-motion:reduce){.p{animation:none;opacity:0}}</style><path fill=\"#b0410e\" d=\"M0 0h320v180H0z\"/><g fill=\"none\" stroke=\"#fff\" stroke-opacity=\".45\" stroke-width=\"2\"><path d=\"M88 58C124 58 120 90 142 90\"/><path d=\"M88 122C124 122 120 90 142 90\"/><path d=\"M198 90C222 90 218 42 236 42\"/><path d=\"M198 90H236\"/><path d=\"M198 90C222 90 218 138 236 138\"/></g><g fill=\"none\" stroke-linecap=\"round\"><path pathLength=\"100\" class=\"p\" style=\"animation-delay:0s\" d=\"M88 58C124 58 120 90 142 90\"/><path pathLength=\"100\" class=\"p\" style=\"animation-delay:-0.5s\" d=\"M88 122C124 122 120 90 142 90\"/><path pathLength=\"100\" class=\"p\" style=\"animation-delay:-1s\" d=\"M198 90C222 90 218 42 236 42\"/><path pathLength=\"100\" class=\"p\" style=\"animation-delay:-1.5s\" d=\"M198 90H236\"/><path pathLength=\"100\" class=\"p\" style=\"animation-delay:-2s\" d=\"M198 90C222 90 218 138 236 138\"/></g><g fill=\"#fff\"><rect x=\"32\" y=\"42\" width=\"56\" height=\"32\" rx=\"9\"/><rect class=\"l\" x=\"44\" y=\"55\" width=\"32\" height=\"6\" rx=\"3\"/><rect x=\"32\" y=\"106\" width=\"56\" height=\"32\" rx=\"9\"/><rect class=\"l\" x=\"44\" y=\"119\" width=\"32\" height=\"6\" rx=\"3\"/><rect x=\"236\" y=\"26\" width=\"56\" height=\"32\" rx=\"9\"/><rect class=\"l\" x=\"248\" y=\"39\" width=\"32\" height=\"6\" rx=\"3\"/><rect x=\"236\" y=\"74\" width=\"56\" height=\"32\" rx=\"9\"/><rect class=\"l\" x=\"248\" y=\"87\" width=\"32\" height=\"6\" rx=\"3\"/><rect x=\"236\" y=\"122\" width=\"56\" height=\"32\" rx=\"9\"/><rect class=\"l\" x=\"248\" y=\"135\" width=\"32\" height=\"6\" rx=\"3\"/><rect x=\"142\" y=\"62\" width=\"56\" height=\"56\" rx=\"16\"/></g><path fill=\"none\" stroke=\"#b0410e\" stroke-width=\"5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M156 90h26M172 78l12 12-12 12\"/></svg>",
+      "bytes": 18721,
+      "sha256": "4e55c0857aca6cef26e0e5d1e0218734ee611bf0e221f1d75fbb1494fa780dde"
+    },
+    {
       "id": "agent-office",
       "name": "Agent Office",
       "version": "1.0.1",
@@ -15,10 +36,53 @@
         "sessions",
         "approvals"
       ],
+      "services": [],
       "accent": "#3a2c40",
       "art": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 320 180\" shape-rendering=\"crispEdges\"><style>@keyframes n{50%{transform:translateY(2px)}}@keyframes b{50%{opacity:.25}}@keyframes c{from{transform:translateX(-60px)}to{transform:translateX(340px)}}@keyframes u{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}.a{animation:n 1s steps(1) infinite}.d{animation:n 1.4s steps(1) infinite}.s{animation:b 1.6s steps(2) infinite}.r{animation:b 2.2s steps(2) infinite}.k{animation:c 14s linear infinite}.q{animation:u 1.6s ease-in-out infinite}@media (prefers-reduced-motion:reduce){*{animation:none!important}}</style><path fill=\"#ead1cc\" d=\"M0 0h320v180H0z\"/><path fill=\"#b5746a\" d=\"M0 128h320v40H0z\"/><path fill=\"#d49a8f\" d=\"M0 128h320v3H0z\"/><path fill=\"#8a5c3c\" d=\"M0 168h320v12H0z\"/><path fill=\"#fbf6ea\" d=\"M20 14h72v52H20zM214 14h72v52h-72z\"/><path fill=\"#5aaee6\" d=\"M25 19h62v42H25zM219 19h62v42h-62z\"/><path fill=\"#fff4cf\" d=\"M66 24h12v12H66z\"/><path fill=\"#fbf6ea\" d=\"M54 19h4v42h-4zM248 19h4v42h-4z\"/><path fill=\"#7a5236\" d=\"M118 42h72v5h-72z\"/><path fill=\"#c8553d\" d=\"M122 24h8v18h-8zM150 20h7v22h-7z\"/><path fill=\"#3f7f6d\" d=\"M131 28h6v14h-6zM160 26h9v16h-9z\"/><path fill=\"#e0b04a\" d=\"M139 22h8v20h-8zM172 30h7v12h-7z\"/><g class=\"a\"><path fill=\"#5b3a29\" d=\"M48 84h28v4h-28z\"/><path fill=\"#5b3a29\" d=\"M44 88h36v4h-36z\"/><path fill=\"#5b3a29\" d=\"M44 92h12v4h-12z\"/><path fill=\"#eab98f\" d=\"M56 92h24v4h-24z\"/><path fill=\"#5b3a29\" d=\"M44 96h8v4h-8z\"/><path fill=\"#eab98f\" d=\"M52 96h24v4h-24z\"/><path fill=\"#5b3a29\" d=\"M44 100h8v4h-8z\"/><path fill=\"#eab98f\" d=\"M52 100h8v4h-8z\"/><path fill=\"#251c2a\" d=\"M60 100h4v4h-4z\"/><path fill=\"#eab98f\" d=\"M64 100h8v4h-8z\"/><path fill=\"#251c2a\" d=\"M72 100h4v4h-4z\"/><path fill=\"#5b3a29\" d=\"M44 104h8v4h-8z\"/><path fill=\"#eab98f\" d=\"M52 104h8v4h-8z\"/><path fill=\"#251c2a\" d=\"M60 104h4v4h-4z\"/><path fill=\"#eab98f\" d=\"M64 104h8v4h-8z\"/><path fill=\"#251c2a\" d=\"M72 104h4v4h-4z\"/><path fill=\"#5b3a29\" d=\"M44 108h4v4h-4z\"/><path fill=\"#eab98f\" d=\"M48 108h28v4h-28z\"/><path fill=\"#eab98f\" d=\"M48 112h28v4h-28z\"/></g><path fill=\"#d9774f\" d=\"M48 116h32v4h-32z\"/><path fill=\"#d9774f\" d=\"M48 120h28v4h-28z\"/><path fill=\"#eab98f\" d=\"M76 120h8v4h-8z\"/><path fill=\"#d9774f\" d=\"M48 124h24v4h-24z\"/><path fill=\"#eab98f\" d=\"M72 124h8v4h-8z\"/><path fill=\"#d9774f\" d=\"M48 128h32v4h-32z\"/><path fill=\"#39405a\" d=\"M48 132h24v4h-24z\"/><path fill=\"#39405a\" d=\"M48 136h36v4h-36z\"/><path fill=\"#39405a\" d=\"M68 140h12v4h-12z\"/><path fill=\"#211b29\" d=\"M68 144h12v4h-12z\"/><path fill=\"#2b2834\" d=\"M96 62h48v36h-48z\"/><path fill=\"#141a2c\" d=\"M100 66h40v28h-40z\"/><path fill=\"#33303a\" d=\"M112 98h16v8h-16z\"/><path fill=\"#c98f5c\" d=\"M66 106h92v6h-92z\"/><path fill=\"#7a4f31\" d=\"M72 112h6v40h-6zM146 112h6v40h-6z\"/><g class=\"s\" fill=\"#ffb48f\"><path d=\"M104 70h20v4h-20z\"/><path d=\"M104 78h30v4h-30z\"/><path d=\"M104 86h14v4h-14z\"/></g><g class=\"d\"><path fill=\"#2b2230\" d=\"M184 84h28v4h-28z\"/><path fill=\"#2b2230\" d=\"M180 88h36v4h-36z\"/><path fill=\"#2b2230\" d=\"M180 92h12v4h-12z\"/><path fill=\"#eab98f\" d=\"M192 92h24v4h-24z\"/><path fill=\"#2b2230\" d=\"M180 96h8v4h-8z\"/><path fill=\"#eab98f\" d=\"M188 96h24v4h-24z\"/><path fill=\"#2b2230\" d=\"M180 100h8v4h-8z\"/><path fill=\"#eab98f\" d=\"M188 100h8v4h-8z\"/><path fill=\"#251c2a\" d=\"M196 100h4v4h-4z\"/><path fill=\"#eab98f\" d=\"M200 100h8v4h-8z\"/><path fill=\"#251c2a\" d=\"M208 100h4v4h-4z\"/><path fill=\"#2b2230\" d=\"M180 104h8v4h-8z\"/><path fill=\"#eab98f\" d=\"M188 104h8v4h-8z\"/><path fill=\"#251c2a\" d=\"M196 104h4v4h-4z\"/><path fill=\"#eab98f\" d=\"M200 104h8v4h-8z\"/><path fill=\"#251c2a\" d=\"M208 104h4v4h-4z\"/><path fill=\"#2b2230\" d=\"M180 108h4v4h-4z\"/><path fill=\"#eab98f\" d=\"M184 108h28v4h-28z\"/><path fill=\"#eab98f\" d=\"M184 112h28v4h-28z\"/></g><path fill=\"#4f7fe0\" d=\"M184 116h32v4h-32z\"/><path fill=\"#4f7fe0\" d=\"M184 120h28v4h-28z\"/><path fill=\"#eab98f\" d=\"M212 120h8v4h-8z\"/><path fill=\"#4f7fe0\" d=\"M184 124h24v4h-24z\"/><path fill=\"#eab98f\" d=\"M208 124h8v4h-8z\"/><path fill=\"#4f7fe0\" d=\"M184 128h32v4h-32z\"/><path fill=\"#39405a\" d=\"M184 132h24v4h-24z\"/><path fill=\"#39405a\" d=\"M184 136h36v4h-36z\"/><path fill=\"#39405a\" d=\"M204 140h12v4h-12z\"/><path fill=\"#211b29\" d=\"M204 144h12v4h-12z\"/><path fill=\"#2b2834\" d=\"M232 62h48v36h-48z\"/><path fill=\"#141a2c\" d=\"M236 66h40v28h-40z\"/><path fill=\"#33303a\" d=\"M248 98h16v8h-16z\"/><path fill=\"#c98f5c\" d=\"M202 106h92v6h-92z\"/><path fill=\"#7a4f31\" d=\"M208 112h6v40h-6zM282 112h6v40h-6z\"/><g class=\"r\" fill=\"#a9c8ff\"><path d=\"M240 70h20v4h-20z\"/><path d=\"M240 78h30v4h-30z\"/><path d=\"M240 86h14v4h-14z\"/></g><g class=\"q\"><path fill=\"#ffd27a\" d=\"M190 52h34v20h-34zM202 72h8v6h-8z\"/><path fill=\"#3a2c40\" d=\"M205 55h4v9h-4zM205 66h4v3h-4z\"/></g><g class=\"k\"><path fill=\"#2a2430\" d=\"M3 147h3v3h-3z\"/><path fill=\"#2a2430\" d=\"M9 147h3v3h-3z\"/><path fill=\"#2a2430\" d=\"M0 150h3v3h-3z\"/><path fill=\"#f0a24e\" d=\"M3 150h3v3h-3z\"/><path fill=\"#2a2430\" d=\"M6 150h3v3h-3z\"/><path fill=\"#f0a24e\" d=\"M9 150h3v3h-3z\"/><path fill=\"#2a2430\" d=\"M12 150h3v3h-3z\"/><path fill=\"#2a2430\" d=\"M27 150h3v3h-3z\"/><path fill=\"#2a2430\" d=\"M0 153h3v3h-3z\"/><path fill=\"#f0a24e\" d=\"M3 153h12v3h-12z\"/><path fill=\"#2a2430\" d=\"M15 153h3v3h-3z\"/><path fill=\"#2a2430\" d=\"M24 153h3v3h-3z\"/><path fill=\"#f0a24e\" d=\"M27 153h3v3h-3z\"/><path fill=\"#2a2430\" d=\"M0 156h3v3h-3z\"/><path fill=\"#2a2430\" d=\"M3 156h3v3h-3z\"/><path fill=\"#f0a24e\" d=\"M6 156h3v3h-3z\"/><path fill=\"#2a2430\" d=\"M9 156h3v3h-3z\"/><path fill=\"#f0a24e\" d=\"M12 156h3v3h-3z\"/><path fill=\"#2a2430\" d=\"M15 156h12v3h-12z\"/><path fill=\"#f0a24e\" d=\"M27 156h3v3h-3z\"/><path fill=\"#2a2430\" d=\"M0 159h3v3h-3z\"/><path fill=\"#fbe9cf\" d=\"M3 159h6v3h-6z\"/><path fill=\"#f0a24e\" d=\"M9 159h18v3h-18z\"/><path fill=\"#2a2430\" d=\"M27 159h3v3h-3z\"/><path fill=\"#2a2430\" d=\"M3 162h3v3h-3z\"/><path fill=\"#f0a24e\" d=\"M6 162h18v3h-18z\"/><path fill=\"#2a2430\" d=\"M24 162h3v3h-3z\"/><path fill=\"#2a2430\" d=\"M3 165h3v3h-3z\"/><path fill=\"#f0a24e\" d=\"M6 165h3v3h-3z\"/><path fill=\"#2a2430\" d=\"M9 165h3v3h-3z\"/><path fill=\"#2a2430\" d=\"M18 165h3v3h-3z\"/><path fill=\"#f0a24e\" d=\"M21 165h3v3h-3z\"/><path fill=\"#2a2430\" d=\"M24 165h3v3h-3z\"/></g></svg>",
       "bytes": 94965,
       "sha256": "63fae89e8150f14aa9f7d189306607059375c418bd1d83d4a3129854f7f8a9bb"
+    },
+    {
+      "id": "omniroute",
+      "name": "OmniRoute",
+      "version": "1.0.0",
+      "summary": "Run Claude Code and Codex through OmniRoute on your computer: many AI providers behind one address.",
+      "author": "CHANDARA-code",
+      "license": "MIT",
+      "homepage": "https://github.com/CHANDARA-code/a2a-panel/blob/main/docs/plugins.md#omniroute",
+      "reads": [
+        "tasks",
+        "accounts"
+      ],
+      "services": [
+        "omniroute",
+        "omniroute-codex"
+      ],
+      "accent": "#0b6e52",
+      "art": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 320 180\"><style>@keyframes m{to{stroke-dashoffset:-100}}.p{stroke:#fff;stroke-width:5;stroke-dasharray:0 100;animation:m 2.5s linear infinite}.l{fill:#0b6e52;opacity:.45}@media (prefers-reduced-motion:reduce){.p{animation:none;opacity:0}}</style><path fill=\"#0b6e52\" d=\"M0 0h320v180H0z\"/><g fill=\"none\" stroke=\"#fff\" stroke-opacity=\".45\" stroke-width=\"2\"><path d=\"M88 58C124 58 120 90 142 90\"/><path d=\"M88 122C124 122 120 90 142 90\"/><path d=\"M198 90C222 90 218 42 236 42\"/><path d=\"M198 90H236\"/><path d=\"M198 90C222 90 218 138 236 138\"/></g><g fill=\"none\" stroke-linecap=\"round\"><path pathLength=\"100\" class=\"p\" style=\"animation-delay:0s\" d=\"M88 58C124 58 120 90 142 90\"/><path pathLength=\"100\" class=\"p\" style=\"animation-delay:-0.5s\" d=\"M88 122C124 122 120 90 142 90\"/><path pathLength=\"100\" class=\"p\" style=\"animation-delay:-1s\" d=\"M198 90C222 90 218 42 236 42\"/><path pathLength=\"100\" class=\"p\" style=\"animation-delay:-1.5s\" d=\"M198 90H236\"/><path pathLength=\"100\" class=\"p\" style=\"animation-delay:-2s\" d=\"M198 90C222 90 218 138 236 138\"/></g><g fill=\"#fff\"><rect x=\"32\" y=\"42\" width=\"56\" height=\"32\" rx=\"9\"/><rect class=\"l\" x=\"44\" y=\"55\" width=\"32\" height=\"6\" rx=\"3\"/><rect x=\"32\" y=\"106\" width=\"56\" height=\"32\" rx=\"9\"/><rect class=\"l\" x=\"44\" y=\"119\" width=\"32\" height=\"6\" rx=\"3\"/><rect x=\"236\" y=\"26\" width=\"56\" height=\"32\" rx=\"9\"/><rect class=\"l\" x=\"248\" y=\"39\" width=\"32\" height=\"6\" rx=\"3\"/><rect x=\"236\" y=\"74\" width=\"56\" height=\"32\" rx=\"9\"/><rect class=\"l\" x=\"248\" y=\"87\" width=\"32\" height=\"6\" rx=\"3\"/><rect x=\"236\" y=\"122\" width=\"56\" height=\"32\" rx=\"9\"/><rect class=\"l\" x=\"248\" y=\"135\" width=\"32\" height=\"6\" rx=\"3\"/><rect x=\"142\" y=\"62\" width=\"56\" height=\"56\" rx=\"16\"/></g><path fill=\"none\" stroke=\"#0b6e52\" stroke-width=\"5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M156 90h26M172 78l12 12-12 12\"/></svg>",
+      "bytes": 18532,
+      "sha256": "b40cffc7bb41f550a3258b342c161e8e301cfa5a0fc5d0d4e8c0b0381a346389"
+    },
+    {
+      "id": "openrouter",
+      "name": "OpenRouter",
+      "version": "1.0.0",
+      "summary": "Run Claude Code and Codex with your OpenRouter key: one account for models of many companies.",
+      "author": "CHANDARA-code",
+      "license": "MIT",
+      "homepage": "https://github.com/CHANDARA-code/a2a-panel/blob/main/docs/plugins.md#openrouter",
+      "reads": [
+        "tasks",
+        "accounts"
+      ],
+      "services": [
+        "openrouter",
+        "openrouter-codex"
+      ],
+      "accent": "#4a45c4",
+      "art": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 320 180\"><style>@keyframes m{to{stroke-dashoffset:-100}}.p{stroke:#fff;stroke-width:5;stroke-dasharray:0 100;animation:m 2.5s linear infinite}.l{fill:#4a45c4;opacity:.45}@media (prefers-reduced-motion:reduce){.p{animation:none;opacity:0}}</style><path fill=\"#4a45c4\" d=\"M0 0h320v180H0z\"/><g fill=\"none\" stroke=\"#fff\" stroke-opacity=\".45\" stroke-width=\"2\"><path d=\"M88 58C124 58 120 90 142 90\"/><path d=\"M88 122C124 122 120 90 142 90\"/><path d=\"M198 90C222 90 218 42 236 42\"/><path d=\"M198 90H236\"/><path d=\"M198 90C222 90 218 138 236 138\"/></g><g fill=\"none\" stroke-linecap=\"round\"><path pathLength=\"100\" class=\"p\" style=\"animation-delay:0s\" d=\"M88 58C124 58 120 90 142 90\"/><path pathLength=\"100\" class=\"p\" style=\"animation-delay:-0.5s\" d=\"M88 122C124 122 120 90 142 90\"/><path pathLength=\"100\" class=\"p\" style=\"animation-delay:-1s\" d=\"M198 90C222 90 218 42 236 42\"/><path pathLength=\"100\" class=\"p\" style=\"animation-delay:-1.5s\" d=\"M198 90H236\"/><path pathLength=\"100\" class=\"p\" style=\"animation-delay:-2s\" d=\"M198 90C222 90 218 138 236 138\"/></g><g fill=\"#fff\"><rect x=\"32\" y=\"42\" width=\"56\" height=\"32\" rx=\"9\"/><rect class=\"l\" x=\"44\" y=\"55\" width=\"32\" height=\"6\" rx=\"3\"/><rect x=\"32\" y=\"106\" width=\"56\" height=\"32\" rx=\"9\"/><rect class=\"l\" x=\"44\" y=\"119\" width=\"32\" height=\"6\" rx=\"3\"/><rect x=\"236\" y=\"26\" width=\"56\" height=\"32\" rx=\"9\"/><rect class=\"l\" x=\"248\" y=\"39\" width=\"32\" height=\"6\" rx=\"3\"/><rect x=\"236\" y=\"74\" width=\"56\" height=\"32\" rx=\"9\"/><rect class=\"l\" x=\"248\" y=\"87\" width=\"32\" height=\"6\" rx=\"3\"/><rect x=\"236\" y=\"122\" width=\"56\" height=\"32\" rx=\"9\"/><rect class=\"l\" x=\"248\" y=\"135\" width=\"32\" height=\"6\" rx=\"3\"/><rect x=\"142\" y=\"62\" width=\"56\" height=\"56\" rx=\"16\"/></g><path fill=\"none\" stroke=\"#4a45c4\" stroke-width=\"5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M156 90h26M172 78l12 12-12 12\"/></svg>",
+      "bytes": 17978,
+      "sha256": "9c389a39a1da27e1aa531b89263bc73e91e25050e6450daca406e67fadcf37c7"
     }
   ]
 }

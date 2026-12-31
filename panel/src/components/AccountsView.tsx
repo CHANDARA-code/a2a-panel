@@ -107,6 +107,14 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
     refresh();
   }, [refresh]);
 
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+    };
+  }, []);
+
   const autoChecked = useRef(false);
   useEffect(() => {
     if (autoChecked.current || loading || accounts.length === 0) return;
@@ -114,17 +122,16 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
     // Cap automatic background checks to prevent request/process storms with 1,000+ accounts.
     const unchecked = accounts.filter((a) => !a.status?.checkedAt).slice(0, AUTO_CHECK_LIMIT);
     if (unchecked.length === 0) return;
-    let cancelled = false;
     setCheckingIds((prev) => new Set([...prev, ...unchecked.map((a) => a.id)]));
     const runBounded = async () => {
       let cursor = 0;
       const worker = async () => {
-        while (!cancelled && cursor < unchecked.length) {
+        while (!left.current && cursor < unchecked.length) {
           const item = unchecked[cursor++];
           try {
             await api.checkAccount(item.id);
           } catch {}
-          if (!cancelled) {
+          if (!left.current) {
             setCheckingIds((prev) => {
               const next = new Set(prev);
               next.delete(item.id);
@@ -134,12 +141,9 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
         }
       };
       await Promise.all(Array.from({ length: Math.min(AUTO_CHECK_CONCURRENCY, unchecked.length) }, () => worker()));
-      if (!cancelled) refresh();
+      if (!left.current) refresh();
     };
     runBounded();
-    return () => {
-      cancelled = true;
-    };
   }, [accounts, loading, refresh]);
 
   const filteredAccounts = useMemo(() => {
@@ -994,7 +998,7 @@ export function AccountsView({ isMobile }: AccountsViewProps) {
               <div>
                 <Typography.Text strong style={{ fontSize: 16, display: "block" }}>Connect an open-source router or local proxy</Typography.Text>
                 <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-                  Free Claude Code, 9Router, Claude Code Router, LiteLLM, Ollama and other local Anthropic or OpenAI-compatible gateways.
+                  Free Claude Code, 9Router, OmniRoute, Claude Code Router, LiteLLM, Ollama and other local Anthropic or OpenAI-compatible gateways.
                 </Typography.Text>
               </div>
             </Flex>

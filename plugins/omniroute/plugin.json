@@ -1,0 +1,19 @@
+{
+  "id": "omniroute",
+  "name": "OmniRoute",
+  "version": "1.0.0",
+  "summary": "Run Claude Code and Codex through OmniRoute on your computer: many AI providers behind one address.",
+  "author": "CHANDARA-code",
+  "license": "MIT",
+  "homepage": "https://github.com/CHANDARA-code/a2a-panel/blob/main/docs/plugins.md#omniroute",
+  "reads": [
+    "tasks",
+    "accounts"
+  ],
+  "services": [
+    "omniroute",
+    "omniroute-codex"
+  ],
+  "accent": "#0b6e52",
+  "art": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 320 180\"><style>@keyframes m{to{stroke-dashoffset:-100}}.p{stroke:#fff;stroke-width:5;stroke-dasharray:0 100;animation:m 2.5s linear infinite}.l{fill:#0b6e52;opacity:.45}@media (prefers-reduced-motion:reduce){.p{animation:none;opacity:0}}</style><path fill=\"#0b6e52\" d=\"M0 0h320v180H0z\"/><g fill=\"none\" stroke=\"#fff\" stroke-opacity=\".45\" stroke-width=\"2\"><path d=\"M88 58C124 58 120 90 142 90\"/><path d=\"M88 122C124 122 120 90 142 90\"/><path d=\"M198 90C222 90 218 42 236 42\"/><path d=\"M198 90H236\"/><path d=\"M198 90C222 90 218 138 236 138\"/></g><g fill=\"none\" stroke-linecap=\"round\"><path pathLength=\"100\" class=\"p\" style=\"animation-delay:0s\" d=\"M88 58C124 58 120 90 142 90\"/><path pathLength=\"100\" class=\"p\" style=\"animation-delay:-0.5s\" d=\"M88 122C124 122 120 90 142 90\"/><path pathLength=\"100\" class=\"p\" style=\"animation-delay:-1s\" d=\"M198 90C222 90 218 42 236 42\"/><path pathLength=\"100\" class=\"p\" style=\"animation-delay:-1.5s\" d=\"M198 90H236\"/><path pathLength=\"100\" class=\"p\" style=\"animation-delay:-2s\" d=\"M198 90C222 90 218 138 236 138\"/></g><g fill=\"#fff\"><rect x=\"32\" y=\"42\" width=\"56\" height=\"32\" rx=\"9\"/><rect class=\"l\" x=\"44\" y=\"55\" width=\"32\" height=\"6\" rx=\"3\"/><rect x=\"32\" y=\"106\" width=\"56\" height=\"32\" rx=\"9\"/><rect class=\"l\" x=\"44\" y=\"119\" width=\"32\" height=\"6\" rx=\"3\"/><rect x=\"236\" y=\"26\" width=\"56\" height=\"32\" rx=\"9\"/><rect class=\"l\" x=\"248\" y=\"39\" width=\"32\" height=\"6\" rx=\"3\"/><rect x=\"236\" y=\"74\" width=\"56\" height=\"32\" rx=\"9\"/><rect class=\"l\" x=\"248\" y=\"87\" width=\"32\" height=\"6\" rx=\"3\"/><rect x=\"236\" y=\"122\" width=\"56\" height=\"32\" rx=\"9\"/><rect class=\"l\" x=\"248\" y=\"135\" width=\"32\" height=\"6\" rx=\"3\"/><rect x=\"142\" y=\"62\" width=\"56\" height=\"56\" rx=\"16\"/></g><path fill=\"none\" stroke=\"#0b6e52\" stroke-width=\"5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M156 90h26M172 78l12 12-12 12\"/></svg>"
+}

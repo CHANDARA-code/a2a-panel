@@ -1,11 +1,12 @@
 import { App as AntApp } from "antd";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { api } from "../api";
 import type { Account } from "../api";
 import { formatDateTime, formatShortDate } from "../format";
 import { AccountsView } from "../components/AccountsView";
+import { useServerEvent } from "../events";
 
 vi.mock("../events", () => ({
   useServerEvent: vi.fn(),
@@ -1287,5 +1288,49 @@ describe("AccountsView sign-in ending, banner, and one-year tokens", () => {
     const budgetCard = getCard("Budget Claude");
     expect(within(budgetCard).getByText("Budget: 50,000 / day")).toBeInTheDocument();
     expect(within(getCard("Used Budget Claude")).getByText("Day budget: 94% (Almost out)")).toBeInTheDocument();
+  });
+});
+
+describe("AccountsView first checks", () => {
+  it("finishes every first check and stops every spinner when the list changes meanwhile", async () => {
+    const accounts = ["one", "two", "three", "four"].map((id) => ({
+      id,
+      provider: "claude",
+      label: `Account ${id}`,
+      system: false,
+      model: null,
+      createdAt: null,
+      signedInHere: true,
+      status: { state: "unknown", detail: "", email: null, plan: null, checkedAt: null, warning: null },
+      usage: { tasks: 0, total_tokens: 0 },
+    })) as Account[];
+    const providers = [{ id: "claude", name: "Claude Code", installed: true, bin: "claude", loginMethods: [], canLogout: true }] as Awaited<ReturnType<typeof api.accounts>>["providers"];
+    vi.spyOn(api, "accounts").mockImplementation(async () => ({ accounts: accounts.map((account) => ({ ...account })), providers }));
+    let changed: (data: unknown) => void = () => {};
+    vi.mocked(useServerEvent).mockImplementation((name, handler) => {
+      if (name === "accounts") changed = handler as typeof changed;
+    });
+    const finish: (() => void)[] = [];
+    const check = vi.spyOn(api, "checkAccount").mockImplementation((id) => new Promise((resolve) => {
+      finish.push(() => resolve(accounts.find((account) => account.id === id)!));
+    }));
+
+    const { container, unmount } = render(
+      <AntApp>
+        <AccountsView isMobile={false} />
+      </AntApp>,
+    );
+    await waitFor(() => expect(finish.length).toBeGreaterThan(0));
+    for (let done = 0; done < accounts.length; done++) {
+      await waitFor(() => expect(finish.length).toBeGreaterThan(done));
+      await act(async () => {
+        finish[done]();
+        changed({});
+      });
+    }
+    await waitFor(() => expect(container.querySelectorAll(".ant-btn-loading")).toHaveLength(0));
+    expect(check.mock.calls.map(([id]) => id).sort()).toEqual(["four", "one", "three", "two"]);
+    unmount();
+    vi.mocked(useServerEvent).mockReset();
   });
 });

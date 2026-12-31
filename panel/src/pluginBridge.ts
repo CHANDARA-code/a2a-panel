@@ -1,4 +1,4 @@
-import type { Approval, ApprovalKind, ApprovalRisk, PluginRead, Session, SessionKind, SessionState, Task, TaskStatus } from "./api";
+import type { Account, AccountState, Approval, ApprovalKind, ApprovalRisk, PluginRead, ProviderId, Session, SessionKind, SessionState, Task, TaskStatus } from "./api";
 
 export interface PluginTask {
   id: string;
@@ -33,10 +33,20 @@ export interface PluginApproval {
   title?: string;
 }
 
+export interface PluginAccount {
+  id: string;
+  label: string;
+  service: string;
+  provider: ProviderId;
+  model: string | null;
+  state: AccountState;
+}
+
 export interface PluginStateData {
   tasks?: PluginTask[];
   sessions?: PluginSession[];
   approvals?: PluginApproval[];
+  accounts?: PluginAccount[] | null;
 }
 
 export interface PluginStateMessage {
@@ -51,17 +61,22 @@ export type PluginIncomingMessage =
   | { type: "ready" }
   | { type: "open"; what: "task"; id: string }
   | { type: "open"; what: "session"; id?: string }
-  | { type: "open"; what: "approvals" };
+  | { type: "open"; what: "approvals" }
+  | { type: "open"; what: "accounts" }
+  | { type: "open"; what: "connect"; id: string }
+  | { type: "open"; what: "new-task"; id: string };
 
 export interface PluginStateSources {
   tasks: readonly Task[];
   sessions: readonly Session[];
   approvals: readonly Approval[];
+  accounts?: readonly Account[] | null;
 }
 
 export interface PluginStateOptions {
   theme: "light" | "dark";
   reducedMotion: boolean;
+  services?: readonly string[];
 }
 
 const MAX_TASKS = 100;
@@ -82,6 +97,23 @@ function clipTitle(value: string | null | undefined): string {
   if (!value) return "";
   return value.replace(/\s+/g, " ").trim().slice(0, MAX_TITLE_LENGTH);
 }
+
+export function accountsOf(accounts: readonly Account[], services: readonly string[]): PluginAccount[] {
+  return accounts.flatMap((account) => {
+    const service = account.apiKey?.service;
+    if (!service || !services.includes(service)) return [];
+    return [{
+      id: account.id,
+      label: clipTitle(account.label) || account.id,
+      service,
+      provider: account.provider,
+      model: account.model ?? null,
+      state: account.status.state,
+    }];
+  });
+}
+
+const isId = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= MAX_ID_LENGTH;
 
 export function buildState(
   reads: readonly PluginRead[],
@@ -158,6 +190,10 @@ export function buildState(
       });
   }
 
+  if (allowed.has("accounts") && sources.accounts !== undefined) {
+    data.accounts = sources.accounts && accountsOf(sources.accounts, options.services ?? []);
+  }
+
   return {
     a2a: 1,
     type: "state",
@@ -178,10 +214,7 @@ export function parseMessage(data: unknown): PluginIncomingMessage | null {
 
   if (record.type === "open") {
     if (record.what === "task") {
-      if (typeof record.id === "string" && record.id.length > 0 && record.id.length <= MAX_ID_LENGTH) {
-        return { type: "open", what: "task", id: record.id };
-      }
-      return null;
+      return isId(record.id) ? { type: "open", what: "task", id: record.id } : null;
     }
 
     if (record.what === "session") {
@@ -194,8 +227,12 @@ export function parseMessage(data: unknown): PluginIncomingMessage | null {
       return null;
     }
 
-    if (record.what === "approvals") {
-      return { type: "open", what: "approvals" };
+    if (record.what === "approvals" || record.what === "accounts") {
+      return { type: "open", what: record.what };
+    }
+
+    if (record.what === "connect" || record.what === "new-task") {
+      return isId(record.id) ? { type: "open", what: record.what, id: record.id } : null;
     }
   }
 

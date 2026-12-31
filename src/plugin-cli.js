@@ -14,8 +14,9 @@ function formatBytes(bytes) {
   return `${(bytes / 1024).toFixed(1)} KB`;
 }
 
-function formatReads(reads) {
-  return reads && reads.length ? reads.join(', ') : 'none';
+function formatReads({ reads = [], services = [] }) {
+  const names = reads.map((read) => (read === 'accounts' ? `accounts (${services.join(', ')})` : read));
+  return names.join(', ') || 'none';
 }
 
 function showHelp(style) {
@@ -50,7 +51,7 @@ async function handleList(style, args) {
       lines.push(
         '',
         `  ${style.padEnd(style.cyan(style.bold(item.id)), idWidth)}  ${item.name} ${style.dim(`v${item.version}`)}${style.sep}${badge}`,
-        `    ${style.dim(`reads: ${formatReads(item.reads)}${style.sep}${formatBytes(item.bytes)}`)}`,
+        `    ${style.dim(`reads: ${formatReads(item)}${style.sep}${formatBytes(item.bytes)}`)}`,
         style.wrapText(item.summary, width, '    ')
       );
     }
@@ -78,7 +79,7 @@ async function handleList(style, args) {
       lines.push(
         '',
         `  ${style.padEnd(style.cyan(style.bold(item.id)), idWidth)}  ${item.name} ${style.dim(`v${item.version}`)}${style.sep}${status}`,
-        `    ${style.dim(`reads: ${formatReads(item.reads)}${style.sep}${formatBytes(item.bytes)}`)}`,
+        `    ${style.dim(`reads: ${formatReads(item)}${style.sep}${formatBytes(item.bytes)}`)}`,
         style.wrapText(item.summary, width, '    ')
       );
     }
@@ -108,7 +109,7 @@ async function handleInstall(style, args) {
     style.fields([
       ['Id', plugin.id],
       ['Version', plugin.version],
-      ['Reads', formatReads(plugin.reads)],
+      ['Reads', formatReads(plugin)],
       ['Size', formatBytes(plugin.bytes)]
     ]),
     ''
@@ -128,7 +129,7 @@ function handleAdd(style, args) {
       ['Id', plugin.id],
       ['Version', plugin.version],
       ['Source', plugin.source],
-      ['Reads', formatReads(plugin.reads)],
+      ['Reads', formatReads(plugin)],
       ['Size', formatBytes(plugin.bytes)]
     ]),
     ''

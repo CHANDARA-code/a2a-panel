@@ -470,6 +470,8 @@ function Panel() {
                   onOpenTask={(taskId) => setSelectedId(taskId)}
                   onOpenSession={handleOpenSession}
                   onOpenApprovals={() => setApprovalsOpen(true)}
+                  onOpenAccounts={() => changeView("accounts")}
+                  onNewTask={(account) => openComposer({ account })}
                 />
               </Suspense>
             </div>
