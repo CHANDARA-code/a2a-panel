@@ -7,7 +7,7 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { findBrowser, openBrowser, removeFolder, sleep } = require('./browser-driver');
+const { cannot, noBrowser, openBrowser, removeFolder, sleep } = require('./browser-driver');
 const { buildMarketData } = require('../scripts/build-market');
 
 const ROOT = path.join(__dirname, '..');
@@ -15,7 +15,7 @@ const MARKET_DIR = path.join(ROOT, 'plugins');
 const TOKEN = 'p'.repeat(64);
 const missing = !fs.existsSync(path.join(ROOT, 'panel', 'dist', 'index.html')) ? 'the panel is not built (npm run build:panel)'
   : typeof WebSocket === 'undefined' ? 'needs Node 22'
-    : !findBrowser() ? 'no Chrome, Chromium or Edge on this computer' : false;
+    : noBrowser();
 if (missing && process.env.A2A_REQUIRE_BROWSER) throw new Error(`The browser tests must run here, but ${missing}`);
 
 const box = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-plugin-journey-'));
@@ -261,7 +261,7 @@ test('a plugin that tries to leave its frame is stopped, and the user is told', 
   await page.close();
 });
 
-test('the network log of the browser holds no address of the hostile plugin', { skip: missing, timeout: 90000 }, async () => {
+test('the network log of the browser holds no address of the hostile plugin', { skip: missing || cannot('write a network log'), timeout: 90000 }, async () => {
   await browser.close();
   browser = null;
   await sleep(500);

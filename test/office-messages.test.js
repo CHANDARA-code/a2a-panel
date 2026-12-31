@@ -1,6 +1,6 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert');
-const { missing, openOffices, task, session, ago } = require('./office-page');
+const { cannot, missing, openOffices, task, session, ago } = require('./office-page');
 
 let offices;
 
@@ -666,7 +666,7 @@ test('resets done today when midnight passes while the office is open', { skip: 
   });
 });
 
-test('recalculates done today when timezone changes across a day boundary', { skip: missing, timeout: 60000 }, async () => {
+test('recalculates done today when timezone changes across a day boundary', { skip: missing || cannot('change the time zone'), timeout: 60000 }, async () => {
   await withPage({}, async (page) => {
     const now = Date.now();
     const pp = datePartsInZone(now, 'Asia/Phnom_Penh');

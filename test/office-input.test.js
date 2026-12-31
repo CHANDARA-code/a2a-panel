@@ -1,6 +1,6 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert');
-const { missing, openOffices, task, session, approval, ago } = require('./office-page');
+const { cannot, missing, openOffices, task, session, approval, ago } = require('./office-page');
 
 let office;
 
@@ -210,7 +210,7 @@ test('no card opens if the person leaves between press and release', { skip: mis
   });
 });
 
-test('dropped people return to their place and leave if cancelled while held', { skip: missing, timeout: 60000 }, async () => {
+test('dropped people return to their place and leave if cancelled while held', { skip: missing || cannot('move the mouse outside the window'), timeout: 60000 }, async () => {
   await withPage({}, async (page) => {
     await page.state({
       tasks: [
@@ -314,7 +314,7 @@ test('pointercancel and a second finger during a drag drop the person cleanly', 
   });
 });
 
-test('window blur and releasing the mouse outside the page drop the person and stop panning', { skip: missing, timeout: 60000 }, async () => {
+test('window blur and releasing the mouse outside the page drop the person and stop panning', { skip: missing || cannot('move the mouse outside the window'), timeout: 60000 }, async () => {
   await withPage({}, async (page) => {
     await page.state({
       tasks: [task({ id: 't1', role: 'web-engineer', project: 'shop', title: 'Handle blur and outside release' })],
@@ -854,7 +854,7 @@ test('the front desk robot, room lights, and lift shaft respond cleanly even whe
   });
 });
 
-test('saying hi when a person just left does not fail', { skip: missing, timeout: 60000 }, async () => {
+test('saying hi when a person just left does not fail', { skip: missing || cannot('move the mouse outside the window'), timeout: 60000 }, async () => {
   await withPage({}, async (page) => {
     await page.state({
       tasks: [task({ id: 't1', role: 'web-engineer', project: 'shop', title: 'Almost done' })],
