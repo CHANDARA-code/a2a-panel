@@ -11,7 +11,7 @@ const FAKE_AGY_JS = path.join(__dirname, 'fake-agy.js');
 const FAKE_AGY_CMD = path.join(__dirname, 'fake-agy.cmd');
 const isWindows = process.platform === 'win32';
 const cleanupDirs = [];
-const cleanupPids = [];
+const cleanupChildren = [];
 
 function fakeAgyBin(dir) {
   if (isWindows) return FAKE_AGY_CMD;
@@ -21,11 +21,11 @@ function fakeAgyBin(dir) {
 }
 
 after(() => {
-  for (const pid of cleanupPids) {
-    try { process.kill(-pid, 'SIGCONT'); } catch (err) {}
-    try { process.kill(pid, 'SIGCONT'); } catch (err) {}
-    try { process.kill(-pid, 'SIGKILL'); } catch (err) {}
-    try { process.kill(pid, 'SIGKILL'); } catch (err) {}
+  for (const child of cleanupChildren) {
+    if (child.exitCode !== null || child.signalCode !== null) continue;
+    try { process.kill(-child.pid, 'SIGCONT'); } catch (err) {}
+    try { process.kill(-child.pid, 'SIGKILL'); } catch (err) {}
+    child.kill('SIGKILL');
   }
   for (const dir of cleanupDirs) {
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch (err) {}
@@ -114,7 +114,7 @@ test('resource-guard pure parsers and arithmetic handle all ps time formats and 
 test('shared sampler runs only while at least one task is watched and stops after release', () => {
   assert.strictEqual(resourceGuard.isSamplerRunning(), false);
   const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], { stdio: 'ignore' });
-  cleanupPids.push(child.pid);
+  cleanupChildren.push(child);
   try {
     const r1 = resourceGuard.watch({ pid: child.pid, maxMemoryMb: 4096 });
     assert.strictEqual(resourceGuard.isSamplerRunning(), true);
@@ -158,7 +158,7 @@ test('a priority that gets lost while the program is still starting is set again
 
 test('the lower priority arrives at another program', () => {
   const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 20000)'], { stdio: 'ignore' });
-  cleanupPids.push(child.pid);
+  cleanupChildren.push(child);
   try {
     if (isWindows) {
       os.setPriority(child.pid, os.constants.priority.PRIORITY_NORMAL);
@@ -303,7 +303,7 @@ test('processor limit lowers CPU usage of a busy loop and leaves nothing paused 
   process.env.A2A_RESOURCE_SAMPLE_MS = '300';
   const busyCode = 'let x = 0; setInterval(() => { const end = Date.now() + 90; while (Date.now() < end) x = (x + 1) % 997; }, 10);';
   const child = spawn(process.execPath, ['-e', busyCode], { detached: true, stdio: 'ignore' });
-  cleanupPids.push(child.pid);
+  cleanupChildren.push(child);
 
   const readStateAndCpu = (pid) => {
     const out = execFileSync('ps', ['-p', String(pid), '-o', 'stat=,time='], { encoding: 'utf-8', env: { ...process.env, LC_ALL: 'C' } }).trim();
@@ -338,13 +338,13 @@ test('processor limit lowers CPU usage of a busy loop and leaves nothing paused 
 
 test('a process that is told to stop resumes the agent it holds back, and still stops', { skip: isWindows }, async () => {
   const busy = spawn(process.execPath, ['-e', 'const end = Date.now() + 15000; while (Date.now() < end);'], { detached: true, stdio: 'ignore' });
-  cleanupPids.push(busy.pid);
+  cleanupChildren.push(busy);
   const stat = () => execFileSync('ps', ['-p', String(busy.pid), '-o', 'stat='], { encoding: 'utf-8' }).trim();
   const holder = spawn(process.execPath, ['-e', `
     require(${JSON.stringify(path.join(ROOT, 'src', 'resource-guard.js'))}).watch({ pid: ${busy.pid}, maxCpuPercent: 5 });
     setInterval(() => {}, 1000);
   `], { env: { ...process.env, A2A_RESOURCE_SAMPLE_MS: '1000' }, stdio: 'ignore' });
-  cleanupPids.push(holder.pid);
+  cleanupChildren.push(holder);
   const deadline = Date.now() + 10000;
   let held = false;
   while (!held && Date.now() < deadline) {
@@ -365,7 +365,7 @@ test('resumeLeftovers and dispatcher startup resume paused live task processes',
     stdio: 'ignore',
     env: { ...process.env, HOME: sb.home, FAKE_AGY_MODE: 'hang' }
   });
-  cleanupPids.push(child.pid);
+  cleanupChildren.push(child);
   const readStat = (pid) => execFileSync('ps', ['-p', String(pid), '-o', 'stat='], { encoding: 'utf-8', env: { ...process.env, LC_ALL: 'C' } }).trim();
 
   try {

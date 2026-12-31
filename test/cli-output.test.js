@@ -8,14 +8,16 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const out = require('../src/cli-output');
 const { printDoctor } = require('../src/setup');
-const { processExists } = require('../src/platform');
+const { processExists, processStart } = require('../src/platform');
+const { stopOwnPrograms } = require('./own-programs');
 
 const ROOT = path.join(__dirname, '..');
 const CLI = path.join(ROOT, 'cli.js');
 const PKG_VERSION = require('../package.json').version;
 const ANSI_RE = /\x1b\[[0-9;]*m/;
 
-const trackedPids = new Set();
+const trackedPids = new Map();
+const track = (pid) => trackedPids.has(pid) || trackedPids.set(pid, processStart(pid));
 const tempDirs = [];
 const activeServers = [];
 
@@ -25,11 +27,7 @@ after(() => {
       srv.close();
     } catch (err) {}
   }
-  for (const pid of trackedPids) {
-    try {
-      process.kill(pid, 'SIGTERM');
-    } catch (err) {}
-  }
+  stopOwnPrograms([...trackedPids].map(([pid, start]) => ({ pid, start })), (pid) => process.kill(pid, 'SIGTERM'));
   for (const dir of tempDirs.reverse()) {
     try {
       fs.rmSync(dir, { recursive: true, force: true });
@@ -119,7 +117,7 @@ function readPid(a2aHome) {
   if (!fs.existsSync(file)) return null;
   const pid = parseInt(fs.readFileSync(file, 'utf-8').trim(), 10);
   if (Number.isInteger(pid) && pid > 0) {
-    trackedPids.add(pid);
+    track(pid);
     return pid;
   }
   return null;
@@ -375,7 +373,7 @@ test('the server as a login service: enable, status, stop, start, restart, failu
   const cli = async (...args) => {
     const res = await runCli(args, env);
     const file = path.join(service, 'pid');
-    if (fs.existsSync(file)) trackedPids.add(Number(fs.readFileSync(file, 'utf-8')));
+    if (fs.existsSync(file)) track(Number(fs.readFileSync(file, 'utf-8')));
     return { ...res, all: res.stdout + res.stderr };
   };
   const pid = () => Number(fs.readFileSync(path.join(service, 'pid'), 'utf-8'));

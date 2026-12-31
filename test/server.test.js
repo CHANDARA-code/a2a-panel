@@ -12,6 +12,7 @@ const TOKEN = 'a'.repeat(64);
 const FAKE_EXT = process.platform === 'win32' ? '.cmd' : '.sh';
 const FAKE_AGENT = path.join(__dirname, `fake-agy${FAKE_EXT}`);
 const { listDescendants, processRows, killProcessTree } = require('../src/platform');
+const { recordedTasks, stopOwnPrograms } = require('./own-programs');
 const instances = [];
 // Keep every server and in-process run away from the user's own presets (and their default preset).
 process.env.A2A_PRESETS_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-presets-'));
@@ -147,14 +148,7 @@ before(async () => {
 
 after(() => {
   for (const instance of instances) {
-    try {
-      for (const file of fs.readdirSync(instance.logsDir).filter((f) => f.endsWith('.pid'))) {
-        const pid = parseInt(fs.readFileSync(path.join(instance.logsDir, file), 'utf-8'), 10);
-        try {
-          killProcessTree(pid, 'SIGKILL');
-        } catch (err) {}
-      }
-    } catch (err) {}
+    stopOwnPrograms(recordedTasks(instance.logsDir), (pid) => killProcessTree(pid, 'SIGKILL'));
     instance.proc.kill('SIGKILL');
     try {
       fs.rmSync(instance.sandbox, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

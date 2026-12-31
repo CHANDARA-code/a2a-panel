@@ -9,6 +9,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { codeFor } = require('../src/remote-lock');
 const { killProcessTree } = require('../src/platform');
+const { recordedTasks, stopOwnPrograms } = require('./own-programs');
 const { findBrowser, openBrowser, openLine, removeFolder, sleep } = require('./browser-driver');
 
 const ROOT = path.join(__dirname, '..');
@@ -110,13 +111,7 @@ async function startServer() {
     started.proc.kill();
     await gone;
   };
-  started.stopTasks = () => {
-    for (const file of fs.readdirSync(logs).filter((name) => name.endsWith('.pid'))) {
-      try {
-        killProcessTree(Number(fs.readFileSync(path.join(logs, file), 'utf-8')), 'SIGKILL');
-      } catch (err) {}
-    }
-  };
+  started.stopTasks = () => stopOwnPrograms(recordedTasks(logs), (pid) => killProcessTree(pid, 'SIGKILL'));
   started.ask = async (title, extra = {}) => (await started.panel('POST', '/api/approvals', { title, details: 'A question of the test.', ...extra })).approval;
   started.stateOf = async (id) => {
     const { pending, history } = await started.panel('GET', '/api/approvals');
