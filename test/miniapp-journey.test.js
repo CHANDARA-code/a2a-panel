@@ -102,6 +102,7 @@ async function startServer() {
     }
   };
   started.stop = async () => {
+    if (started.proc.exitCode !== null || started.proc.signalCode !== null) return;
     const gone = new Promise((resolve) => started.proc.once('exit', resolve));
     started.proc.kill();
     await gone;
@@ -227,8 +228,11 @@ if (!missing) {
   afterEach(async () => {
     if (process.env.JOURNEY_TIMELINE) console.log(TIMELINE());
     const { errors } = page;
-    await page.close();
-    line.close();
+    try {
+      await page.close();
+    } finally {
+      line.close();
+    }
     for (const item of (await server.panel('GET', '/api/approvals')).pending) await server.decide(item, 'reject');
     for (const task of await server.tasks()) if (task.status === 'running') await server.panel('POST', `/api/tasks/${task.id}/cancel`);
     assert.deepStrictEqual(errors, [], 'the page threw errors');

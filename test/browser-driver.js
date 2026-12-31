@@ -38,11 +38,14 @@ async function openBrowser({ args = [] } = {}) {
     '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check',
     '--disable-extensions', '--disable-background-networking', '--use-mock-keychain', ...(process.env.CI ? ['--no-sandbox'] : []), ...args, 'about:blank'
   ], { stdio: ['ignore', 'ignore', 'pipe'] });
+  let output = '';
   const address = await new Promise((resolve, reject) => {
-    let output = '';
-    const timer = setTimeout(() => reject(new Error(`the browser did not start: ${output.slice(0, 400)}`)), 30000);
+    const timer = setTimeout(() => {
+      proc.kill('SIGKILL');
+      reject(new Error(`the browser did not start: ${output.slice(0, 400)}`));
+    }, 30000);
     proc.stderr.on('data', (chunk) => {
-      output += chunk;
+      output = (output + chunk).slice(-4000);
       const found = output.match(/ws:\/\/\S+/);
       if (!found) return;
       clearTimeout(timer);
@@ -52,11 +55,26 @@ async function openBrowser({ args = [] } = {}) {
   const socket = new WebSocket(address);
   await new Promise((resolve, reject) => {
     socket.onopen = resolve;
-    socket.onerror = () => reject(new Error('no connection to the browser'));
+    socket.onerror = () => {
+      proc.kill('SIGKILL');
+      reject(new Error(`no connection to the browser: ${output.slice(-400)}`));
+    };
   });
   const answers = new Map();
   const pages = new Map();
   let next = 0;
+  let lost = null;
+  let closing = false;
+  const giveUp = (reason) => {
+    lost ||= new Error(`${reason}. Its last output:\n${output.slice(-1500)}`);
+    for (const { reject } of answers.values()) reject(lost);
+    answers.clear();
+  };
+  proc.once('exit', (code, signal) => {
+    giveUp(`the browser ended (${signal || code})`);
+    if (!closing) console.error(lost.message);
+  });
+  socket.onclose = () => setTimeout(giveUp, 1000, 'the connection to the browser was lost').unref();
   socket.onmessage = ({ data }) => {
     const message = JSON.parse(data);
     if (message.id) {
@@ -69,6 +87,7 @@ async function openBrowser({ args = [] } = {}) {
     pages.get(message.sessionId)?.(message);
   };
   const call = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
+    if (lost) return void reject(lost);
     answers.set(++next, { resolve, reject });
     socket.send(JSON.stringify({ id: next, method, params, sessionId }));
   });
@@ -154,9 +173,17 @@ async function openBrowser({ args = [] } = {}) {
   return {
     openPage,
     close: async () => {
-      const gone = new Promise((resolve) => proc.once('exit', resolve));
-      proc.kill();
-      await gone;
+      closing = true;
+      if (proc.exitCode === null && proc.signalCode === null) {
+        const gone = new Promise((resolve) => proc.once('exit', resolve));
+        const force = setTimeout(() => {
+          console.error(`the browser did not end within 10 seconds and was killed. Its last output:\n${output.slice(-1500)}`);
+          proc.kill('SIGKILL');
+        }, 10000);
+        proc.kill();
+        await gone;
+        clearTimeout(force);
+      }
       fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     }
   };

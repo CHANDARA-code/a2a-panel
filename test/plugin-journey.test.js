@@ -109,7 +109,7 @@ after(async () => {
 const LISTEN = `window.got = []; addEventListener('message', (event) => { if (event.data && event.data.report) window.got.push(event.data.report); });`;
 const clickButton = (text) => `(() => { const button = [...document.querySelectorAll('button')].find((item) => item.textContent.trim() === ${JSON.stringify(text)} && !item.disabled); if (button) button.click(); return Boolean(button); })()`;
 
-test('the office is installed from the market with one click, opens in a closed frame and gets its data', { skip: missing }, async () => {
+test('the office is installed from the market with one click, opens in a closed frame and gets its data', { skip: missing, timeout: 90000 }, async () => {
   const page = await browser.openPage(`${base}/dashboard/#plugins`, { width: 1280, height: 860, privateWindow: false });
   await page.run(`window.states = []; addEventListener('message', (event) => { if (event.data?.type) window.states.push(event.data.type); });`);
   await page.shows('Agent Office');
@@ -126,13 +126,13 @@ test('the office is installed from the market with one click, opens in a closed 
   await page.close();
 });
 
-test('the page of a plugin never contains the panel token', { skip: missing }, async () => {
+test('the page of a plugin never contains the panel token', { skip: missing, timeout: 90000 }, async () => {
   const res = await fetch(`${base}/dashboard/plugins/agent-office/`);
   assert.strictEqual(res.status, 200);
   assert.ok(!(await res.text()).includes(TOKEN));
 });
 
-test('a plugin gets only the fields it asked for', { skip: missing }, async () => {
+test('a plugin gets only the fields it asked for', { skip: missing, timeout: 90000 }, async () => {
   const seen = `<!doctype html><script>addEventListener('message', (event) => parent.postMessage({ report: event.data }, '*')); parent.postMessage({ a2a: 1, type: 'ready' }, '*');</script>`;
   assert.strictEqual((await cli('add', writePlugin('reads-tasks', seen, ['tasks']))).code, 0);
   assert.strictEqual((await cli('add', writePlugin('reads-nothing', seen, []))).code, 0);
@@ -223,7 +223,7 @@ const XHTML = 'http://www.w3.org/1999/xhtml';
 })();
 </script>`;
 
-test('a hostile plugin reaches neither the internet nor the panel', { skip: missing }, async (t) => {
+test('a hostile plugin reaches neither the internet nor the panel', { skip: missing, timeout: 90000 }, async (t) => {
   const control = await browser.openPage(`${base}/health`, { privateWindow: false });
   await control.run(`(async () => { const link = document.createElement('link'); link.rel = 'preconnect'; link.href = ${JSON.stringify(outside)}; document.head.append(link); const peer = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:${stun}' }] }); peer.createDataChannel('x'); await peer.setLocalDescription(await peer.createOffer()); })()`);
   for (let i = 0; i < 100 && !(reached.includes('connection') && reached.includes('webrtc packet')); i++) await sleep(50);
@@ -246,7 +246,7 @@ test('a hostile plugin reaches neither the internet nor the panel', { skip: miss
   await page.close();
 });
 
-test('a plugin that tries to leave its frame is stopped, and the user is told', { skip: missing }, async () => {
+test('a plugin that tries to leave its frame is stopped, and the user is told', { skip: missing, timeout: 90000 }, async () => {
   const leave = `<!doctype html><script>parent.postMessage({ a2a: 1, type: 'ready' }, '*'); setTimeout(() => { location.href = ${JSON.stringify(`${outside}/leave`)}; }, 300);</script>`;
   assert.strictEqual((await cli('add', writePlugin('leaves', leave))).code, 0);
   reached.length = 0;
@@ -258,7 +258,7 @@ test('a plugin that tries to leave its frame is stopped, and the user is told', 
   await page.close();
 });
 
-test('the network log of the browser holds no address of the hostile plugin', { skip: missing }, async () => {
+test('the network log of the browser holds no address of the hostile plugin', { skip: missing, timeout: 90000 }, async () => {
   await browser.close();
   browser = null;
   await sleep(500);
