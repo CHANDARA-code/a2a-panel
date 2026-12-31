@@ -160,6 +160,10 @@ test('the lower priority arrives at another program', () => {
   const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 20000)'], { stdio: 'ignore' });
   cleanupPids.push(child.pid);
   try {
+    if (isWindows) {
+      os.setPriority(child.pid, os.constants.priority.PRIORITY_NORMAL);
+      assert.strictEqual(os.getPriority(child.pid), os.constants.priority.PRIORITY_NORMAL);
+    }
     resourceGuard.watch({ pid: child.pid, lowPriority: true })();
     assert.ok(os.getPriority(child.pid) >= (isWindows ? os.constants.priority.PRIORITY_BELOW_NORMAL : 10));
   } finally {
