@@ -64,7 +64,7 @@ async function waitFor(check, timeoutMs = 15000, stepMs = 40) {
 }
 
 function stopProc(proc) {
-  if (!proc || proc.exitCode !== null) return;
+  if (!proc || proc.exitCode !== null || proc.signalCode !== null) return;
   try {
     if (proc.pid) killProcessTree(proc.pid, 'SIGTERM');
     else proc.kill('SIGTERM');
@@ -189,6 +189,11 @@ async function startPanelServer(marketUrl, extraEnv = {}) {
     base,
     env,
     proc,
+    explain: (err) => {
+      const cause = err.cause ? ` (${err.cause.code || err.cause.message})` : '';
+      err.message += `${cause}\nserver: exit code ${proc.exitCode}, signal ${proc.signalCode}, output: ${output.slice(-1500)}`;
+      return err;
+    },
     stop: async () => {
       if (proc.exitCode !== null) return;
       const done = new Promise((resolve) => proc.once('exit', resolve));
@@ -592,6 +597,8 @@ test('end-to-end HTTP API: list, install, frame headers without token, update, w
       headers: { 'X-A2A-Token': TOKEN }
     });
     assert.strictEqual(delAgain.status, 404);
+  } catch (err) {
+    throw srv.explain(err);
   } finally {
     await srv.stop();
     await market.close();

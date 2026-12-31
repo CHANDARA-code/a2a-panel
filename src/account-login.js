@@ -129,7 +129,7 @@ function killProcessGroup(proc) {
   if (isWindows) {
     killProcessTree(proc.pid, 'SIGTERM');
     setTimeout(() => {
-      if (processExists(proc.pid)) killProcessTree(proc.pid, 'SIGKILL');
+      if (proc.exitCode === null && proc.signalCode === null) killProcessTree(proc.pid, 'SIGKILL');
     }, 3000).unref();
     return;
   }

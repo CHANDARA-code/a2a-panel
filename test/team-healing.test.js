@@ -808,7 +808,12 @@ test('when all agent slots are busy, a task and the final review wait for a free
     const batch = teams.startBatch({ workspace, tasks: [{ id: 'w', role: 'web-engineer', account: 'slot-dev', prompt: 'Wait for me' }] });
     await new Promise((resolve) => setTimeout(resolve, 400));
     const waiting = teams.getRun(batch.id);
-    assert.deepStrictEqual([waiting.status, waiting.tasks[0].status, waiting.tasks[0].tries], ['running', 'pending', 0]);
+    const { status, error, output, startedAt, finishedAt } = blocker.taskRecord;
+    assert.deepStrictEqual(
+      [waiting.status, waiting.tasks[0].status, waiting.tasks[0].tries],
+      ['running', 'pending', 0],
+      `the task did not wait, the agent in the only slot: ${JSON.stringify({ status, error, output, startedAt, finishedAt })}`
+    );
     dispatcher.cancelTask(blocker.taskId);
     const batchDone = await ended(batch.id);
     assert.deepStrictEqual([batchDone.status, batchDone.tasks[0].tries], ['completed', 1]);

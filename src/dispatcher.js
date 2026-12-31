@@ -135,20 +135,19 @@ function verifyMarkerPath(taskId) {
   return path.join(LOGS_DIR, `${taskId}.verify`);
 }
 
-function isTaskProcessLive(taskId, pid) {
-  const recordedStart = readTaskStart(taskId);
+function isTaskProcessLive(taskId, pid, recordedStart = readTaskStart(taskId)) {
   if (recordedStart && !startMatches(pid, recordedStart)) return false;
-  if (fs.existsSync(verifyMarkerPath(taskId))) return isGroupAlive(pid);
+  if (fs.existsSync(verifyMarkerPath(taskId))) return isGroupAlive(pid, recordedStart);
   const command = processCommand(pid);
-  if (!command) return isGroupAlive(pid);
+  if (!command) return isGroupAlive(pid, recordedStart);
   return Boolean(recordedStart) || commandRunsAgent(command);
 }
 
-function signalTaskTree(pid, signal) {
+function signalTaskTree(pid, signal, start) {
   if (signal !== 'SIGCONT') {
     resourceGuard.resumeTask(pid);
   }
-  killProcessTree(pid, signal);
+  killProcessTree(pid, signal, start);
 }
 
 function resumeLiveTasksAtLoad() {
@@ -173,14 +172,15 @@ resumeLiveTasksAtLoad();
 function cancelTask(taskId) {
   if (!TASK_ID_PATTERN.test(taskId)) return { ok: false, code: 400, error: 'Invalid task id' };
   const pid = readTaskPid(taskId);
-  if (!pid || !isTaskProcessLive(taskId, pid)) {
+  const recordedStart = readTaskStart(taskId);
+  if (!pid || !isTaskProcessLive(taskId, pid, recordedStart)) {
     return { ok: false, code: 409, error: 'Task process is not running' };
   }
   try {
     fs.writeFileSync(cancelMarkerPath(taskId), new Date().toISOString());
   } catch (err) {}
   try {
-    signalTaskTree(pid, 'SIGTERM');
+    signalTaskTree(pid, 'SIGTERM', recordedStart);
   } catch (err) {
     try {
       fs.unlinkSync(cancelMarkerPath(taskId));
@@ -193,9 +193,9 @@ function cancelTask(taskId) {
     record.finishedAt = new Date().toISOString();
   }
   setTimeout(() => {
-    if (isTaskProcessLive(taskId, pid)) {
+    if (isTaskProcessLive(taskId, pid, recordedStart)) {
       try {
-        signalTaskTree(pid, 'SIGKILL');
+        signalTaskTree(pid, 'SIGKILL', recordedStart);
       } catch (err) {}
     }
   }, killEscalationMs()).unref();
