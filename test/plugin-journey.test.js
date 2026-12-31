@@ -7,7 +7,7 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { findBrowser, openBrowser, sleep } = require('./browser-driver');
+const { findBrowser, openBrowser, removeFolder, sleep } = require('./browser-driver');
 const { buildMarketData } = require('../scripts/build-market');
 
 const ROOT = path.join(__dirname, '..');
@@ -100,10 +100,13 @@ before(async () => {
 });
 
 after(async () => {
-  if (browser) await browser.close();
-  for (const cleanup of cleanups.reverse()) cleanup();
+  try {
+    if (browser) await browser.close();
+  } finally {
+    for (const cleanup of cleanups.reverse()) cleanup();
+  }
   await sleep(200);
-  fs.rmSync(box, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  await removeFolder(box);
 });
 
 const LISTEN = `window.got = []; addEventListener('message', (event) => { if (event.data && event.data.report) window.got.push(event.data.report); });`;

@@ -9,7 +9,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { codeFor } = require('../src/remote-lock');
 const { killProcessTree } = require('../src/platform');
-const { findBrowser, openBrowser, openLine, sleep } = require('./browser-driver');
+const { findBrowser, openBrowser, openLine, removeFolder, sleep } = require('./browser-driver');
 
 const ROOT = path.join(__dirname, '..');
 const TOKEN = 'j'.repeat(64);
@@ -97,7 +97,10 @@ async function startServer() {
     for (const stream of [started.proc.stdout, started.proc.stderr]) stream.on('data', (chunk) => (started.output += chunk));
     const deadline = Date.now() + 20000;
     while (!(await fetch(`http://127.0.0.1:${appPort}/healthz`).then((answer) => answer.ok, () => false))) {
-      if (Date.now() > deadline) throw new Error(`the server did not start: ${started.output}`);
+      if (Date.now() > deadline) {
+        started.proc.kill('SIGKILL');
+        throw new Error(`the server did not start: ${started.output}`);
+      }
       await sleep(50);
     }
   };
@@ -207,16 +210,22 @@ async function approveAndOpen() {
 if (!missing) {
   before(async () => {
     telegram = await startTelegram();
-    [server, browser] = await Promise.all([startServer(), openBrowser()]);
+    const results = await Promise.allSettled([startServer(), openBrowser()]);
+    [server, browser] = results.map(({ value }) => value);
+    const failed = results.find(({ status }) => status === 'rejected');
+    if (failed) throw failed.reason;
   });
 
   after(async () => {
-    if (server) await stopSessionHost();
-    await Promise.all([browser?.close(), server?.stop()]);
-    server?.stopTasks();
-    telegram?.closeAllConnections();
-    telegram?.close();
-    if (server) fs.rmSync(server.box, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    try {
+      if (server) await stopSessionHost();
+      await Promise.all([browser?.close(), server?.stop()]);
+    } finally {
+      server?.stopTasks();
+      telegram?.closeAllConnections();
+      telegram?.close();
+    }
+    if (server) await removeFolder(server.box);
   });
 
   beforeEach(async () => {

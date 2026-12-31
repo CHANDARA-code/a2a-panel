@@ -6,6 +6,18 @@ const { spawn } = require('node:child_process');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const STANDS_STILL_MS = 80;
+const REMOVE_ATTEMPTS = 50;
+
+async function removeFolder(folder) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return fs.rmSync(folder, { recursive: true, force: true });
+    } catch (err) {
+      if (attempt === REMOVE_ATTEMPTS) throw err;
+      await sleep(200);
+    }
+  }
+}
 
 const CANDIDATES = {
   darwin: ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'],
@@ -184,7 +196,7 @@ async function openBrowser({ args = [] } = {}) {
         await gone;
         clearTimeout(force);
       }
-      fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      await removeFolder(profile);
     }
   };
 }
@@ -236,4 +248,4 @@ function openLine(targetPort) {
   })));
 }
 
-module.exports = { findBrowser, openBrowser, openLine, sleep };
+module.exports = { findBrowser, openBrowser, openLine, removeFolder, sleep };
