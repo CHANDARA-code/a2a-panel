@@ -24,6 +24,7 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 - A team run that you cancel from the command line or from another program always ends as cancelled. Before, it could end as failed, and the next agent of the run could still start.
 - The buttons at the top of the panel work while a short message like "Log copied" is shown. Before, clicks beside the message were lost for about 3 seconds.
 - Safari: the Accounts page shows the name of each account. Before, it showed only "...".
+- Windows: stopping a task never ends another program that got the number of a just ended child program in that moment.
 
 ## [0.7.0-rc.3] - 2026-12-31
 

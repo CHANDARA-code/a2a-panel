@@ -339,9 +339,12 @@ function killProcessTree(pid, signal = 'SIGTERM', start = '') {
   if (isWindows) {
     const { found: descendants, touchesOtherPrograms } = processTree(id, true, start);
     const wholeTree = !touchesOtherPrograms && process.ppid !== id && !descendants.includes(process.ppid);
+    const before = processTable.rows;
     forceStopOnWindows(id, wholeTree);
-    for (const target of descendants) {
-      if (processExists(target)) forceStopOnWindows(target, wholeTree);
+    const left = descendants.filter(processExists);
+    const now = left.length ? processRows(true) : before;
+    for (const target of left) {
+      if (now.get(target)?.start === before.get(target).start) forceStopOnWindows(target, wholeTree);
     }
     return;
   }
