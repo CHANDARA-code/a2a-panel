@@ -1,7 +1,7 @@
 const crypto = require('crypto');
 const http = require('http');
 const http2 = require('http2');
-const { CONNECT_PATH, HEALTH_PATH, PROTOCOL, KEY_PATTERN, REPLACED, PASSED_ON, keepAlive } = require('./relay-link');
+const { LINK_LIMITS, CONNECT_PATH, HEALTH_PATH, PROTOCOL, KEY_PATTERN, REPLACED, PASSED_ON, keepAlive } = require('./relay-link');
 
 const VERSION = require('../package.json').version;
 const DEFAULT_PORT = 8080;
@@ -12,7 +12,8 @@ const MAX_IGNORED_BYTES = 8 * 1024 * 1024;
 const MINUTE_MS = 60000;
 const WRONG_KEYS_PER_MINUTE = 10;
 const MAX_ADDRESSES = 5000;
-const { NGHTTP2_CANCEL, NGHTTP2_NO_ERROR } = http2.constants;
+const { NGHTTP2_CANCEL, NGHTTP2_ENHANCE_YOUR_CALM, NGHTTP2_NO_ERROR, NGHTTP2_REFUSED_STREAM } = http2.constants;
+const REFUSED = [NGHTTP2_ENHANCE_YOUR_CALM, NGHTTP2_REFUSED_STREAM];
 
 const PAGE_STYLE = 'body{margin:0;min-height:90vh;display:grid;place-content:center;gap:12px;padding:24px;text-align:center;font:16px/1.5 system-ui,sans-serif}h1{margin:0;font-size:22px}p{margin:0;max-width:34ch;opacity:.75}';
 const SAFE_HEADERS = {
@@ -31,6 +32,11 @@ const log = (text) => console.log(`[A2A Relay] ${text}`);
 function addressOf(req) {
   const forwarded = String(req.headers['x-forwarded-for'] || '').split(',').pop().trim();
   return forwarded || req.socket.remoteAddress || '';
+}
+
+function giveUp(stream) {
+  if (!stream.closed) stream.close(NGHTTP2_CANCEL);
+  stream.destroy();
 }
 
 function untilTheRestArrived(req) {
@@ -72,9 +78,10 @@ function create({ key }) {
       if (req.headers[name] === undefined || (!hasBody && name.startsWith('content-'))) continue;
       headers[name] = req.headers[name];
     }
+    const line = link;
     let stream;
     try {
-      stream = link.request(headers, { endStream: !hasBody });
+      stream = line.request(headers, { endStream: !hasBody });
     } catch (err) {
       return answerOffline(req, res);
     }
@@ -82,7 +89,7 @@ function create({ key }) {
     let late = false;
     stream.setTimeout(ANSWER_TIMEOUT_MS, () => {
       late = true;
-      stream.close(NGHTTP2_CANCEL);
+      giveUp(stream);
     });
     stream.on('response', ({ ':status': status, ...rest }) => {
       if (res.destroyed) return;
@@ -92,15 +99,14 @@ function create({ key }) {
     stream.on('error', () => {});
     stream.on('close', () => {
       inFlight--;
+      if (REFUSED.includes(stream.rstCode)) line.destroy();
       if (late) answer(res, 504, 'Your computer did not answer in time.', 'offline');
       else if (!res.headersSent) answerOffline(req, res);
       else if (!res.writableEnded) res.destroy();
     });
     req.on('error', () => {});
     res.on('error', () => {});
-    res.on('close', () => {
-      if (!stream.closed) stream.close(NGHTTP2_CANCEL);
-    });
+    res.on('close', () => giveUp(stream));
     if (hasBody) req.pipe(stream);
     else req.resume();
     return undefined;
@@ -121,7 +127,7 @@ function create({ key }) {
   }
 
   function attach(socket) {
-    const session = http2.connect('http://computer', { createConnection: () => socket, settings: { enablePush: false } });
+    const session = http2.connect('http://computer', { ...LINK_LIMITS, createConnection: () => socket, settings: { enablePush: false } });
     const old = link;
     link = session;
     session.on('error', () => {});

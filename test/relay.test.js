@@ -2,6 +2,7 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert');
 const crypto = require('node:crypto');
 const http = require('node:http');
+const http2 = require('node:http2');
 const https = require('node:https');
 const net = require('node:net');
 const { spawn, spawnSync } = require('node:child_process');
@@ -536,6 +537,93 @@ test('an early answer also arrives when the visitor is still sending', async () 
   }
 });
 
+test('hundreds of visitors who leave while a page loads or an upload runs never use up the line', async () => {
+  const relay = await startRelay();
+  const app = http.createServer((req, res) => {
+    if (req.url === '/healthz') return void res.end(JSON.stringify({ instance: 'leavers' }));
+    if (req.url === '/upload') return void req.socket.destroy();
+    if (req.url !== '/page') return void res.end('still here');
+    const more = () => {
+      while (!res.destroyed && res.write(Buffer.alloc(65536)));
+    };
+    res.on('drain', more);
+    more();
+  });
+  const client = await startClient(relay.port, { port: await listenUntilTheEnd(app), instance: 'leavers' });
+  await client.until('online');
+  const agent = new http.Agent({ keepAlive: true, maxSockets: 20 });
+  cleanups.push(() => agent.destroy());
+  const leave = () => new Promise((resolve) => {
+    const req = http.get({ port: relay.port, host: '127.0.0.1', path: '/page', agent: false }, (res) => {
+      res.on('error', () => {});
+      setTimeout(() => req.destroy(), 25);
+    });
+    req.on('error', () => {}).on('close', resolve);
+  });
+  const upload = () => new Promise((resolve, reject) => {
+    const req = http.request({ port: relay.port, host: '127.0.0.1', method: 'POST', path: '/upload', agent, headers: { 'Content-Length': 65536 } }, (res) => res.resume().on('end', () => resolve(res.statusCode)));
+    req.on('error', reject);
+    req.end(Buffer.alloc(65536));
+  });
+  for (let round = 0; round < 20; round++) {
+    await Promise.all(Array.from({ length: 20 }, leave));
+    assert.deepStrictEqual([...new Set(await Promise.all(Array.from({ length: 20 }, upload)))], [502]);
+  }
+  await waitFor(() => relay.inFlight() === 0, 'the end of the abandoned requests');
+  const answers = await Promise.all(Array.from({ length: 60 }, () => visit(relay.port, 'GET', '/x')));
+  assert.ok(answers.every(({ text }) => text === 'still here'));
+  assert.deepStrictEqual([client.last().state, client.last().restarts, client.errors], ['online', 0, '']);
+});
+
+test('uploads that go on after the mini app gave up do not stay open on the computer', async () => {
+  const app = http.createServer((req, res) => (req.url === '/upload' ? req.socket.destroy() : res.end('still here')));
+  const server = http.createServer((req, res) => res.end(JSON.stringify({ instance: 'uploads' })));
+  let line;
+  server.on('upgrade', (req, socket) => {
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: ${PROTOCOL}\r\n\r\n`);
+    line = http2.connect('http://computer', { createConnection: () => socket });
+    line.on('error', () => {});
+  });
+  const client = await startClient(await listenUntilTheEnd(server), { port: await listenUntilTheEnd(app), instance: 'uploads' });
+  await client.until('online');
+  const upload = () => new Promise((resolve) => {
+    const stream = line.request({ ':method': 'POST', ':path': '/upload', 'content-length': 40000 });
+    stream.on('error', () => {}).on('close', resolve).resume();
+    stream.write(Buffer.alloc(20000));
+    stream.once('end', () => stream.end(Buffer.alloc(20000)));
+  });
+  for (let round = 0; round < 15; round++) await Promise.all(Array.from({ length: 10 }, upload));
+  const status = await new Promise((resolve) => {
+    const stream = line.request({ ':path': '/x' });
+    stream.on('response', (headers) => resolve(headers[':status'])).on('error', () => {}).on('close', () => resolve(`refused with ${stream.rstCode}`)).resume();
+  });
+  assert.strictEqual(status, 200);
+  assert.strictEqual(client.errors, '');
+});
+
+test('a line that refuses requests is renewed instead of staying useless', async () => {
+  const relay = await startRelay();
+  for (const code of [http2.constants.NGHTTP2_ENHANCE_YOUR_CALM, http2.constants.NGHTTP2_REFUSED_STREAM]) {
+    const { socket } = await knock(relay.port);
+    const computer = http2.createServer();
+    computer.on('stream', (stream) => stream.on('error', () => {}).close(code));
+    computer.emit('connection', socket);
+    await waitFor(() => relay.isConnected(), 'the computer');
+    assert.strictEqual((await visit(relay.port, 'GET', '/api/state')).body.code, 'offline');
+    await waitFor(() => !relay.isConnected(), 'the end of the useless line');
+  }
+});
+
+test('a name that leads to the wrong place is shown with the address it leads to', async () => {
+  const silent = net.createServer(() => {});
+  const ports = [await freePort(), await listenUntilTheEnd(silent)];
+  await Promise.all(ports.map(async (port) => {
+    const client = await startClient(port, { port: await answering('lost', 'x'), instance: 'lost', env: { A2A_RELAY_BASE: `http://localhost:${port}`, A2A_RELAY_CONNECT_MS: '700' } });
+    await waitFor(() => /does not answer/.test(client.last()?.lastError || ''), 'the explanation');
+    assert.match(client.last().lastError, /The name points to (127\.0\.0\.1|::1)\. If that is not your server, correct its DNS record\./);
+  }));
+});
+
 test('too large requests and requests without a length never reach the computer', async () => {
   const relay = await startRelay();
   const arrived = [];
@@ -573,6 +661,7 @@ test('a server that is something else is recognised, whatever it answers', async
     [(req, res) => { res.writeHead(429); res.end(); }, /for a minute/],
     [(req, res) => { res.writeHead(426); res.end(); }, /another version/],
     [(req, res) => req.socket.destroy(), /ended the connection/],
+    [(req, res) => { res.writeHead(400, { 'CF-Ray': '1-PNH', Server: 'cloudflare' }); res.end(); }, /goes through the proxy of Cloudflare.*DNS only/],
     [() => {}, /does not answer/]
   ];
   await Promise.all(cases.map(async ([handler, expected]) => {
@@ -672,6 +761,11 @@ test('problems are explained in plain sentences', () => {
   assert.match(explainAnswer(401, HOST), /have to be the same/);
   assert.match(explainAnswer(503, HOST), /does not run/);
   assert.match(explainAnswer(200, HOST), /not an a2a-panel relay/);
+  for (const status of [400, 401, 403, 502, 522]) assert.match(explainAnswer(status, HOST, { 'cf-ray': '1-PNH' }), /DNS only/, String(status));
+  for (const code of ['ETIMEDOUT', 'ECONNREFUSED', 'DEPTH_ZERO_SELF_SIGNED_CERT']) {
+    assert.match(explainError({ code }, HOST, '203.0.113.9'), /points to 203\.0\.113\.9\. If that is not your server/, code);
+    assert.doesNotMatch(explainError({ code }, HOST), /points to|undefined/, code);
+  }
 });
 
 test('the program for the server refuses to start without a good key, and its health check tells the truth', async () => {

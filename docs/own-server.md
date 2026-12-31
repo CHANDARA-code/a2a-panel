@@ -11,6 +11,7 @@ your phone ── Telegram ── https ── your server ══ one outgoing c
 
 - A Linux server with a **public address**, [Docker](https://docs.docker.com/engine/install/) with Compose (`docker compose version` has to answer), and its ports **80** and **443** open and unused. The smallest size at any provider is enough. Your agents do not run there.
 - A **hostname** that points to the server: a DNS record of type A, for example `panel.example.com`. Telegram opens only pages with a real certificate, so an address alone does not work.
+- Is the DNS of your domain at Cloudflare? Set this record to **DNS only** (grey cloud). Their proxy (orange cloud) does not let the connection of your computer through.
 - No domain? Use a free name with the numbers of your server: for `203.0.113.7` it is `203-0-113-7.sslip.io`. This name depends on the free service [sslip.io](https://sslip.io).
 
 ## Set it up
@@ -90,7 +91,8 @@ Any other web server works too, if it passes on `Upgrade` connections as for Web
 | Message in the panel | What to do |
 |---|---|
 | … was not found | The DNS record is missing or new. Check it with `nslookup panel.example.com` |
-| … does not answer | Run `docker compose ps` on the server. Open ports 80 and 443 in its firewall, and in the firewall of your provider |
+| … goes through the proxy of Cloudflare | Open the DNS record at Cloudflare and set it to **DNS only** (grey cloud) |
+| … does not answer | Compare the address in the message with the one of your server. Some internet providers answer with an address of their own when a name does not exist. Then run `docker compose ps` on the server. Open ports 80 and 443 in its firewall, and in the firewall of your provider |
 | … has no valid certificate yet | Wait a minute after the first start. Then check that the DNS record points to this server and that port 80 is open. `docker compose logs https` shows the reason |
 | Your server does not accept the key | The key in Settings and in `.env` have to be the same. Run `docker compose up -d` after a change of `.env` |
 | … answers, but it is not an a2a-panel relay | Another program answers on this hostname |

@@ -31,4 +31,6 @@ function keepAlive(session, socket) {
   });
 }
 
-module.exports = { CONNECT_PATH, HEALTH_PATH, PROTOCOL, KEY_PATTERN, REPLACED, PASSED_ON, keepAlive };
+const LINK_LIMITS = { maxSessionMemory: 1e6, maxSessionInvalidFrames: 1e9, maxSessionRejectedStreams: 1e9, streamResetBurst: 1e9, streamResetRate: 1e9 };
+
+module.exports = { LINK_LIMITS, CONNECT_PATH, HEALTH_PATH, PROTOCOL, KEY_PATTERN, REPLACED, PASSED_ON, keepAlive };

@@ -1,7 +1,7 @@
 const http = require('http');
 const http2 = require('http2');
 const https = require('https');
-const { CONNECT_PATH, PROTOCOL, REPLACED, PASSED_ON, keepAlive } = require('./relay-link');
+const { LINK_LIMITS, CONNECT_PATH, PROTOCOL, REPLACED, PASSED_ON, keepAlive } = require('./relay-link');
 
 const VERSION = require('../package.json').version;
 const BASE_DELAY_MS = Number(process.env.A2A_RELAY_RETRY_MS) || 1000;
@@ -56,16 +56,18 @@ function later(name, ms, fn) {
   timers[name].unref();
 }
 
-function explainError(err, hostname) {
+function explainError(err, hostname, address = err.address) {
+  const pointsTo = address ? ` The name points to ${address}. If that is not your server, correct its DNS record.` : '';
   const code = String(err.code || '');
   if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return `${hostname} was not found. Add a DNS record of type A for it that points to your server, and check the internet connection of this computer.`;
-  if (['ECONNREFUSED', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH'].includes(code)) return `${hostname} does not answer. Check that the relay runs on your server (docker compose ps) and that its firewall lets ports 80 and 443 in.`;
-  if (/CERT|SELF_SIGNED|ISSUER|LEAF_SIGNATURE|EPROTO|ERR_SSL|ERR_TLS/.test(code)) return `${hostname} has no valid certificate yet. It usually comes within a minute after the first start. The DNS record has to point to your server, and ports 80 and 443 have to be open.`;
+  if (['ECONNREFUSED', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH'].includes(code)) return `${hostname} does not answer. Check that the relay runs on your server (docker compose ps) and that its firewall lets ports 80 and 443 in.${pointsTo}`;
+  if (/CERT|SELF_SIGNED|ISSUER|LEAF_SIGNATURE|EPROTO|ERR_SSL|ERR_TLS/.test(code)) return `${hostname} has no valid certificate yet. It usually comes within a minute after the first start. The DNS record has to point to your server, and ports 80 and 443 have to be open.${pointsTo}`;
   if (code === 'ECONNRESET' || code === 'EPIPE') return `${hostname} ended the connection. Look at the log on your server: docker compose logs`;
   return `${hostname}: ${String(err.message).slice(0, 200)}`;
 }
 
-function explainAnswer(statusCode, hostname) {
+function explainAnswer(statusCode, hostname, headers = {}) {
+  if (headers['cf-ray']) return `${hostname} goes through the proxy of Cloudflare, which does not let this connection through. Set its DNS record at Cloudflare to "DNS only" (grey cloud).`;
   if (statusCode === 401) return 'Your server does not accept the key. The key in Settings and A2A_RELAY_KEY in the .env file on your server have to be the same.';
   if (statusCode === 429) return 'Your server refuses this computer for a minute, because the key was wrong too often.';
   if (statusCode === 426) return 'The relay on your server has another version. Update it there: docker compose pull && docker compose up -d';
@@ -110,6 +112,7 @@ function forward(stream, headers, agent, port) {
     return;
   }
   request.on('error', fail);
+  request.on('close', () => stream.resume());
   request.on('response', (res) => {
     if (stream.destroyed) return void res.destroy();
     const back = { ':status': res.statusCode };
@@ -125,7 +128,7 @@ function forward(stream, headers, agent, port) {
 
 function serve(socket, mine) {
   const agent = new http.Agent({ keepAlive: true, maxSockets: 100 });
-  const server = http2.createServer({ settings: { maxConcurrentStreams: 100 } });
+  const server = http2.createServer({ ...LINK_LIMITS, settings: { maxConcurrentStreams: 100 } });
   const { port } = wanted;
   let replaced = false;
   socket.alpnProtocol = 'h2';
@@ -203,11 +206,15 @@ function open() {
       if (check) check.destroy();
     }
   };
-  later('connect', CONNECT_TIMEOUT_MS, () => mine === generation && restart(explainError({ code: 'ETIMEDOUT' }, hostname)));
-  request.on('error', (err) => mine === generation && restart(explainError(err, hostname), { definite: ['ENOTFOUND'].includes(err.code) }));
+  let address;
+  request.on('socket', (socket) => socket.once('lookup', (err, found) => {
+    address = found;
+  }));
+  later('connect', CONNECT_TIMEOUT_MS, () => mine === generation && restart(explainError({ code: 'ETIMEDOUT' }, hostname, address)));
+  request.on('error', (err) => mine === generation && restart(explainError(err, hostname, address), { definite: ['ENOTFOUND'].includes(err.code) }));
   request.on('response', (res) => {
     res.resume();
-    if (mine === generation) restart(explainAnswer(res.statusCode, hostname), { definite: true });
+    if (mine === generation) restart(explainAnswer(res.statusCode, hostname, res.headers), { definite: true });
   });
   request.on('upgrade', (res, socket, head) => {
     socket.on('error', () => {});

@@ -64,7 +64,7 @@ export function OwnServerSetup({ host, newKey, keySaved, keyLocked, onCreateKey,
           </li>
           <li>
             <Typography.Text>
-              Let a hostname point to the server (DNS record of type A). Without a domain, use <Typography.Text code>203-0-113-7.sslip.io</Typography.Text> with the numbers of your server.
+              Let a hostname point to the server (DNS record of type A). Without a domain, use <Typography.Text code>203-0-113-7.sslip.io</Typography.Text> with the numbers of your server. If your DNS is at Cloudflare, set the record to <Typography.Text strong>DNS only</Typography.Text> (grey cloud).
             </Typography.Text>
           </li>
           <li>
