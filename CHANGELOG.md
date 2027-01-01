@@ -4,6 +4,8 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.7.0-rc.5] - 2027-01-01
+
 ### Added
 
 - **Three gateway plugins** in the market: OmniRoute, OpenRouter and 9Router. Each one shows how to set the gateway up, connects Claude Code or Codex to it, and lists your accounts there with their tasks. Install only the one you use. See [docs/plugins.md](https://github.com/CHANDARA-code/a2a-panel/blob/main/docs/plugins.md).
@@ -350,7 +352,8 @@ First release on npm.
 - Task logs show each tool call with its argument, failed tool steps, and actions `agy` denied.
 - `GET /tasks/:id` and JSON-RPC `tasks/get` return usage, verification, conversation id and changes for async tasks.
 
-[Unreleased]: https://github.com/CHANDARA-code/a2a-panel/compare/v0.7.0-rc.4...HEAD
+[Unreleased]: https://github.com/CHANDARA-code/a2a-panel/compare/v0.7.0-rc.5...HEAD
+[0.7.0-rc.5]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.7.0-rc.5
 [0.7.0-rc.4]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.7.0-rc.4
 [0.7.0-rc.3]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.7.0-rc.3
 [0.7.0-rc.2]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.7.0-rc.2
