@@ -178,6 +178,29 @@ test('people can go to the unreleased version of the same page and back', { skip
   await clean(page);
 });
 
+test('the news channel has a code to scan on a computer and a button on a phone', { skip }, async () => {
+  const seen = `(() => {
+    const link = [...document.querySelectorAll('main a')].find((item) => item.textContent === 'Open the channel');
+    const code = document.querySelector('img[src$="telegram-channel.svg"]');
+    link.scrollIntoView();
+    return { href: link.href, tab: link.target, rel: link.rel, height: link.offsetHeight, code: code.offsetWidth, blank: code.getAttribute('alt') === '' };
+  })()`;
+  const wide = await open('/');
+  const computer = await wide.run(seen);
+  assert.equal(computer.href, 'https://t.me/a2apanel');
+  assert.equal(computer.tab, '_blank');
+  assert.match(computer.rel, /noopener/);
+  assert.ok(computer.code >= 160, `the code is only ${computer.code} pixels wide`);
+  assert.equal(computer.blank, false);
+  await wide.until('the picture of the code', `document.querySelector('img[src$="telegram-channel.svg"]').naturalWidth > 0`);
+  await clean(wide);
+  const small = await open('/', { width: 390, height: 844, phone: true });
+  const phone = await small.run(seen);
+  assert.equal(phone.code, 0);
+  assert.ok(phone.height >= 44, `the button is only ${phone.height} pixels high`);
+  await clean(small);
+});
+
 test('no page is wider than a small phone', { skip }, async () => {
   const wide = [];
   for (const address of ['/', '/plugins', '/plugins/agent-office', '/docs/introduction', '/docs/install', '/docs/own-server', '/docs/plugin-reference', '/docs/prompts', '/changelog', '/nothing-here']) {

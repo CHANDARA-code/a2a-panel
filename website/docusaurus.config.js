@@ -109,6 +109,7 @@ export default {
             { label: 'GitHub', href: repo },
             { label: 'npm', href: 'https://www.npmjs.com/package/a2a-panel' },
             { label: 'Releases', href: `${repo}/releases` },
+            { label: 'News on Telegram', href: 'https://t.me/a2apanel' },
             { label: 'Report a problem', href: `${repo}/issues/new/choose` },
             { label: 'Report a security problem', href: `${repo}/security/policy` }
           ]

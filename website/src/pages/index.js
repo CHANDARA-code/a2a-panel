@@ -146,6 +146,21 @@ export default function Home() {
           </div>
         </section>
 
+        <section className={`${styles.section} ${styles.newsSection}`} aria-labelledby="news">
+          <div className={styles.news}>
+            <div>
+              <h2 id="news">New features, as a message</h2>
+              <p>The Telegram channel A2A-Panel tells you when there is a new version and what it can do. You can also read it in your browser, without an account.</p>
+              <p><Link className={styles.open} href="https://t.me/a2apanel">Open the channel</Link> <Link to="/changelog">Read the changelog</Link></p>
+              <p className={styles.small}>It is the same news for everyone. Messages about your own agents come from <Link to="/docs/telegram">your own bot</Link>.</p>
+            </div>
+            <figure className={styles.scan}>
+              <img src="/img/telegram-channel.svg" alt="QR code for t.me/a2apanel" width="168" height="168" loading="lazy" />
+              <figcaption>Scan it with your phone</figcaption>
+            </figure>
+          </div>
+        </section>
+
         <section className={styles.end}>
           <div className={styles.inner}>
             <h2>Give your first task away today</h2>
