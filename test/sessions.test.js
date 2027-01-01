@@ -616,7 +616,7 @@ for (const toolName of AVAILABLE_TOOLS) {
         onStatus: (st) => statuses.push(st),
         onData: (d) => {
           oscReply += d;
-          const sizeMatch = oscReply.match(/SIZE:(\d+x\d+)/);
+          const sizeMatch = [...oscReply.matchAll(/SIZE:(\d+x\d+)/g)].at(-1);
           if (sizeMatch) resizedTo = sizeMatch[1];
           const pasteMatch = oscReply.match(/PASTE_HEX:([0-9a-f]+)/);
           if (pasteMatch) pasteHex = pasteMatch[1];
