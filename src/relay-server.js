@@ -9,6 +9,7 @@ const MAX_IN_FLIGHT = Number(process.env.A2A_RELAY_MAX_REQUESTS) || 64;
 const ANSWER_TIMEOUT_MS = Number(process.env.A2A_RELAY_ANSWER_MS) || 60000;
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_IGNORED_BYTES = 8 * 1024 * 1024;
+const GREETING_TIMEOUT_MS = 10000;
 const MINUTE_MS = 60000;
 const WRONG_KEYS_PER_MINUTE = 10;
 const MAX_ADDRESSES = 5000;
@@ -44,7 +45,7 @@ function untilTheRestArrived(req) {
   return { Connection: Number(req.headers['content-length'] || 0) > MAX_IGNORED_BYTES ? 'close' : 'keep-alive' };
 }
 
-function create({ key }) {
+function create({ key, greetingMs = GREETING_TIMEOUT_MS }) {
   const wantedKey = digest(key);
   const wrongKeys = new Map();
   const sockets = new Set();
@@ -130,8 +131,11 @@ function create({ key }) {
     const session = http2.connect('http://computer', { ...LINK_LIMITS, createConnection: () => socket, settings: { enablePush: false } });
     const old = link;
     link = session;
+    const greeting = setTimeout(() => session.destroy(), greetingMs);
+    session.once('remoteSettings', () => clearTimeout(greeting));
     session.on('error', () => {});
     session.on('close', () => {
+      clearTimeout(greeting);
       socket.destroy();
       if (link !== session) return;
       link = null;

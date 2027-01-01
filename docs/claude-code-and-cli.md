@@ -117,6 +117,10 @@ a2a-panel session new claude api --folder ~/code/shop
 a2a-panel session open api        # Ctrl-] leaves it running
 a2a-panel session list
 
+# Install the newest version (see "Update" below)
+a2a-panel update
+a2a-panel update --check         # only look
+
 # Dispatch a task directly from terminal
 a2a-panel run web-engineer "Create a user avatar component"
 a2a-panel run test-engineer "Write unit tests for the auth service"
@@ -139,3 +143,21 @@ a2a-panel plugin remove agent-office
 ```
 
 [Back to the README](../README.md)
+
+### Update
+
+`a2a-panel update` (or `a2a-panel upgrade`) finds out how this copy was installed:
+
+| Installed with | What it does |
+|---|---|
+| npm | Installs the newest version and restarts the server if it runs in the background |
+| Homebrew | Runs `brew update` and `brew upgrade --cask`. Then quit A2A Panel and open it again |
+| Installer, Docker, git clone, pnpm | Changes nothing and shows the steps for this installation |
+
+- It refuses while tasks or team runs are running. [Terminal sessions](sessions.md) keep running during an update.
+- It never asks for more rights than your user has. If the folder belongs to an administrator, it shows the command with `sudo`.
+- Ctrl-C stops it. It then says which version you have.
+- It ends with exit code 0 when you have the newest version, and with another code when nothing was installed although there is a newer one.
+- It also works when automatic checks are turned off (`A2A_UPDATE_CHECK=0`).
+- Programs that already use the MCP server, such as an open Claude Code, get the new version after a restart.
+- Test versions: `npm install -g a2a-panel@next`.

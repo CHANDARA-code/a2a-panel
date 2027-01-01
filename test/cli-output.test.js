@@ -597,6 +597,7 @@ test('help fits in 100 columns, lists all commands, and server help and unknown 
     'a2a-panel autostart [status]',
     'a2a-panel autostart enable',
     'a2a-panel autostart disable',
+    'a2a-panel update [--check]',
     'a2a-panel mcp',
     'a2a-panel version',
     'a2a-panel help'

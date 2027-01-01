@@ -32,7 +32,8 @@ Use `--mode plan` for work that must not change anything.
 
 ## Update check
 
-- To show the Update button, the server asks `https://registry.npmjs.org/a2a-panel/latest` (or `A2A_NPM_REGISTRY`) for the newest version, at most every 6 hours. The request carries no account, token or task data. Set `A2A_UPDATE_CHECK=0` to turn it off.
+- To show the Update button, the server asks for the newest version at most every 6 hours: `https://registry.npmjs.org/a2a-panel/latest` (or `A2A_NPM_REGISTRY`) after an installation with npm, and `https://github.com/CHANDARA-code/a2a-panel/releases/latest` for Homebrew, the installers, Docker and a git clone. The request carries no account, token or task data. Set `A2A_UPDATE_CHECK=0` to turn it off.
+- `a2a-panel update` asks the same address, and only when you run it. It installs with npm or Homebrew, never with more rights than your user has.
 - Update now (`POST /api/update`) needs the panel token like every other change. It only runs for a global npm install, installs the exact version the registry reported (checked against a semver pattern) with `npm install -g`, is refused while tasks or team runs are running, and then restarts the server through its login service or `a2a-panel server start`.
 
 ## Profile pictures and media security

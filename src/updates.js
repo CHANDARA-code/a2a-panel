@@ -11,6 +11,9 @@ const INSTALL_TIMEOUT_MS = 5 * 60 * 1000;
 const FORCE_MIN_INTERVAL_MS = 60 * 1000;
 const VERSION_PATTERN = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/;
 const ACTIVE_RUN_STATES = ['planning', 'running', 'reviewing'];
+const RELEASE_KINDS = new Set(['docker', 'homebrew', 'desktop', 'source']);
+const HOMEBREW_CASKS = ['a2a-panel', 'a2a-panel-beta'];
+const HOMEBREW_FOLDERS = ['/opt/homebrew', '/usr/local'];
 const REPOSITORY = (() => {
   const raw = PACKAGE.repository && (PACKAGE.repository.url || PACKAGE.repository);
   const url = typeof raw === 'string' ? raw.replace(/^git\+/, '').replace(/\.git$/, '') : '';
@@ -90,8 +93,19 @@ function resolveNpmGlobalRoot() {
   });
 }
 
+function homebrewCask() {
+  const folders = process.env.HOMEBREW_PREFIX ? [process.env.HOMEBREW_PREFIX] : HOMEBREW_FOLDERS;
+  const found = folders.flatMap((folder) => HOMEBREW_CASKS.map((cask) => ({
+    cask,
+    brew: path.join(folder, 'bin', 'brew'),
+    folder: path.join(folder, 'Caskroom', cask)
+  }))).filter((entry) => fs.existsSync(entry.folder));
+  return found.find((entry) => fs.existsSync(path.join(entry.folder, PACKAGE.version))) || found[0] || null;
+}
+
 async function installKind() {
   if (process.env.A2A_DOCKER === '1') return 'docker';
+  if (fs.existsSync(path.join(PACKAGE_ROOT, '.desktop-bundle'))) return homebrewCask() ? 'homebrew' : 'desktop';
   const globalRoot = await resolveNpmGlobalRoot();
   if (globalRoot && path.resolve(path.dirname(PACKAGE_ROOT)) === path.resolve(globalRoot)) return 'npm-global';
   if (fs.existsSync(path.join(PACKAGE_ROOT, '.git'))) return 'source';
@@ -114,6 +128,7 @@ function versionInfo(kind = cached && cached.kind) {
   if (latest && kind === 'npm-global') command = `npm install -g ${PACKAGE.name}@${latest}`;
   if (kind === 'source') command = 'git pull && npm run build:panel';
   if (kind === 'docker') command = 'docker compose pull && docker compose up -d';
+  if (kind === 'homebrew') command = `brew update && brew upgrade --cask ${homebrewCask().cask}`;
   return {
     name: PACKAGE.name,
     current: PACKAGE.version,
@@ -125,18 +140,36 @@ function versionInfo(kind = cached && cached.kind) {
     install: kind || null,
     canUpdate: updateAvailable && kind === 'npm-global',
     command,
+    downloadUrl: kind === 'desktop' && REPOSITORY ? `${REPOSITORY}/releases/latest` : null,
     notesUrl: REPOSITORY ? `${REPOSITORY}/blob/main/CHANGELOG.md` : null,
     restart: restartMode(),
     update: updateState
   };
 }
 
-async function fetchLatest() {
+async function latestRelease() {
+  const res = await fetch(`${process.env.A2A_RELEASES_URL || `${REPOSITORY}/releases`}/latest`, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(8000) });
+  const [, version = ''] = /\/releases\/tag\/v([^/?#]+)$/.exec(res.headers.get('location') || '') || [];
+  if (!VERSION_PATTERN.test(version)) throw new Error(`GitHub returned no valid version (${res.status})`);
+  return version;
+}
+
+async function latestOnNpm() {
   const res = await fetch(`${registry()}/${PACKAGE.name}/latest`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(8000) });
   if (!res.ok) throw new Error(`The npm registry answered ${res.status}`);
   const body = await res.json();
   if (typeof body.version !== 'string' || !VERSION_PATTERN.test(body.version)) throw new Error('The npm registry returned no valid version');
   return body.version;
+}
+
+function fetchLatest(kind) {
+  return RELEASE_KINDS.has(kind) && REPOSITORY ? latestRelease() : latestOnNpm();
+}
+
+async function askForUpdate() {
+  const kind = await installKind();
+  cached = { latest: await fetchLatest(kind), checkedAt: Date.now(), error: null, kind };
+  return versionInfo(kind);
 }
 
 async function checkForUpdate({ force = false } = {}) {
@@ -149,7 +182,7 @@ async function checkForUpdate({ force = false } = {}) {
   if (age < (force ? FORCE_MIN_INTERVAL_MS : CHECK_TTL_MS)) return versionInfo(kind);
   if (!pendingCheck) {
     const before = cached ? cached.latest : null;
-    pendingCheck = fetchLatest()
+    pendingCheck = fetchLatest(kind)
       .then((latest) => {
         cached = { latest, checkedAt: Date.now(), error: null, kind };
       }, (err) => {
@@ -227,4 +260,4 @@ async function startUpdate() {
   return versionInfo(info.install);
 }
 
-module.exports = { compareVersions, checkForUpdate, versionInfo, startUpdate, onUpdateChange, UpdateError, VERSION_PATTERN };
+module.exports = { compareVersions, checkForUpdate, askForUpdate, installKind, homebrewCask, npmBin, activeWork, versionInfo, startUpdate, onUpdateChange, UpdateError, VERSION_PATTERN };

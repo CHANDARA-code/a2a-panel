@@ -58,8 +58,8 @@ function freePort() {
   return listen(probe).then((port) => new Promise((resolve) => probe.close(() => resolve(port))));
 }
 
-async function startRelay(key = KEY, port = 0) {
-  const relay = create({ key });
+async function startRelay(key = KEY, port = 0, options = {}) {
+  const relay = create({ key, ...options });
   relay.port = await relay.listen(port, '127.0.0.1');
   cleanups.push(relay.close);
   return relay;
@@ -703,8 +703,9 @@ test('a server that agrees and then talks nonsense does not crash the panel, and
   assert.strictEqual(client.proc.exitCode, null);
   client.proc.kill('SIGKILL');
 
-  const relay = await startRelay();
-  for (const bytes of [crypto.randomBytes(3000), Buffer.alloc(0), Buffer.from('GET / HTTP/1.1\r\n\r\n')]) {
+  const relay = await startRelay(KEY, 0, { greetingMs: 1000 });
+  const settingsTooLarge = Buffer.concat([Buffer.from('ffffff0400', 'hex'), crypto.randomBytes(3000)]);
+  for (const bytes of [crypto.randomBytes(3000), settingsTooLarge, Buffer.alloc(0), Buffer.from('GET / HTTP/1.1\r\n\r\n')]) {
     const { status, socket, headers } = await knock(relay.port);
     assert.deepStrictEqual([status, headers['sec-websocket-accept'], headers['sec-websocket-protocol']], [101, ACCEPT_EXAMPLE.answer, PROTOCOL]);
     if (bytes.length) socket.write(bytes);
@@ -713,7 +714,10 @@ test('a server that agrees and then talks nonsense does not crash the panel, and
   }
   const good = await startClient(relay.port, { port: await answering('good', 'still fine'), instance: 'good' });
   await good.until('online');
+  const connections = good.seen.length;
+  await sleep(1500);
   assert.strictEqual((await visit(relay.port, 'GET', '/x')).text, 'still fine');
+  assert.strictEqual(good.seen.length, connections, 'a good connection was ended by the time limit for the greeting');
 });
 
 test('changing the mind: off, on, back to Cloudflare, half filled in, and wrong values', async () => {

@@ -591,9 +591,10 @@ export interface VersionInfo {
   checksEnabled: boolean;
   checkedAt: string | null;
   error: string | null;
-  install: "npm-global" | "source" | "docker" | "other" | null;
+  install: "npm-global" | "homebrew" | "desktop" | "source" | "docker" | "other" | null;
   canUpdate: boolean;
   command: string | null;
+  downloadUrl?: string | null;
   notesUrl: string | null;
   restart: "service" | "pid-file" | "manual";
   update: {

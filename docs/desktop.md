@@ -17,13 +17,15 @@ Install directly from the official Homebrew Tap (`CHANDARA-code/homebrew-tap`):
 
 ```bash
 # Stable release:
-brew install --cask --no-quarantine CHANDARA-code/tap/a2a-panel
+brew install --cask CHANDARA-code/tap/a2a-panel
 
 # Beta / release candidate:
-brew install --cask --no-quarantine CHANDARA-code/tap/a2a-panel-beta
+brew install --cask CHANDARA-code/tap/a2a-panel-beta
 ```
 
-This installs **A2A Panel.app** into `/Applications`, ensures `node` is installed, and links the `a2a-panel` CLI into your `PATH`.
+This installs **A2A Panel.app** into `/Applications`, ensures `node` is installed, and links the `a2a-panel` CLI into your `PATH`. The app is not signed: if macOS refuses to open it, run `xattr -dr com.apple.quarantine "/Applications/A2A Panel.app"` once.
+
+Update: `a2a-panel update`, then quit A2A Panel and open it again.
 
 ### Ubuntu (`.deb` / `AppImage`)
 
@@ -43,8 +45,15 @@ chmod +x A2A.Panel_<version>_amd64.AppImage
 Download the LZMA-compressed NSIS installer (`A2A.Panel_<version>_x64-setup.exe`) or enterprise MSI (`A2A.Panel_<version>_x64_en-US.msi`) from [GitHub Releases](https://github.com/CHANDARA-code/a2a-panel/releases), or install via [Scoop](https://scoop.sh):
 
 ```powershell
-# Install via Scoop manifest
-scoop install packaging/windows/a2a-panel.json
+scoop install https://github.com/CHANDARA-code/a2a-panel/releases/latest/download/a2a-panel-scoop.json
+scoop update a2a-panel-scoop       # update
+scoop uninstall a2a-panel-scoop    # remove the app; your data stays
+```
+
+Installed with Scoop before 0.7.0? `scoop update` then stops with "Uninstaller … is missing". Run this once, and then `scoop update a2a-panel-scoop` again:
+
+```powershell
+Copy-Item "$env:LOCALAPPDATA\A2A Panel\uninstall.exe" (scoop prefix a2a-panel-scoop)
 ```
 
 Windows 10/11 already includes Microsoft Edge WebView2 (the installer uses Tauri's tiny bootstrapper if missing) and requires Node.js 18+ (`winget install OpenJS.NodeJS.LTS`).

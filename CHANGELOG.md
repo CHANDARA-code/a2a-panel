@@ -4,6 +4,60 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.7.0] - 2027-01-01
+
+Everything from the five test versions below, for people who update from 0.6.0. Coming from 0.5.2? You also get [0.6.0](https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.6.0). Your accounts, teams, presets, settings and tasks stay.
+
+### Added
+
+- **Terminal sessions**: shells, Claude Code, Codex and Antigravity in terminals that keep running when the panel is closed, restarted or updated, on this computer or on any computer you reach with SSH. Agents in different sessions can hand each other tasks and share notes. For macOS and Linux. See [docs/sessions.md](https://github.com/CHANDARA-code/a2a-panel/blob/v0.7.0/docs/sessions.md).
+- **Telegram mini app**: a control page on your phone with live status, logs, new tasks, sessions, usage and approvals. Go on with the Claude Code, Codex and Antigravity conversations you started in a terminal or VS Code. Off by default. See [docs/mini-app.md](https://github.com/CHANDARA-code/a2a-panel/blob/v0.7.0/docs/mini-app.md).
+- **Two ways to reach your computer**: a Cloudflare tunnel, or a small server of your own with Docker. Neither opens a port on your computer. See [docs/own-server.md](https://github.com/CHANDARA-code/a2a-panel/blob/v0.7.0/docs/own-server.md).
+- **Terminals in Telegram**: write to a session, watch its screen, press keys and copy files. Off by default, and opened with a 6-digit code from an authenticator app.
+- **Approvals**: agents ask before a risky step. You decide in the panel, the mini app or the Telegram chat, and every step is recorded.
+- **Setup by asking an AI**: Claude Code, Codex, Antigravity and other MCP programs can read and change settings, teams, presets, accounts and budgets. Risky changes wait for your approval.
+- **Plugins**: extra pages from an open market, downloaded only when you install them. **Agent Office** shows your agents as people in a small pixel office. **OmniRoute**, **OpenRouter** and **9Router** help you run Claude Code and Codex through these gateways. See [docs/plugins.md](https://github.com/CHANDARA-code/a2a-panel/blob/v0.7.0/docs/plugins.md).
+- **Docker**: run a2a-panel without `npm install -g`, for Intel/AMD and ARM. See [docs/docker.md](https://github.com/CHANDARA-code/a2a-panel/blob/v0.7.0/docs/docker.md).
+- **Teams repair themselves**: a failed task is tried again in a different way, and the leader can add up to 2 rounds of fixes. New team template **Master coordinator**, and `a2a_run_batch` for up to 12 tasks at once.
+- **Background tasks in Claude Code**: Claude keeps working while an agent, a team or another session does its job, and gets the result by itself. Needs Claude Code 2.1.304 or newer in a terminal.
+- **`a2a-panel update`**: installs the newest version with npm or Homebrew and restarts the server. For other installations it shows the steps. See [docs/claude-code-and-cli.md](https://github.com/CHANDARA-code/a2a-panel/blob/v0.7.0/docs/claude-code-and-cli.md#update).
+- **Duplicate an account**: use one sign-in as several agents, each with its own name, model and role.
+- **Sign-ins that last**: the panel renews Codex and Antigravity in time and warns 10 days before a Claude sign-in ends. Added Claude accounts can use a one-year token.
+- **Limits per task**: agents that use more than 8 GB of memory are stopped, and agents give way to your other programs.
+- The header shows the version of the panel and the account closest to a limit or budget.
+
+### Changed
+
+- Clearer command line output, and `a2a-panel server status`.
+- OpenRouter with Codex starts with the newest GPT Sol model.
+
+### Fixed
+
+- Cancel stops an agent that is started by your own script under another name, and a cancelled team run always ends as cancelled.
+- Two programs that change accounts at the same moment no longer lose each other's changes.
+- An account no longer stays "limited" or "Signed in" when that is not true anymore, and old plan limits are marked as out of date.
+- 9Router: the panel notices a missing or wrong key. Before, the account looked ready and every task failed.
+- Windows: saving no longer fails when a virus scanner holds the file for a moment, and cancelling a task stops everything it started at once.
+- Safari: the Accounts page shows the name of each account.
+- Scoop on Windows: `scoop update` and `scoop uninstall` work. Before, both stopped with "Uninstaller is missing". If you installed an older version with Scoop, run [one command](https://github.com/CHANDARA-code/a2a-panel/blob/v0.7.0/docs/desktop.md#windows-exe--msi--scoop) first.
+- Your own server: it notices within 10 seconds when a connection with the right key sends only broken data. Before, a server with Node.js 20 kept it for up to 30 seconds and your computer counted as connected.
+- After an installation with Homebrew, Docker, an installer or from a git clone, the panel looks for updates on GitHub, where these versions come from, and shows the right steps.
+
+The test versions below list all fixes.
+
+### Security
+
+- Commands that an agent runs no longer see the API key of its account. Before, a command that prints its environment could put the key into the log and send it to the model.
+- Stopping a task only stops programs that belong to it. Before, an unrelated program on Windows could be stopped when it got a reused process number.
+- Agents, check commands and terminal sessions do not get the token of your Cloudflare tunnel.
+
+### Known limits
+
+- Terminal sessions do not run on Windows.
+- In Docker, Codex cannot work read-only or ask first.
+- Windows: PowerShell commands that Claude Code runs can still see the API key of their account. Its Bash commands cannot.
+- The installers are not signed. macOS and Windows show a warning at the first start; the README explains what to do.
+
 ## [0.7.0-rc.5] - 2027-01-01
 
 ### Added
@@ -359,7 +413,8 @@ First release on npm.
 - Task logs show each tool call with its argument, failed tool steps, and actions `agy` denied.
 - `GET /tasks/:id` and JSON-RPC `tasks/get` return usage, verification, conversation id and changes for async tasks.
 
-[Unreleased]: https://github.com/CHANDARA-code/a2a-panel/compare/v0.7.0-rc.5...HEAD
+[Unreleased]: https://github.com/CHANDARA-code/a2a-panel/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.7.0
 [0.7.0-rc.5]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.7.0-rc.5
 [0.7.0-rc.4]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.7.0-rc.4
 [0.7.0-rc.3]: https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.7.0-rc.3

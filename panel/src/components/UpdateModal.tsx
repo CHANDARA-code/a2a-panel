@@ -11,6 +11,16 @@ interface UpdateModalProps {
   onChange: (info: VersionInfo) => void;
 }
 
+const BEFORE_COMMAND: Record<string, string> = {
+  source: "This copy runs from a git clone. To update it, run in its folder:",
+  docker: "To update, run this on the computer with Docker, in the folder of your compose file:",
+};
+
+const AFTER_COMMAND: Record<string, string> = {
+  docker: "This also restarts the panel. Your data stays.",
+  homebrew: "Then quit A2A Panel and open it again.",
+};
+
 export function UpdateModal({ open, info, onClose, onChange }: UpdateModalProps) {
   const { message } = AntApp.useApp();
   const [starting, setStarting] = useState(false);
@@ -81,12 +91,27 @@ export function UpdateModal({ open, info, onClose, onChange }: UpdateModalProps)
         {!info.canUpdate && info.command && (
           <Flex vertical gap={6}>
             <Typography.Text type="secondary">
-              {info.install === "source" ? "This copy runs from a git clone. To update it, run in its folder:" : "To update, run:"}
+              {BEFORE_COMMAND[info.install ?? ""] ?? "To update, run:"}
             </Typography.Text>
             <Typography.Paragraph copyable code style={{ margin: 0 }}>
               {info.command}
             </Typography.Paragraph>
-            <Typography.Text type="secondary">Then restart the server: a2a-panel server restart</Typography.Text>
+            <Typography.Text type="secondary">{AFTER_COMMAND[info.install ?? ""] ?? "Then restart the server: a2a-panel server restart"}</Typography.Text>
+          </Flex>
+        )}
+
+        {!info.canUpdate && !info.command && (
+          <Flex vertical gap={8} align="flex-start">
+            <Typography.Text type="secondary">
+              {info.downloadUrl
+                ? "Download the installer for your system. Then quit A2A Panel, install the new version and open it again. Your data stays."
+                : "Update it with the tool you installed it with. Then restart the server: a2a-panel server restart"}
+            </Typography.Text>
+            {info.downloadUrl && (
+              <Button icon={<CloudDownloadOutlined />} href={info.downloadUrl} target="_blank" rel="noreferrer noopener">
+                Download version {target}
+              </Button>
+            )}
           </Flex>
         )}
 
