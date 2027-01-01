@@ -40,6 +40,7 @@ Everything from the five test versions below, for people who update from 0.6.0. 
 - Windows: saving no longer fails when a virus scanner holds the file for a moment, and cancelling a task stops everything it started at once.
 - Safari: the Accounts page shows the name of each account.
 - Scoop on Windows: `scoop update` and `scoop uninstall` work. Before, both stopped with "Uninstaller is missing". If you installed an older version with Scoop, run [one command](https://github.com/CHANDARA-code/a2a-panel/blob/v0.7.0/docs/desktop.md#windows-exe--msi--scoop) first.
+- Your own server: it notices within 10 seconds when a connection with the right key sends only broken data. Before, a server with Node.js 20 kept it for up to 30 seconds and your computer counted as connected.
 - After an installation with Homebrew, Docker, an installer or from a git clone, the panel looks for updates on GitHub, where these versions come from, and shows the right steps.
 
 The test versions below list all fixes.
