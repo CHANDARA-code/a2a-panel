@@ -2,7 +2,7 @@ name: a2a-relay
 
 services:
   relay:
-    image: ghcr.io/chandara-code/a2a-panel:${A2A_VERSION:-next}
+    image: ghcr.io/chandara-code/a2a-panel:${A2A_VERSION:-latest}
     build: https://github.com/CHANDARA-code/a2a-panel.git#main
     restart: unless-stopped
     user: "65534:65534"

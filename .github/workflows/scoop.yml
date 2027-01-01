@@ -1,0 +1,29 @@
+name: scoop
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - packaging/windows/**
+      - scripts/check-scoop.ps1
+      - scripts/update-windows-manifest.js
+      - .github/workflows/scoop.yml
+
+permissions:
+  contents: read
+
+jobs:
+  scoop:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Scoop
+        shell: pwsh
+        run: |
+          Invoke-RestMethod get.scoop.sh -OutFile install-scoop.ps1
+          ./install-scoop.ps1 -RunAsAdmin
+          Add-Content $env:GITHUB_PATH "$env:USERPROFILE\scoop\shims"
+      - name: Install, update and uninstall with Scoop
+        shell: pwsh
+        run: ./scripts/check-scoop.ps1

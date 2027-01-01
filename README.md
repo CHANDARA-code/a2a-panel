@@ -135,7 +135,22 @@ chmod 600 .env
 docker compose up -d
 ```
 
-It gets its https certificate by itself. Your agents and projects stay on your computer; the server only passes the mini app on. Needs 0.7.0-rc.4 or newer. Without a domain, updates and more: [docs/own-server.md](docs/own-server.md). Problems: [FAQ](#faq).
+It gets its https certificate by itself. Your agents and projects stay on your computer; the server only passes the mini app on. Needs 0.7.0 or newer. Without a domain, updates and more: [docs/own-server.md](docs/own-server.md). Problems: [FAQ](#faq).
+
+### Update
+
+Your accounts, teams, settings and tasks stay. Running tasks must finish first.
+
+| Installed with | Update |
+| :-- | :-- |
+| npm | `a2a-panel update` (from a version before 0.7.0: `npm install -g a2a-panel@latest`, then `a2a-panel server restart`) |
+| Homebrew | `a2a-panel update` (from a version before 0.7.0: `brew update && brew upgrade --cask a2a-panel`), then quit A2A Panel and open it again |
+| Scoop | `scoop update a2a-panel-scoop` ([from a version before 0.7.0](docs/desktop.md#windows-exe--msi--scoop)) |
+| `.dmg`, `.exe`, `.msi`, `.deb`, `.AppImage` | Download the new file from [GitHub Releases](https://github.com/CHANDARA-code/a2a-panel/releases/latest) and install it over the old one |
+| Docker | `docker compose pull && docker compose up -d` in the folder of your compose file |
+| git clone | `git pull && npm run build:panel`, then `a2a-panel server restart` |
+
+`a2a-panel update --check` only looks. The panel shows an **Update** button too. Details: [docs/claude-code-and-cli.md](docs/claude-code-and-cli.md#update).
 
 ### Verify download integrity (optional)
 

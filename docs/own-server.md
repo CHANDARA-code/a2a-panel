@@ -44,7 +44,7 @@ This also works when a2a-panel itself runs [in Docker](docker.md). `cloudflared`
 |---|---|---|
 | Panel and `.env` on the server | `A2A_RELAY_HOST` | The hostname, without `https://` |
 | Panel and `.env` on the server | `A2A_RELAY_KEY` | The shared key: 32 to 200 letters, digits, `-` or `_` |
-| `.env` on the server | `A2A_VERSION` | Version of the image: `next` (default, the newest test version) or a version such as `0.7.0-rc.4`, the first one with the relay |
+| `.env` on the server | `A2A_VERSION` | Version of the image: `latest` (default), `next` (the newest version, test versions included) or a version such as `0.7.0`, the first final one with the relay |
 
 ## Update, look, stop
 

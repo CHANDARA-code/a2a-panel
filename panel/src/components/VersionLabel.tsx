@@ -8,6 +8,8 @@ import { formatAgo } from "../format";
 
 const INSTALL_LABELS = {
   "npm-global": "npm",
+  homebrew: "Homebrew",
+  desktop: "Desktop app",
   source: "Git clone",
   docker: "Docker",
   other: "Other",

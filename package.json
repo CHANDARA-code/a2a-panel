@@ -1,6 +1,6 @@
 {
   "name": "a2a-panel",
-  "version": "0.7.0-rc.5",
+  "version": "0.7.0",
   "description": "Delegate coding work from Claude Code to teams of Antigravity, Claude Code and Codex agents, with a web panel, Telegram remote control, token usage tracking and safe process control.",
   "author": "leavchandara",
   "repository": {
@@ -21,7 +21,7 @@
     "node": ">=18"
   },
   "scripts": {
-    "test": "node --test test/server.test.js test/accounts.test.js test/teams.test.js test/resilience.test.js test/task-limits.test.js test/team-healing.test.js test/usage.test.js test/provider-icons.test.js test/events.test.js test/updates.test.js test/team-templates.test.js test/settings.test.js test/telegram.test.js test/api-keys.test.js test/gateways.test.js test/release-readiness.test.js test/stress-scale.test.js test/coverage-gate.test.js test/sessions.test.js test/session-remote.test.js test/session-safety.test.js test/cli-output.test.js test/docker.test.js test/mcp-protocol.test.js test/sign-ins.test.js test/approvals.test.js test/miniapp.test.js test/relay.test.js test/config-tools.test.js test/setup-guide.test.js test/plugins.test.js test/plugins-errors.test.js test/browser-socket.test.js",
+    "test": "node --test test/server.test.js test/accounts.test.js test/teams.test.js test/resilience.test.js test/task-limits.test.js test/team-healing.test.js test/usage.test.js test/provider-icons.test.js test/events.test.js test/updates.test.js test/update-command.test.js test/team-templates.test.js test/settings.test.js test/telegram.test.js test/api-keys.test.js test/gateways.test.js test/release-readiness.test.js test/stress-scale.test.js test/coverage-gate.test.js test/sessions.test.js test/session-remote.test.js test/session-safety.test.js test/cli-output.test.js test/docker.test.js test/mcp-protocol.test.js test/sign-ins.test.js test/approvals.test.js test/miniapp.test.js test/relay.test.js test/config-tools.test.js test/setup-guide.test.js test/plugins.test.js test/plugins-errors.test.js test/browser-socket.test.js",
     "test:ui": "npm --prefix panel run test",
     "test:journeys": "node scripts/run-journeys.js",
     "test:firefox": "node scripts/run-journeys.js firefox",

@@ -15,7 +15,7 @@ docker compose up -d
 
 Then open http://localhost:5188/dashboard. The first start also installs Claude Code and Codex, which takes about a minute. Watch it with `docker compose logs -f`.
 
-- **Test versions:** the image `latest` appears with the first final version that supports Docker (0.7.0). Before that, add `A2A_VERSION=next` to `.env`.
+- **Test versions:** add `A2A_VERSION=next` to `.env`. You then always get the newest version, test versions included.
 - **From a clone:** run `docker compose up -d --build` in the clone to build the image yourself.
 - **a2a-panel is already installed on this computer?** Both use port 5188. Add another port to `.env`, for example `A2A_PORT=5190`, and open http://localhost:5190/dashboard.
 
@@ -100,6 +100,8 @@ docker compose pull && docker compose up -d     # update
 docker compose down                             # stop; your data stays
 docker compose down --volumes                   # stop and delete sign-ins, history and settings
 ```
+
+`a2a-panel update` inside the container shows whether there is a newer version and the command above. A container cannot update itself.
 
 ## Safety
 

@@ -130,6 +130,7 @@ const HELP_SECTIONS = [
   {
     title: 'Other',
     commands: [
+      ['a2a-panel update [--check]', 'Install the newest version (alias: upgrade)'],
       ['a2a-panel mcp', 'Run the MCP server for Claude Code (stdio)'],
       ['a2a-panel version', 'Print the A2A Panel version'],
       ['a2a-panel help', 'Show this help']
@@ -1835,6 +1836,11 @@ async function main() {
 
   if (cmd === 'plugin' || cmd === 'plugins') {
     await require('./plugin-cli').main(args.slice(1));
+    return;
+  }
+
+  if (cmd === 'update' || cmd === 'upgrade') {
+    await require('./update-cli').main(args.slice(1), { probeServer });
     return;
   }
 

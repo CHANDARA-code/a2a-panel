@@ -35,8 +35,9 @@ Change these in the panel under Settings: they are saved in `settings.json` in t
 | `A2A_VERIFY_TIMEOUT_MS` | `600000` (10 min) | Limit for the bridge's own run of a `verification_command`. |
 | `A2A_LOG_RETENTION_DAYS` | `14` | Task logs older than this are deleted when a new task starts. |
 | `A2A_KEEP_SIGN_INS` | on | Set to `0` to stop the daily check that [keeps sign-ins alive](accounts.md#keeping-sign-ins-alive). |
-| `A2A_UPDATE_CHECK` | on | Set to `0` to stop asking the npm registry for a newer version (no Update button). |
-| `A2A_NPM_REGISTRY` | `https://registry.npmjs.org` | Registry the update check asks. |
+| `A2A_UPDATE_CHECK` | on | Set to `0` to stop asking npm or GitHub for a newer version (no Update button). `a2a-panel update` still works. |
+| `A2A_NPM_REGISTRY` | `https://registry.npmjs.org` | Registry the update check asks when a2a-panel was installed with npm. |
+| `A2A_RELEASES_URL` | the releases page of this repository | Page the update check asks for every other installation (Homebrew, installers, Docker, git clone). |
 | `A2A_PLUGIN_MARKET` | `market.json` of this repository | List of [plugins](plugins.md) the panel offers. |
 | `A2A_NPM_BIN` | the `npm` next to Node.js | npm used to install an update. |
 

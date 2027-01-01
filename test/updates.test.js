@@ -50,6 +50,16 @@ async function fakeRegistry(answer) {
   return { url: `http://127.0.0.1:${server.address().port}`, hits };
 }
 
+async function fakeReleases(version) {
+  const server = http.createServer((req, res) => {
+    res.writeHead(302, { location: `https://github.com/CHANDARA-code/a2a-panel/releases/tag/v${version}` });
+    res.end();
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  instances.push({ registry: server });
+  return `http://127.0.0.1:${server.address().port}/releases`;
+}
+
 async function startInstance(extraEnv = {}) {
   const port = await freePort();
   const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-upd-test-'));
@@ -196,7 +206,8 @@ test('an update is refused while a task is running, and a failed npm install is 
 
 test('a copy that was not installed globally with npm shows the command instead of updating itself', async () => {
   const registry = await fakeRegistry({ version: '9.9.9' });
-  const instance = await startInstance({ A2A_NPM_REGISTRY: registry.url, FAKE_NPM_ROOT: path.join(os.tmpdir(), 'elsewhere') });
+  const releases = await fakeReleases('9.9.9');
+  const instance = await startInstance({ A2A_NPM_REGISTRY: registry.url, A2A_RELEASES_URL: releases, FAKE_NPM_ROOT: path.join(os.tmpdir(), 'elsewhere') });
   const info = await version(instance);
   assert.strictEqual(info.updateAvailable, true);
   assert.strictEqual(info.install, fs.existsSync(path.join(ROOT, '.git')) ? 'source' : 'other');

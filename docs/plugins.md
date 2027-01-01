@@ -31,7 +31,7 @@ a2a-panel plugin install openrouter
 a2a-panel plugin install 9router
 ```
 
-They need a2a-panel 0.7.0-rc.5 or newer. Older versions do not show them.
+They need a2a-panel 0.7.0 or newer. Older versions do not show them.
 
 Each page has the setup steps, **Connect Claude Code** and **Connect Codex**, the state of your accounts with this service, and the tasks that ran through it. The plugin never sees your key: **Connect** opens a window of the panel, and you paste the key there. a2a-panel does not install or start a gateway for you.
 
