@@ -565,7 +565,10 @@ test('hundreds of visitors who leave while a page loads or an upload runs never 
     req.on('error', () => {}).on('close', resolve);
   });
   const upload = () => new Promise((resolve, reject) => {
-    const req = http.request({ port: relay.port, host: '127.0.0.1', method: 'POST', path: '/upload', agent, headers: { 'Content-Length': 65536 } }, (res) => res.resume().on('end', () => resolve(res.statusCode)));
+    const req = http.request({ port: relay.port, host: '127.0.0.1', method: 'POST', path: '/upload', agent, headers: { 'Content-Length': 65536 } }, (res) => {
+      let text = '';
+      res.on('data', (part) => { text += part; }).on('end', () => resolve(res.statusCode === 502 ? 502 : `${res.statusCode} ${text}`));
+    });
     req.on('error', reject);
     req.end(Buffer.alloc(65536));
   });
