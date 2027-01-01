@@ -18,6 +18,7 @@ if (process.env.FAKE_ARGS_FILE) {
     `ANTHROPIC_BASE_URL: ${process.env.ANTHROPIC_BASE_URL || ''}`,
     `ANTHROPIC_CUSTOM_HEADERS_SET: ${process.env.ANTHROPIC_CUSTOM_HEADERS ? 'yes' : 'no'}`,
     `ANTHROPIC_MODEL: ${process.env.ANTHROPIC_MODEL || ''}`,
+    `CLAUDE_ENV_FILE: ${process.env.CLAUDE_ENV_FILE || ''}`,
     `ANTHROPIC_DEFAULT_HAIKU_MODEL: ${process.env.ANTHROPIC_DEFAULT_HAIKU_MODEL || ''}`
   ];
   fs.appendFileSync(process.env.FAKE_ARGS_FILE, lines.join('\n') + '\n');

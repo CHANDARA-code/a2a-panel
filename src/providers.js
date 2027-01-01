@@ -54,7 +54,7 @@ function resolveBin(providerId) {
   return resolveExecutable(providerId, extraDirs);
 }
 
-function buildCommand(providerId, { prompt, mode, effort, model, conversationId, workspace, tools }) {
+function buildCommand(providerId, { prompt, mode, effort, model, conversationId, workspace, tools, hideKeyArgs = [] }) {
   const bin = resolveBin(providerId);
   if (providerId === 'agy') {
     const args = [
@@ -102,7 +102,7 @@ function buildCommand(providerId, { prompt, mode, effort, model, conversationId,
       args.push('--dangerously-bypass-approvals-and-sandbox');
     }
     if (model) args.push('-m', model);
-    args.push('-c', `model_reasoning_effort="${codexEffort}"`);
+    args.push('-c', `model_reasoning_effort="${codexEffort}"`, ...hideKeyArgs);
     if (conversationId) args.push('resume', conversationId);
     args.push('-');
     return { bin, args, stdin: prompt };

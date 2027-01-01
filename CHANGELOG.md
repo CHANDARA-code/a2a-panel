@@ -17,6 +17,10 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 
 - OpenRouter with Codex starts with the newest GPT Sol model, so you no longer have to type one.
 
+### Security
+
+- Commands that an agent runs no longer see the API key of its account. Before, a command that prints its environment could put the key into the log and send it to the model. A Codex task that was stopped could also leave the key in a file inside the account's private folder.
+
 ### Fixed
 
 - 9Router: the panel now notices a missing or wrong key. Before, the account looked ready and every task failed.
@@ -25,6 +29,9 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 - A plugin in full screen that opens a task, a session or the approvals leaves full screen first. Before, the panel opened them behind the plugin.
 - An agent that stops waiting in the moment its question is created no longer leaves an open question on your phone and in the panel. Before, you could still approve it, although nobody waited for the answer.
 - Plugins follow "less motion" also when you switch it on in the moment a plugin opens.
+- OpenRouter and other services: the usage page no longer shows a price that Claude Code only guessed. A free model could show 0.12 dollars.
+- Answers of Claude Code through another service no longer start with a technical line about an unknown model.
+- When a service refuses a Codex task, you see its message instead of the raw answer with its internal user id.
 - **Open** works right after you install a plugin. Before, a click during the short animation could be lost: a slow press in Chrome, sometimes any click in Firefox.
 
 ## [0.7.0-rc.4] - 2026-12-31

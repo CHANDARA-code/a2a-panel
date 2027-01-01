@@ -4,7 +4,7 @@ const os = require('os');
 const { resolvePreferences } = require('./presets');
 const { MODEL_PATTERN, PROVIDERS, resolveBin, buildCommand, createParser, authFailurePattern, signInPromptPattern } = require('./providers');
 const { resolveAccount, accountEnv, withoutConnectionKeys, markSignedOut, signInAdvice } = require('./accounts');
-const { claudeTools } = require('./api-services');
+const { claudeTools, hideKeyArgs, knowsPrices } = require('./api-services');
 const { snapshotWorkspace, describeChanges } = require('./workspace-changes');
 const {
   isWindows,
@@ -279,6 +279,7 @@ const CONVERSATION_ID_PATTERN = /^[A-Za-z0-9][\w-]{7,63}$/;
 const TASK_MODES = ['accept-edits', 'plan', 'auto'];
 const TASK_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const ERROR_LIMIT = 600;
+const CLAUDE_NOTICE = /^\[claude-code:[\w-]+\] \{.*\}\r?\n?/gm;
 const VERIFY_OUTPUT_LIMIT = 4000;
 
 function runVerification(command, cwd, logStream, taskId) {
@@ -592,7 +593,8 @@ function runAgyTask({ role, prompt, workspace, mode = 'accept-edits', effort = '
     model: effectiveModel,
     conversationId: conversation_id,
     workspace: targetCwd,
-    tools: claudeTools(resolvedAcc)
+    tools: claudeTools(resolvedAcc),
+    hideKeyArgs: hideKeyArgs(resolvedAcc)
   });
   const env = accountEnv(resolvedAcc, process.env);
   const workspaceBefore = snapshotWorkspace(targetCwd);
@@ -759,6 +761,9 @@ function runAgyTask({ role, prompt, workspace, mode = 'accept-edits', effort = '
       }
       taskRecord.usage = result.usage || null;
       if (result.models) taskRecord.models = result.models;
+      if (!knowsPrices(resolvedAcc)) {
+        for (const counted of [taskRecord.usage, ...Object.values(taskRecord.models || {})]) if (counted) delete counted.cost_usd;
+      }
       if (result.rateLimitInfo) taskRecord.rateLimitInfo = result.rateLimitInfo;
       if (result.rateLimits) taskRecord.rateLimits = result.rateLimits;
       taskRecord.durationSeconds = result.duration_seconds || null;
@@ -784,7 +789,14 @@ function runAgyTask({ role, prompt, workspace, mode = 'accept-edits', effort = '
   let stderrTail = '';
   proc.stderr.on('data', (data) => {
     taskRecord.lastOutputAt = Date.now();
-    const text = data.toString('utf-8');
+    let text = data.toString('utf-8');
+    if (provider === 'claude') {
+      text = text.replace(CLAUDE_NOTICE, (notice) => {
+        logStream.write(notice);
+        return '';
+      });
+    }
+    if (!text) return;
     stderrTail = (stderrTail + text).slice(-4000);
     appendOutput(text);
     if (signInPrompt && signInPrompt.test(stderrTail)) {
