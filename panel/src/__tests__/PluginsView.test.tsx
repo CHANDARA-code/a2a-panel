@@ -139,7 +139,7 @@ describe("PluginsView", () => {
     expect(homepageLink).toHaveAttribute("rel", "noreferrer noopener");
 
     const guideLink = screen.getByRole("link", { name: /Read the guide/i });
-    expect(guideLink).toHaveAttribute("href", "https://github.com/CHANDARA-code/a2a-panel/blob/main/docs/plugins.md");
+    expect(guideLink).toHaveAttribute("href", "https://a2apanel.com/docs/build-a-plugin");
     expect(guideLink).toHaveAttribute("rel", "noreferrer noopener");
 
     const artImgs = container.querySelectorAll("img.plugin-art-img");

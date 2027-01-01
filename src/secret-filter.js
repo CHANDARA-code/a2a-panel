@@ -22,4 +22,6 @@ function hideSecrets(text) {
   return clean.replace(URL_LOGIN, `$1${HIDDEN}$3`).replace(NAMED, (match, name, separator, value) => (value.startsWith('•') ? match : `${name}${separator}${HIDDEN}`));
 }
 
-module.exports = { hideSecrets, HIDDEN };
+const containsKey = (text) => PATTERNS.some((pattern) => String(text || '').search(pattern) !== -1);
+
+module.exports = { hideSecrets, containsKey, HIDDEN };

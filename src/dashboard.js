@@ -1449,6 +1449,47 @@ function servePluginPage(res, pathname) {
   return true;
 }
 
+let lateMarkets = false;
+
+function announceLateMarkets() {
+  if (lateMarkets) return;
+  lateMarkets = true;
+  setImmediate(() => {
+    lateMarkets = false;
+    broadcastEvent('plugins', {});
+  });
+}
+
+function sendPluginError(res, err) {
+  const known = err instanceof plugins.PluginError || err instanceof settings.SettingsError;
+  const badId = err instanceof URIError;
+  sendJson(res, known ? err.code : badId ? 400 : 500, { error: badId ? 'Invalid plugin id' : err.message });
+}
+
+async function handlePluginMarkets(req, res, method) {
+  if (method !== 'POST' && method !== 'DELETE') {
+    sendJson(res, 405, { error: 'Method not allowed' });
+    return;
+  }
+  let address;
+  try {
+    ({ address } = await readJson(req) || {});
+  } catch (err) {
+    sendJson(res, 400, { error: err.message });
+    return;
+  }
+  try {
+    const result = method === 'POST'
+      ? await plugins.addMarket(address, { cancelled: () => res.destroyed })
+      : plugins.removeMarket(address);
+    broadcastEvent('plugins', {});
+    broadcastEvent('settings', {});
+    sendJson(res, 200, method === 'POST' ? { url: result.url, label: result.label, offered: result.plugins.length, ignored: result.ignored } : result);
+  } catch (err) {
+    if (!res.destroyed) sendPluginError(res, err);
+  }
+}
+
 async function handlePlugins(req, res, method, pathname) {
   if (pathname === '/api/plugins') {
     if (method !== 'GET') {
@@ -1456,34 +1497,35 @@ async function handlePlugins(req, res, method, pathname) {
       return true;
     }
     const query = new URL(req.url, 'http://127.0.0.1').searchParams;
-    const installed = plugins.list();
+    const installed = plugins.list().map(plugins.describe);
     if (query.get('installed') === '1') {
       sendJson(res, 200, { installed });
       return true;
     }
-    const marketData = await plugins.market({ refresh: query.get('refresh') === '1' });
+    const { main, added } = await plugins.markets({ refresh: query.get('refresh') === '1', waitMs: plugins.ADDED_WAIT_MS, onLate: announceLateMarkets });
     const byId = new Map(installed.map((item) => [item.id, item]));
-    const offered = marketData.plugins.map((item) => {
-      const current = byId.get(item.id) || null;
-      const updateAvailable = Boolean(
-        current && current.source === 'market' && updates.compareVersions(item.version, current.version) > 0
-      );
-      return {
-        ...item,
-        installedVersion: current ? current.version : null,
-        updateAvailable
-      };
+    const offer = (source, origin) => ({
+      ...source,
+      plugins: source.plugins.map((item) => {
+        const current = byId.get(item.id) || null;
+        const sameMarket = current && current.source === 'market' && plugins.originOf(current) === origin;
+        return {
+          ...item,
+          installedVersion: current ? current.version : null,
+          updateAvailable: Boolean(sameMarket && updates.compareVersions(item.version, current.version) > 0)
+        };
+      })
     });
     sendJson(res, 200, {
       installed,
-      market: {
-        url: marketData.url,
-        state: marketData.state,
-        error: marketData.error,
-        fetchedAt: marketData.fetchedAt,
-        plugins: offered
-      }
+      market: offer(main, null),
+      markets: added.map((source) => offer(source, source.url))
     });
+    return true;
+  }
+
+  if (pathname === '/api/plugins/markets') {
+    await handlePluginMarkets(req, res, method);
     return true;
   }
 
@@ -1495,12 +1537,12 @@ async function handlePlugins(req, res, method, pathname) {
     }
     try {
       const id = decodeURIComponent(installMatch[1]);
-      const plugin = await plugins.install(id);
+      const from = new URL(req.url, 'http://127.0.0.1').searchParams.get('market') || undefined;
+      const plugin = plugins.describe(await plugins.install(id, { market: from }));
       broadcastEvent('plugins', {});
       sendJson(res, 200, { plugin });
     } catch (err) {
-      const code = err instanceof plugins.PluginError ? err.code : err instanceof URIError ? 400 : 500;
-      sendJson(res, code, { error: err instanceof URIError ? 'Invalid plugin id' : err.message });
+      sendPluginError(res, err);
     }
     return true;
   }
@@ -1517,8 +1559,7 @@ async function handlePlugins(req, res, method, pathname) {
       broadcastEvent('plugins', {});
       sendJson(res, 200, { removed: true });
     } catch (err) {
-      const code = err instanceof plugins.PluginError ? err.code : err instanceof URIError ? 400 : 500;
-      sendJson(res, code, { error: err instanceof URIError ? 'Invalid plugin id' : err.message });
+      sendPluginError(res, err);
     }
     return true;
   }

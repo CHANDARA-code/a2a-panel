@@ -111,8 +111,9 @@ const HELP_SECTIONS = [
     commands: [
       ['a2a-panel plugin list', 'Show installed plugins and market offers'],
       ['a2a-panel plugin install <id>', 'Install or update a plugin from the market'],
-      ['a2a-panel plugin add <folder>', 'Install a plugin from a local folder'],
-      ['a2a-panel plugin remove <id>', 'Remove an installed plugin']
+      ['a2a-panel plugin remove <id>', 'Remove an installed plugin'],
+      ['a2a-panel plugin market add <owner/repo>', 'Add the plugin market of another developer'],
+      ['a2a-panel plugin create <id>', 'Make your own plugin. "a2a-panel plugin" shows all commands']
     ]
   },
   {

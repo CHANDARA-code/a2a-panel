@@ -495,6 +495,8 @@ export interface Plugin {
   bytes: number;
   sha256: string;
   source?: "market" | "local";
+  market?: string | null;
+  marketLabel?: string | null;
   installedAt?: string;
 }
 
@@ -505,15 +507,22 @@ export interface MarketPlugin extends Plugin {
 
 export interface PluginsMarket {
   url: string;
-  state: "ok" | "error";
+  state: "ok" | "error" | "loading";
   error: string | null;
   fetchedAt: string | null;
+  ignored?: number;
   plugins: MarketPlugin[];
+}
+
+export interface AddedMarket extends PluginsMarket {
+  label: string;
+  skipped: string[];
 }
 
 export interface PluginsResponse {
   installed: Plugin[];
   market: PluginsMarket;
+  markets?: AddedMarket[];
 }
 
 export type MiniAppTunnelState = "off" | "missing" | "starting" | "online" | "reconnecting" | "error";
@@ -628,7 +637,7 @@ export type SettingValue = number | boolean | string;
 export interface SettingEntry {
   key: string;
   group: "limits" | "updates" | "telegram" | "miniapp";
-  type: "int" | "bool" | "url" | "path" | "secret" | "chat" | "idlist" | "host";
+  type: "int" | "bool" | "url" | "path" | "secret" | "chat" | "idlist" | "host" | "markets";
   label: string;
   help: string;
   unit: string | null;
@@ -1135,8 +1144,27 @@ export const api = {
     request<PluginsResponse>(`/api/plugins${refresh ? "?refresh=1" : ""}`, {}, "json", true),
   installedPlugins: () =>
     request<{ installed: Plugin[] }>("/api/plugins?installed=1", {}, "json", true).then((r) => r.installed),
-  installPlugin: (id: string) =>
-    request<{ plugin: Plugin }>(`/api/plugins/${encodeURIComponent(id)}/install`, { method: "POST" }, "json", true).then((r) => r.plugin),
+  installPlugin: (id: string, market?: string | null) =>
+    request<{ plugin: Plugin }>(
+      `/api/plugins/${encodeURIComponent(id)}/install${market ? `?market=${encodeURIComponent(market)}` : ""}`,
+      { method: "POST" },
+      "json",
+      true,
+    ).then((r) => r.plugin),
+  addPluginMarket: (address: string, signal?: AbortSignal) =>
+    request<{ url: string; label: string; offered: number; ignored: number }>(
+      "/api/plugins/markets",
+      { method: "POST", body: JSON.stringify({ address }), signal },
+      "json",
+      true,
+    ),
+  removePluginMarket: (address: string) =>
+    request<{ url: string; label: string; kept: string[] }>(
+      "/api/plugins/markets",
+      { method: "DELETE", body: JSON.stringify({ address }) },
+      "json",
+      true,
+    ),
   removePlugin: (id: string) =>
     request<{ removed: true }>(`/api/plugins/${encodeURIComponent(id)}`, { method: "DELETE" }, "json", true),
 };

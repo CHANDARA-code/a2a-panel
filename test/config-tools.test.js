@@ -324,6 +324,7 @@ function sampleSettingValue(setting, sb) {
   if (setting.key === 'A2A_RELAY_KEY') return RELAY_KEY;
   if (setting.key === 'A2A_NPM_REGISTRY') return 'https://registry.example.com';
   if (setting.key === 'A2A_PLUGIN_MARKET') return 'https://plugins.example.com/market.json';
+  if (setting.key === 'A2A_PLUGIN_MARKETS') return 'https://raw.githubusercontent.com/you/plugins/HEAD/market.json';
   if (setting.type === 'path') return sb.workspace;
   if (setting.type === 'bool') return !setting.default;
   if (setting.type === 'int') {

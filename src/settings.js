@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { DATA_DIR } = require('./config');
 const { replaceFile } = require('./platform');
+const { marketAddresses } = require('./plugin-markets');
 
 const SETTINGS_FILE = process.env.A2A_SETTINGS_FILE || path.join(DATA_DIR, 'settings.json');
 
@@ -24,6 +25,7 @@ const DEFINITIONS = [
   { key: 'A2A_NPM_REGISTRY', group: 'updates', type: 'url', default: 'https://registry.npmjs.org', label: 'npm registry', help: 'Registry the update check asks when a2a-panel was installed with npm.' },
   { key: 'A2A_NPM_BIN', group: 'updates', type: 'path', default: '', label: 'npm command', help: 'npm used to install an update. Empty uses the npm next to Node.js.' },
   { key: 'A2A_PLUGIN_MARKET', group: 'updates', type: 'url', default: 'https://raw.githubusercontent.com/CHANDARA-code/a2a-panel/main/plugins/market.json', label: 'Plugin market', help: 'Address of the market.json list that offers plugins.' },
+  { key: 'A2A_PLUGIN_MARKETS', group: 'updates', type: 'markets', default: '', label: 'More plugin markets', help: 'Lists of other developers, up to 10, separated by commas. Write owner/repo for a GitHub repository, or the https address of a market.json. a2a-panel does not check their plugins.' },
   { key: 'A2A_TELEGRAM_ENABLED', group: 'telegram', type: 'bool', default: false, label: 'Telegram remote control', help: 'Listen for commands from your Telegram chat and send notifications there.' },
   { key: 'A2A_TELEGRAM_BOT_TOKEN', group: 'telegram', type: 'secret', default: '', pattern: /^\d{5,16}:[\w-]{30,64}$/, hint: 'a Telegram bot token (digits, a colon, then letters)', label: 'Bot token', help: 'From @BotFather. Stored only in settings.json in your data folder, readable only by you.' },
   { key: 'A2A_TELEGRAM_CHAT_ID', group: 'telegram', type: 'chat', default: '', label: 'Chat id', help: 'The only chat the bot listens to and writes to.' },
@@ -102,6 +104,13 @@ function parseValue(definition, raw) {
   if (definition.type === 'host' && text && !HOST_PATTERN.test(text)) throw new SettingsError(`${definition.label} must be a hostname like panel.example.com, without https://`);
   if (definition.type === 'chat' && text && !/^-?\d{1,20}$/.test(text)) throw new SettingsError(`${definition.label} must be a number (group chat ids start with -)`);
   if (definition.type === 'idlist' && text && !/^\d{1,20}(\s*,\s*\d{1,20})*$/.test(text)) throw new SettingsError(`${definition.label} must be numbers separated by commas`);
+  if (definition.type === 'markets') {
+    try {
+      return marketAddresses(text).join(',');
+    } catch (err) {
+      throw new SettingsError(`${definition.label}: ${err.message}`);
+    }
+  }
   if (text.length > (definition.type === 'secret' ? 2000 : 1000)) throw new SettingsError(`${definition.label} is too long`);
   if (definition.type === 'host') return text.toLowerCase();
   return definition.type === 'idlist' ? text.split(',').map((id) => id.trim()).join(',') : text;

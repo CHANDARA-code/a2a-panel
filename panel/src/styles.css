@@ -191,6 +191,15 @@ textarea.preset-editor {
   border-style: dashed;
 }
 
+.plugin-market-tag {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 60%;
+  margin-inline-end: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .plugin-security-note {
   font-size: 12px;
   opacity: 0.8;

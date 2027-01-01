@@ -39,7 +39,7 @@ function writePlugin(id, html, reads = ['tasks']) {
 
 function cli(...args) {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [path.join(ROOT, 'cli.js'), 'plugin', ...args], { env: serverEnv, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [path.join(ROOT, 'cli.js'), 'plugin', ...args], { cwd: box, env: serverEnv, stdio: ['ignore', 'pipe', 'pipe'] });
     let output = '';
     child.stdout.on('data', (chunk) => { output += chunk; });
     child.stderr.on('data', (chunk) => { output += chunk; });
@@ -126,6 +126,35 @@ test('the office is installed from the market with one click, opens in a closed 
   assert.deepStrictEqual(page.errors, []);
   await page.run('history.back()');
   await page.shows('Installed');
+  await page.close();
+});
+
+test('a plugin from "plugin create" works as it is: it shows who is working and asks to open a task', { skip: missing, timeout: 90000 }, async () => {
+  assert.strictEqual((await cli('create', 'first-steps', '--author', 'Test')).code, 0);
+  const folder = path.join(box, 'first-steps');
+  const file = path.join(folder, 'index.html');
+  const reporter = `<script>addEventListener('message', (event) => { if (event.data.press) document.querySelector('button').click(); setTimeout(() => parent.postMessage({ report: { text: document.querySelector('main').innerText, theme: document.documentElement.dataset.theme, paper: getComputedStyle(document.body).backgroundColor, buttons: document.querySelectorAll('button').length } }, '*'), 50); });</script>`;
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf-8').replace('</body>', `${reporter}</body>`));
+  const added = await cli('add', folder);
+  assert.strictEqual(added.code, 0, added.output);
+
+  const page = await browser.openPage(`${base}/dashboard/`, { width: 1000, height: 700, privateWindow: false });
+  await page.run(`${LISTEN} window.asked = []; addEventListener('message', (event) => { if (event.data?.type === 'open') window.asked.push(event.data); }); location.hash = '#plugins/first-steps'`);
+  const first = await page.until('the starter page', 'window.got[0]');
+  assert.match(first.text, /^0 agents are working\s+Nobody is working right now/);
+  assert.strictEqual(first.buttons, 0);
+
+  const send = (fields) => page.run(`window.got = []; document.querySelector('iframe').contentWindow.postMessage(${JSON.stringify({ a2a: 1, type: 'state', theme: 'dark', reducedMotion: true, data: {}, ...fields })}, '*')`);
+  const task = (id, status) => ({ id, status, role: 'web-engineer', project: 'coffee-shop' });
+  await send({ data: { tasks: [task('a2a_one', 'running'), task('a2a_two', 'failed')] } });
+  const busy = await page.until('a task', 'window.got[0]');
+  assert.deepStrictEqual([busy.text.split(/\n+/), busy.theme, busy.paper, busy.buttons], [['1 agent is working', 'web-engineer in coffee-shop'], 'dark', 'rgb(27, 26, 24)', 1]);
+  await send({ press: true, data: { tasks: [task('a2a_one', 'running')] } });
+  assert.deepStrictEqual(await page.until('the question to open it', 'window.asked[0]'), { a2a: 1, type: 'open', what: 'task', id: 'a2a_one' });
+  await send({ theme: 'light' });
+  const empty = await page.until('an empty list', 'window.got[0]');
+  assert.deepStrictEqual([empty.theme, empty.paper, empty.buttons], ['light', 'rgb(250, 249, 245)', 0]);
+  assert.deepStrictEqual(page.errors, []);
   await page.close();
 });
 
