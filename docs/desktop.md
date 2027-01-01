@@ -50,10 +50,13 @@ scoop update a2a-panel-scoop       # update
 scoop uninstall a2a-panel-scoop    # remove the app; your data stays
 ```
 
-Installed with Scoop before 0.7.0? `scoop update` then stops with "Uninstaller … is missing". Run this once, and then `scoop update a2a-panel-scoop` again:
+Installed with Scoop before 0.7.0? `scoop update` then stops with "Uninstaller … is missing". Quit A2A Panel and run this once. Your accounts, settings and tasks stay:
 
 ```powershell
-Copy-Item "$env:LOCALAPPDATA\A2A Panel\uninstall.exe" (scoop prefix a2a-panel-scoop)
+$old = "$env:LOCALAPPDATA\A2A Panel\uninstall.exe"
+Copy-Item $old (scoop prefix a2a-panel-scoop)
+Start-Process $old -ArgumentList '/S' -Wait
+scoop update a2a-panel-scoop
 ```
 
 Windows 10/11 already includes Microsoft Edge WebView2 (the installer uses Tauri's tiny bootstrapper if missing) and requires Node.js 18+ (`winget install OpenJS.NodeJS.LTS`).
