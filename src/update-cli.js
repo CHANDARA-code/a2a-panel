@@ -93,7 +93,10 @@ function runVisible(bin, args) {
     process.on('SIGINT', interrupt);
     process.on('SIGTERM', terminate);
     child.on('error', (err) => finish({ reason: err.code === 'ENOENT' ? `"${bin}" was not found` : err.message }));
-    child.on('close', (code, signal) => finish({ ok: code === 0, reason: signal ? `stopped by ${signal}` : `exit code ${code}` }));
+    child.on('close', (code, signal) => {
+      cancelled = cancelled || signal === 'SIGINT' || code === 130;
+      finish({ ok: code === 0, reason: signal ? `stopped by ${signal}` : `exit code ${code}` });
+    });
   });
 }
 

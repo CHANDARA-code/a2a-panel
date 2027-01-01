@@ -330,6 +330,16 @@ test('Ctrl-C and a stop signal end the installation and say which version is lef
   }
 });
 
+test('an npm that ends from Ctrl-C before the command notices it is a cancelled update, not a failed one', async () => {
+  const { env } = await newestVersions({ npm: NEWER });
+  const box = install('npm', { ...env, FAKE_NPM_DOWNLOAD_EXIT: '130' });
+  const { code, text } = await run(box, 'update');
+  assert.strictEqual(code, 130, text);
+  assert.match(text, /Update cancelled/);
+  assert.ok(text.includes(`You still have version ${CURRENT}`), text);
+  assert.doesNotMatch(read(box.npmLog), /install/);
+});
+
 test('copies that cannot update themselves show the right steps and ask the right place', async () => {
   const cases = [
     ['docker', { github: NEWER }, [/docker compose pull && docker compose up -d/, /in the folder of your compose file/]],
