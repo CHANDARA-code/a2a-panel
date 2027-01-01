@@ -117,7 +117,7 @@ function inspectPlugin(folder) {
     }
   }
   const others = fs.readdirSync(dir).filter((name) => NOT_INSTALLED.test(name) && !['plugin.json', 'index.html'].includes(name));
-  if (others.length) result.warnings.push(`Only plugin.json and index.html are installed. Left out: ${others.slice(0, 5).join(', ')}${others.length > 5 ? ' …' : ''}`);
+  if (others.length) result.warnings.push(`Only plugin.json and index.html are installed. Left out: ${others.slice(0, 5).join(', ')}${others.length > 5 ? ' and more' : ''}`);
   return result;
 }
 

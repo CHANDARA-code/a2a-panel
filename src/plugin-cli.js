@@ -186,7 +186,7 @@ async function handleMarket(style, [action, ...rest]) {
     const ids = added.plugins.map((item) => item.id);
     console.log([
       '',
-      style.ok(`Added ${added.label} (${ids.length} plugin${ids.length === 1 ? '' : 's'}${ids.length ? `: ${ids.slice(0, 8).join(', ')}${ids.length > 8 ? ' …' : ''}` : ''})`),
+      style.ok(`Added ${added.label} (${ids.length} plugin${ids.length === 1 ? '' : 's'}${ids.length ? `: ${ids.slice(0, 8).join(', ')}${ids.length > 8 ? ' and more' : ''}` : ''})`),
       ...(added.skipped.length ? [`  ${style.warn(`Left out, because another market has the same id: ${added.skipped.join(', ')}`)}`] : []),
       ...(added.ignored ? [`  ${style.warn(`Left out, because they are not valid: ${added.ignored}`)}`] : []),
       '',
@@ -252,7 +252,7 @@ function handleBuildMarket(style, args) {
   const { file, data, changes, others } = kit().writeMarket(dir);
   const lines = ['', style.ok(`Wrote ${file} (${data.plugins.length} plugin${data.plugins.length === 1 ? '' : 's'})`)];
   for (const change of changes) {
-    const versions = [change.from, change.to].filter(Boolean).join(' → ');
+    const versions = [change.from, change.to].filter(Boolean).join(' to ');
     lines.push(`  ${change.id} ${style.dim(`${change.kind}, ${versions}`)}`);
     for (const problem of change.problems) lines.push(`    ${style.warn(problem)}`);
     for (const note of change.notes) lines.push(`    ${style.dim(note)}`);

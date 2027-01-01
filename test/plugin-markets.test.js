@@ -443,19 +443,19 @@ test('the command line adds, shows and removes markets', async () => {
   const env = envFor(home, main.url);
   const call = (...args) => cli(env, home, ...args);
 
-  assert.match((await call('market', 'list')).out, /Main market · 1 plugin\n[\s\S]*Add one with: a2a-panel plugin market add/);
+  assert.match((await call('market', 'list')).out, /Main market [·|] 1 plugin\n[\s\S]*Add one with: a2a-panel plugin market add/);
   const added = await call('market', 'add', other.url);
   assert.strictEqual(added.code, 0, added.err);
   assert.match(added.out, /Added 127\.0\.0\.1:\d+ \(1 plugin: clock\)\n.*same id: office\n.*not valid: 1[\s\S]*did not check/);
   assert.match((await call('market', 'add', empty.url)).out, /\(0 plugins\)/);
-  assert.match((await call('market')).out, new RegExp(`${other.host} · 1 plugin`));
+  assert.match((await call('market')).out, new RegExp(`${other.host} [·|] 1 plugin`));
 
   const installed = await call('install', 'clock', `--market=${other.url}`);
   assert.strictEqual(installed.code, 0, installed.err);
   assert.match(installed.out, new RegExp(`Market +${other.host}[\\s\\S]*did not check`));
   other.items = [plugin('clock', { version: '1.5.0' }), plugin('office')];
   const list = (await call('list')).out;
-  assert.match(list, /clock v1\.0\.0 · update 1\.5\.0/);
+  assert.match(list, /clock v1\.0\.0 [·|] update 1\.5\.0/);
   assert.match(list, /Market \(1\)/);
   assert.match(list, new RegExp(`${other.host} \\(1\\)[\\s\\S]*update from v1\\.0\\.0[\\s\\S]*same id: office`));
   assert.match((await call('install', 'clock')).out, /clock v1\.5\.0/);
@@ -464,7 +464,7 @@ test('the command line adds, shows and removes markets', async () => {
   assert.match((await call('market', 'list')).out, /! Market answered 500/);
   const removed = await call('market', 'rm', other.url);
   assert.match(removed.out, /Removed the market 127\.0\.0\.1:\d+\n +Still installed, without updates: clock/);
-  assert.match((await call('list')).out, new RegExp(`clock v1\\.5\\.0 · ${other.host}`));
+  assert.match((await call('list')).out, new RegExp(`clock v1\\.5\\.0 [·|] ${other.host}`));
   assert.match((await call('market', 'remove', empty.url)).out, /Removed the market/);
   assert.ok(!('A2A_PLUGIN_MARKETS' in JSON.parse(fs.readFileSync(path.join(home, 'a2a', 'settings.json'), 'utf-8'))));
 
