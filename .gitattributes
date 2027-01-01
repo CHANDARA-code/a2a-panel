@@ -1,3 +1,4 @@
 docker/*.sh text eol=lf
+src/*.sh text eol=lf
 plugins/** text eol=lf
 scripts/gateway-plugins/** text eol=lf

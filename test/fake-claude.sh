@@ -1,5 +1,5 @@
 #!/bin/sh
-if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] || [ -f "$CLAUDE_CONFIG_DIR/.ends-at" ] || grep -qs login-ended "$CLAUDE_CONFIG_DIR/.claude-mode"; then
+if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] || [ -f "$CLAUDE_CONFIG_DIR/.ends-at" ] || [ -f "$CLAUDE_CONFIG_DIR/.claude-replay-queue" ] || grep -qs login-ended "$CLAUDE_CONFIG_DIR/.claude-mode"; then
   exec node "$(dirname "$0")/fake-claude.js" "$@"
 fi
 if [ -n "$FAKE_ARGS_FILE" ]; then
@@ -12,6 +12,7 @@ if [ -n "$FAKE_ARGS_FILE" ]; then
     echo "ANTHROPIC_BASE_URL: $ANTHROPIC_BASE_URL"
     echo "ANTHROPIC_CUSTOM_HEADERS_SET: $([ -n "$ANTHROPIC_CUSTOM_HEADERS" ] && echo yes || echo no)"
     echo "ANTHROPIC_MODEL: $ANTHROPIC_MODEL"
+    echo "CLAUDE_ENV_FILE: $CLAUDE_ENV_FILE"
     echo "ANTHROPIC_DEFAULT_HAIKU_MODEL: $ANTHROPIC_DEFAULT_HAIKU_MODEL"
   } >> "$FAKE_ARGS_FILE"
 fi

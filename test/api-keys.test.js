@@ -2,12 +2,13 @@ const { test, before, after } = require('node:test');
 const assert = require('node:assert');
 const http = require('node:http');
 const net = require('node:net');
-const { spawn } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
 const ROOT = path.join(__dirname, '..');
+const CLAUDE_ENV_FILE = path.join(ROOT, 'src', 'claude-env.sh');
 const TOKEN = 'k'.repeat(64);
 const GOOD_KEY = 'sk-good-key-0123456789abcd';
 const BAD_KEY = 'sk-bad-key-0123456789wxyz';
@@ -254,6 +255,99 @@ test('a Kimi account on Codex gets its own provider config and key variable', as
 
   assert.strictEqual((await put('/api/accounts/kimi-codex-1', { model: 'kimi-other' })).status, 200);
   assert.match(fs.readFileSync(path.join(main.sandbox, 'accounts', 'kimi-codex-1', 'codex', 'config.toml'), 'utf-8'), /^model = "kimi-other"$/m);
+});
+
+const runWhole = async (account) => (await fetch(`${main.base}/tasks/${(await runTask(account)).id}`)).json();
+const replayNext = (id, items) => {
+  const folder = path.join(main.sandbox, 'accounts', id, 'claude');
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, '.claude-replay-queue'), JSON.stringify(items));
+};
+
+test('commands that an agent runs cannot see the key of its account', async () => {
+  const shown = async (id, apiKey, model) => {
+    assert.strictEqual((await post('/api/accounts', { id, model, apiKey: { key: GOOD_KEY, ...apiKey } })).status, 201);
+    fs.writeFileSync(main.env.FAKE_ARGS_FILE, '');
+    assert.strictEqual((await runTask(id)).status, 'completed');
+    return fs.readFileSync(main.env.FAKE_ARGS_FILE, 'utf-8');
+  };
+  const hidden = (name) => `-c shell_environment_policy.exclude=['${name}'] -c features.shell_snapshot=false`;
+  assert.ok((await shown('hide-kimi', { service: 'kimi-codex' })).includes(hidden('A2A_PROVIDER_API_KEY')));
+  assert.ok((await shown('hide-openai', { service: 'openai' })).includes(hidden('CODEX_API_KEY')));
+  for (const service of ['deepseek', 'anthropic']) {
+    assert.ok((await shown(`hide-${service}`, { service })).includes(`CLAUDE_ENV_FILE: ${CLAUDE_ENV_FILE}\n`), service);
+  }
+  const { buildCommand, sessionEnv } = require('../src/session-agents');
+  const before = process.env.A2A_ACCOUNTS_DIR;
+  process.env.A2A_ACCOUNTS_DIR = main.env.A2A_ACCOUNTS_DIR;
+  try {
+    const session = (kind, account) => ({ id: 's_123456', name: 'api', kind, autonomy: 'auto', conversationId: 'conv-12345678', account });
+    assert.ok(buildCommand(session('codex', 'hide-kimi')).join(' ').includes(hidden('A2A_PROVIDER_API_KEY')));
+    assert.ok(!buildCommand(session('codex', 'codex')).join(' ').includes('shell_environment_policy'));
+    const env = sessionEnv(session('claude', 'hide-deepseek'), { CLAUDE_ENV_FILE: '/my/own.sh' });
+    assert.deepStrictEqual([env.CLAUDE_ENV_FILE, env.A2A_OWN_CLAUDE_ENV_FILE], [CLAUDE_ENV_FILE, '/my/own.sh']);
+    assert.strictEqual(sessionEnv(session('claude', 'claude'), { CLAUDE_ENV_FILE: '/my/own.sh' }).CLAUDE_ENV_FILE, '/my/own.sh');
+  } finally {
+    if (before === undefined) delete process.env.A2A_ACCOUNTS_DIR;
+    else process.env.A2A_ACCOUNTS_DIR = before;
+  }
+});
+
+test('the file for Claude Code removes the key from a command and keeps everything else', { skip: process.platform === 'win32' }, () => {
+  const own = path.join(main.sandbox, "it's my own.sh");
+  fs.writeFileSync(own, 'export MY_SETTING=mine\nexport ANTHROPIC_API_KEY=set-again\n');
+  const look = (extra) => execFileSync('/bin/sh', ['-c', `. "$CLAUDE_ENV_FILE" && echo "[$ANTHROPIC_API_KEY$ANTHROPIC_AUTH_TOKEN][$KEEP][$MY_SETTING]"`], {
+    env: { PATH: process.env.PATH, CLAUDE_ENV_FILE, ANTHROPIC_API_KEY: GOOD_KEY, ANTHROPIC_AUTH_TOKEN: GOOD_KEY, KEEP: 'kept', ...extra }, encoding: 'utf-8'
+  }).trim();
+  assert.strictEqual(look({}), '[][kept][]');
+  assert.strictEqual(look({ A2A_OWN_CLAUDE_ENV_FILE: own }), '[][kept][mine]');
+  assert.strictEqual(look({ A2A_OWN_CLAUDE_ENV_FILE: path.join(main.sandbox, 'gone.sh') }), '[][kept][]');
+});
+
+test('no price is shown for a service whose prices Claude Code does not know', async () => {
+  const result = { type: 'result', subtype: 'success', is_error: false, result: 'Priced.', session_id: 'claude-session-price', duration_ms: 5, total_cost_usd: 0.12, usage: { input_tokens: 10, output_tokens: 5 }, modelUsage: { 'some/model:free': { inputTokens: 10, outputTokens: 5, costUSD: 0.12 } } };
+  const costs = {};
+  for (const service of ['deepseek', 'anthropic']) {
+    const id = `price-${service}`;
+    assert.strictEqual((await post('/api/accounts', { id, apiKey: { service, key: GOOD_KEY } })).status, 201);
+    replayNext(id, [{ lines: [JSON.stringify(result)] }]);
+    const task = await runWhole(id);
+    assert.strictEqual(task.usage.total_tokens, 15);
+    const report = await (await fetch(`${main.base}/api/usage/accounts`)).json();
+    costs[service] = [task.usage.cost_usd, report.accounts.find((item) => item.id === id).byModel.map((item) => [item.model, item.total_tokens, item.cost_usd])];
+  }
+  assert.deepStrictEqual(costs, { deepseek: [undefined, [['some/model:free', 15, 0]]], anthropic: [0.12, [['some/model:free', 15, 0.12]]] });
+});
+
+test('technical notices stay out of the answer and out of the reason of a failure', async () => {
+  const notice = '[claude-code:unrecognized_model] {"model":"some/model:free","query_source":"sdk"}\n';
+  const answer = { type: 'result', subtype: 'success', is_error: false, result: 'The menu is ready.', session_id: 'claude-session-notice', duration_ms: 5, usage: { input_tokens: 1, output_tokens: 1 } };
+  assert.strictEqual((await post('/api/accounts', { id: 'notices', apiKey: { service: 'deepseek', key: GOOD_KEY } })).status, 201);
+  replayNext('notices', [
+    { stderr: notice, lines: [JSON.stringify(answer)] },
+    { stderr: `The gateway is closed\n${notice}`, exitCode: 1 },
+    { stderr: '[claude-code] is a tag in my own text\n', lines: [JSON.stringify({ ...answer, result: '' })] }
+  ]);
+  const good = await runWhole('notices');
+  assert.deepStrictEqual([good.status, good.output], ['completed', 'The menu is ready.']);
+  const log = await (await fetch(`${main.base}/api/tasks/${good.id}/log`)).text();
+  assert.ok(log.includes(notice));
+  const failed = await runWhole('notices');
+  assert.deepStrictEqual([failed.status, failed.error], ['failed', 'The gateway is closed']);
+  assert.strictEqual((await runWhole('notices')).output, '[claude-code] is a tag in my own text\n');
+});
+
+test('a Codex failure shows the message of the service, not its raw answer', async () => {
+  assert.strictEqual((await post('/api/accounts', { id: 'raw-error', apiKey: { service: 'kimi-codex', key: GOOD_KEY } })).status, 201);
+  const replay = path.join(main.sandbox, 'accounts', 'raw-error', 'codex', '.codex-replay');
+  const reasons = [];
+  for (const message of ['{"error":{"message":"some/model is not a valid model ID","code":400},"user_id":"user_private"}', '{"error":"closed"}', '{"broken', 'null', 'Plain text']) {
+    fs.writeFileSync(replay, [{ type: 'error', message }, { type: 'turn.failed', error: { message } }].map((event) => JSON.stringify(event)).join('\n') + '\n');
+    const task = await runTask('raw-error');
+    assert.strictEqual(task.status, 'failed');
+    reasons.push(task.error);
+  }
+  assert.deepStrictEqual(reasons, ['some/model is not a valid model ID', '{"error":"closed"}', '{"broken', 'null', 'Plain text']);
 });
 
 test('a copy of an API key account has its own key and survives without the original', async () => {

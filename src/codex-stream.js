@@ -1,3 +1,12 @@
+function readableError(message) {
+  try {
+    const { error } = JSON.parse(message);
+    return typeof error.message === 'string' && error.message ? error.message : message;
+  } catch (err) {
+    return message;
+  }
+}
+
 function createStreamParser({ onText, onLog, onInit, onResult, onRateLimit }) {
   let buffer = '';
   let conversationId = null;
@@ -45,9 +54,9 @@ function createStreamParser({ onText, onLog, onInit, onResult, onRateLimit }) {
       totalReasoningTokens += Number(u.reasoning_output_tokens) || 0;
     } else if (event.type === 'turn.failed') {
       seenTurnFailed = true;
-      lastError = (event.error && event.error.message) || 'Turn failed';
+      lastError = readableError((event.error && event.error.message) || 'Turn failed');
     } else if (event.type === 'error') {
-      lastError = event.message || 'Error occurred';
+      lastError = readableError(event.message || 'Error occurred');
       onLog(`[error] ${lastError}\n`);
     }
     const rl = event.rate_limits || (event.payload && event.payload.rate_limits) || null;

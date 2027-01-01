@@ -297,7 +297,7 @@ for (const { id, claude, codex } of GATEWAYS) {
     for (const [button, service, address] of [['Connect Claude Code', id, claude], ['Connect Codex', `${id}-codex`, codex]]) {
       await pressInPlugin(page, button);
       await page.until('the account id', `${field('id')}?.value === '${service}-1'`);
-      if (address) assert.strictEqual(await page.run(`${field('baseUrl')}.value`), address);
+      if (address) await page.until('the address', `${field('baseUrl')}?.value === '${address}'`);
       await page.tap('Cancel', '[role="dialog"]');
       await closed(page);
       await sleep(550);

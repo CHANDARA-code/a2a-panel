@@ -140,7 +140,7 @@ The panel tracks token usage across tasks and monitors provider plan quotas and 
   - Set `stop: true` to enforce hard stops: tasks dispatched to that account are refused before spawning if the period budget is exhausted.
   - CLI: `a2a-panel accounts budget <id> --period day|week|month --tokens N [--stop]` and `a2a-panel accounts budget <id> --clear`.
 - **Cost Caveat**:
-  - Reported cost values represent API list-price equivalents (e.g. from Claude's `total_cost_usd` or `modelUsage`). Subscriptions are billed per plan, not per token.
+  - Reported cost values represent API list-price equivalents (e.g. from Claude's `total_cost_usd` or `modelUsage`). Accounts with another service, such as OpenRouter or DeepSeek, show tokens only, because Claude Code does not know their prices. Subscriptions are billed per plan, not per token.
 - **MCP Tool `a2a_account_usage`**:
   - Summarizes usage, quota windows, and budget capacity for each configured account in a single line, allowing a coordinating leader to pick an account with available room.
 

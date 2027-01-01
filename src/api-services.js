@@ -1,3 +1,6 @@
+const path = require('path');
+
+const CLAUDE_ENV_FILE = path.join(__dirname, 'claude-env.sh');
 const THIRD_PARTY_CLAUDE_ENV = {
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
   CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: '1'
@@ -475,6 +478,8 @@ function taskEnv(account, key, env) {
     if (fast) env.ANTHROPIC_DEFAULT_HAIKU_MODEL = fast;
     Object.assign(env, service.env || {});
     env[service.keyVar] = key;
+    if (env.CLAUDE_ENV_FILE && env.CLAUDE_ENV_FILE !== CLAUDE_ENV_FILE) env.A2A_OWN_CLAUDE_ENV_FILE = env.CLAUDE_ENV_FILE;
+    env.CLAUDE_ENV_FILE = CLAUDE_ENV_FILE;
     return env;
   }
   for (const name of MANAGED_CODEX_ENV) delete env[name];
@@ -487,6 +492,17 @@ function claudeTools(account) {
   if (!service || service.engine !== 'claude') return null;
   const baseUrl = account.apiKey.baseUrl || service.baseUrl;
   return baseUrl && new URL(baseUrl).hostname === XAI_HOST ? XAI_CLAUDE_TOOLS : null;
+}
+
+function hideKeyArgs(account) {
+  const service = account && account.apiKey && getService(account.apiKey.service);
+  if (!service || service.engine !== 'codex') return [];
+  return ['-c', `shell_environment_policy.exclude=['${service.keyVar}']`, '-c', 'features.shell_snapshot=false'];
+}
+
+function knowsPrices(account) {
+  const service = account && account.apiKey && getService(account.apiKey.service);
+  return !service || !(account.apiKey.baseUrl || service.baseUrl);
 }
 
 const tomlString = (value) => JSON.stringify(String(value));
@@ -707,4 +723,4 @@ function modelsFrom(service, body) {
   return [...suggested, ...listed].filter((model) => !seen.has(model.id) && seen.add(model.id));
 }
 
-module.exports = { SERVICES, getService, listServices, serviceNeedsModel, taskEnv, claudeTools, codexConfig, checkKey, probeEndpoint, resolveModelsUrl, modelsFrom };
+module.exports = { SERVICES, getService, listServices, serviceNeedsModel, taskEnv, claudeTools, hideKeyArgs, knowsPrices, codexConfig, checkKey, probeEndpoint, resolveModelsUrl, modelsFrom };

@@ -2,6 +2,7 @@ const os = require('os');
 const path = require('path');
 const { PACKAGE_ROOT } = require('./config');
 const { resolveBin, MODEL_PATTERN, IN_DOCKER, CODEX_READ_ONLY_IN_DOCKER, CODEX_ASK_IN_DOCKER } = require('./providers');
+const { hideKeyArgs } = require('./api-services');
 const { shellQuote } = require('./session-terminal');
 const { AUTONOMY, CLAUDE_FLAGS, AGY_FLAGS } = require('./session-modes');
 
@@ -61,6 +62,7 @@ function codexArgs(session, resume) {
   args.push('-c', `mcp_servers.a2a-panel.command=${JSON.stringify(process.execPath)}`);
   args.push('-c', `mcp_servers.a2a-panel.args=${JSON.stringify([CLI_PATH, 'mcp'])}`);
   args.push('-c', `mcp_servers.a2a-panel.env={${env}}`);
+  args.push(...hideKeyArgs(require('./accounts').getAccount(session.account)));
   return args;
 }
 
