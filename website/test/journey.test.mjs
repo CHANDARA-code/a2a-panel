@@ -92,6 +92,116 @@ test('phones and people who want less motion get a still picture', { skip }, asy
   }));
 });
 
+const SWITCH = `[...document.querySelectorAll('.navbar button')].find((button) => button.offsetWidth && button.title.startsWith('Switch to'))`;
+const COLORS = `JSON.stringify({
+  theme: document.documentElement.dataset.theme,
+  offers: ${SWITCH}.getAttribute('aria-label'),
+  page: getComputedStyle(document.documentElement).backgroundColor,
+  top: getComputedStyle(document.querySelector('main section') ?? document.querySelector('.navbar')).backgroundImage,
+  bar: getComputedStyle(document.querySelector('.navbar')).backgroundColor
+})`;
+const CHOICE = `localStorage.getItem(Object.keys(localStorage).find((key) => key.startsWith('theme')))`;
+const other = (mode) => (mode === 'dark' ? 'light' : 'dark');
+const computer = (page, mode) => page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: mode }] });
+
+test('every click on the switch changes the colors, on every kind of page', { skip }, async () => {
+  await Promise.all(['light', 'dark'].flatMap((scheme) => ['/', '/docs/introduction'].map(async (address) => {
+    const page = await open(address, { scheme });
+    let before = JSON.parse(await page.run(COLORS));
+    assert.equal(before.theme, scheme);
+    for (let click = 1; click <= 3; click += 1) {
+      await page.run(`${SWITCH}.click()`);
+      await page.until('the other mode', `document.documentElement.dataset.theme === '${other(before.theme)}' && ${SWITCH}.title === 'Switch to ${before.theme} mode'`);
+      await sleep(350);
+      const now = JSON.parse(await page.run(COLORS));
+      assert.notEqual(now.page, before.page, `${address} click ${click}: the page`);
+      assert.notEqual(now.bar, before.bar, `${address} click ${click}: the bar`);
+      if (address === '/') assert.notEqual(now.top, before.top, `${address} click ${click}: the sky`);
+      before = now;
+    }
+    await clean(page);
+  })));
+});
+
+test('the page follows the computer until someone chooses, and remembers the choice', { skip }, async () => {
+  const page = await open('/docs/introduction', { scheme: 'light' });
+  const shows = (mode) => page.until(`${mode} colors`, `document.documentElement.dataset.theme === '${mode}'`);
+  await computer(page, 'dark');
+  await shows('dark');
+  await page.run(`${SWITCH}.click()`);
+  await shows('light');
+  assert.equal(await page.run(CHOICE), 'light');
+  await page.send('Page.reload');
+  await sleep(300);
+  await page.until('the page again', `document.readyState === 'complete' && !!${SWITCH} && !${SWITCH}.disabled`);
+  await shows('light');
+  await page.run(`${SWITCH}.click()`);
+  await shows('dark');
+  assert.equal(await page.run(CHOICE), null);
+  await computer(page, 'light');
+  await shows('light');
+  await clean(page);
+});
+
+test('the live office changes between morning and evening without starting again', { skip }, async () => {
+  const page = await open('/', { scheme: 'dark' });
+  await page.until('the live office', `document.querySelector('iframe')?.className.includes('live')`);
+  assert.equal(await page.inFrame('hourNow()'), 19.5);
+  await page.inFrame('window.stillHere = true');
+  await page.run(`${SWITCH}.click()`);
+  await sleep(600);
+  assert.equal(await page.inFrame('hourNow()'), 10.5);
+  await page.run(`${SWITCH}.click()`);
+  await sleep(600);
+  assert.equal(await page.inFrame('hourNow()'), 19.5);
+  assert.equal(await page.inFrame('stillHere'), true);
+  await clean(page);
+});
+
+test('the pictures are bright in light mode and dark in dark mode', { skip }, async () => {
+  const brightness = `(async () => {
+    const shown = [...document.querySelectorAll('main img')].filter((item) => item.offsetWidth && /\\/(office|panel)-/.test(item.src));
+    const result = [];
+    for (const { src } of shown) {
+      const picture = new Image();
+      picture.src = src;
+      await picture.decode();
+      const paper = new OffscreenCanvas(40, 40).getContext('2d');
+      paper.drawImage(picture, 0, 0, 40, 40);
+      const { data } = paper.getImageData(0, 0, 40, src.includes('office') ? 10 : 40);
+      let sum = 0;
+      for (let at = 0; at < data.length; at += 4) sum += (data[at] + data[at + 1] + data[at + 2]) / 3;
+      result.push({ name: src.split('/').pop(), value: Math.round(sum / (data.length / 4)) });
+    }
+    return result;
+  })()`;
+  const look = async (scheme) => {
+    const page = await open('/', { scheme, still: true });
+    const found = await page.run(brightness);
+    await clean(page);
+    return found;
+  };
+  const [light, dark] = await Promise.all(['light', 'dark'].map(look));
+  assert.deepEqual(light.map(({ name }) => name), ['office-morning.webp', 'panel-light.webp']);
+  assert.deepEqual(dark.map(({ name }) => name), ['office-evening.webp', 'panel-dark.webp']);
+  for (const { name, value } of light) assert.ok(value > 140, `${name} has a brightness of ${value}`);
+  for (const { name, value } of dark) assert.ok(value < 110, `${name} has a brightness of ${value}`);
+});
+
+test('the right pictures show before the scripts have loaded', { skip }, async () => {
+  for (const [scheme, pictures] of [['light', ['office-morning.webp', 'panel-light.webp']], ['dark', ['office-evening.webp', 'panel-dark.webp']]]) {
+    const page = await browser.openPage('about:blank', { width: 1280, height: 860, phone: false });
+    await computer(page, scheme);
+    await page.send('Network.enable');
+    await page.send('Network.setBlockedURLs', { urls: ['*/assets/js/*'] });
+    await page.send('Page.navigate', { url: `${origin}/` });
+    await page.until('the page', `document.readyState === 'complete' && !!document.querySelector('main')`);
+    assert.equal(await page.run(`document.documentElement.dataset.hasHydrated`), 'false');
+    assert.deepEqual(await page.run(`[...document.querySelectorAll('main img')].filter((item) => item.offsetWidth && /\\/(office|panel)-/.test(item.src)).map((item) => item.src.split('/').pop())`), pictures);
+    await page.close();
+  }
+});
+
 test('the ways to install work with the keyboard', { skip }, async () => {
   const page = await open('/');
   const command = `document.querySelector('[role=tabpanel] code').textContent`;

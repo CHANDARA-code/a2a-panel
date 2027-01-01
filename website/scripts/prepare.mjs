@@ -31,7 +31,7 @@ for (const { id } of plugins) writeFrame(id, read(id));
 const clock = 'return now.getHours() + now.getMinutes() / 60;';
 const office = read('agent-office');
 if (!office.includes(clock) || !office.includes('</style>')) throw new Error('The picture on the start page needs a change: Agent Office reads the time in another way now');
-writeFrame('hero', office.replace(clock, 'return 19.5;').replace('</style>', '.hud, .tools, #feed, .panel { display: none !important; }</style>'));
+writeFrame('hero', office.replace(clock, 'return document.documentElement.dataset.theme === "light" ? 10.5 : 19.5;').replace('</style>', '.hud, .tools, #feed, .panel { display: none !important; }</style>'));
 
 const changelog = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8')
   .replace(/\n## \[Unreleased\]\s*(?=\n## )/, '\n')

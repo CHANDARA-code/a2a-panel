@@ -4,6 +4,7 @@ import Link from '@docusaurus/Link';
 import Layout from '@theme/Layout';
 import CodeBlock from '@theme/CodeBlock';
 import ThemedImage from '@theme/ThemedImage';
+import { useColorMode } from '@docusaurus/theme-common';
 import { usePluginData } from '@docusaurus/useGlobalData';
 import Install from '../components/Install';
 import PluginCard from '../market/PluginCard';
@@ -41,7 +42,10 @@ const firstPlugin = `<!doctype html>
   parent.postMessage({ a2a: 1, type: "ready" }, "*");
 </script>`;
 
+const scene = 'A pixel art office building. Small people sit at their desks in four project rooms, each with a role such as web engineer or bug triager. One raises a hand. Outside it is';
+
 function Office() {
+  const { colorMode } = useColorMode();
   const [live, setLive] = useState(false);
   const [shown, setShown] = useState(false);
   useEffect(() => {
@@ -55,11 +59,13 @@ function Office() {
   const ready = useCallback(() => setTimeout(() => setShown(true), 700), []);
   return (
     <div className={styles.office}>
-      <picture>
-        <source media="(max-width: 996px)" srcSet="/img/office-small.webp" width="900" height="640" />
-        <img src="/img/office.webp" alt="A pixel art office building at dusk. Small people sit at their desks in four project rooms, each with a role such as web engineer or bug triager. One raises a hand." width="2200" height="900" fetchPriority="high" />
-      </picture>
-      {live && <PluginFrame plugin={heroOffice} theme="dark" still={false} decorative onReady={ready} className={shown ? styles.live : styles.waiting} />}
+      {['morning', 'evening'].map((time) => (
+        <picture key={time} className={styles[time]}>
+          <source media="(max-width: 996px)" srcSet={`/img/office-${time}-small.webp`} width="900" height="640" />
+          <img src={`/img/office-${time}.webp`} alt={`${scene} ${time}.`} width="2200" height="900" fetchPriority="high" />
+        </picture>
+      ))}
+      {live && <PluginFrame plugin={heroOffice} theme={colorMode} still={false} decorative onReady={ready} className={shown ? styles.live : styles.waiting} />}
     </div>
   );
 }

@@ -24,6 +24,7 @@ The browser tests start the built website by themselves. To run them against the
 
 - `docs-meta.mjs`: title and description of every documentation page. `sidebars.js`: their order.
 - `src/pages/`: start page, plugin gallery. `src/css/`: colors and type.
+- `src/theme/`: parts of Docusaurus that we replace: the light and dark switch, and the page for missing addresses.
 - `scripts/prepare.mjs`: runs before the build and writes the plugin previews and the changelog page.
 - `scripts/finish.mjs`: runs after the build and writes the security headers.
 - `static/schemas/`: the schemas that editors use for `plugin.json` and `market.json`. `test/schemas.test.mjs` compares them with the rules of the program. Their addresses must never change.
