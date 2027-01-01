@@ -1,0 +1,7 @@
+.install { max-width: 39rem; }
+.tabs { display: flex; gap: 0.25rem; margin-bottom: 0.5rem; }
+.tab { border: 0; background: none; color: #d9d2ee; font: 600 1rem var(--ifm-font-family-base); padding: 0.4rem 0.8rem; border-radius: 8px; cursor: pointer; }
+.tab:hover { color: #fff8ea; }
+.tab[aria-selected='true'] { background: #fff8ea; color: #231d3a; }
+.note { margin: 0.6rem 0 0; color: #d9d2ee; font-size: 0.95rem; }
+.note a { color: #ffd175; text-decoration: underline; text-underline-offset: 3px; }

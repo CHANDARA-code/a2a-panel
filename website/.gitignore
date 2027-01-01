@@ -1,0 +1,6 @@
+node_modules/
+build/
+.docusaurus/
+.wrangler/
+static/plugin-frames/
+src/pages/changelog.md
