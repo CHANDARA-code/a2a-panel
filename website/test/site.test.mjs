@@ -98,6 +98,15 @@ test('browsers learn the character set early enough', () => {
   for (const file of all.filter((name) => name.endsWith('.html'))) assert.match(fs.readFileSync(path.join(build, file)).subarray(0, 1024).toString('latin1'), /<meta charset="?utf-8/i, file);
 });
 
+test('the news channel is on the start page, in the footer and above the versions in the changelog', () => {
+  const channel = /href="?https:\/\/t\.me\/a2apanel"?[ >]/g;
+  assert.equal(read(build, 'index.html').match(channel)?.length, 2);
+  assert.equal(read(build, 'docs/introduction.html').match(channel)?.length, 1);
+  const changelog = read(build, 'changelog.html');
+  assert.equal(changelog.match(channel)?.length, 2);
+  assert.ok(changelog.indexOf('Telegram channel A2A-Panel') < changelog.indexOf('<h2'));
+});
+
 test('no file is larger than Cloudflare accepts', () => {
   assert.deepEqual(all.filter((file) => fs.statSync(path.join(build, file)).size > 25 * 1024 * 1024), []);
   assert.ok(all.length < 20000);

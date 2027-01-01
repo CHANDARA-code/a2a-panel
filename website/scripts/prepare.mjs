@@ -36,7 +36,10 @@ writeFrame('hero', office.replace(clock, 'return 19.5;').replace('</style>', '.h
 const changelog = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8')
   .replace(/\n## \[Unreleased\]\s*(?=\n## )/, '\n')
   .replace(/\]\((?!https?:|#)([^)\s]+)\)/g, (whole, target) => `](${onGitHub(target, 'main')})`);
+const start = changelog.indexOf('\n## ');
+if (start < 0) throw new Error('The changelog has no versions');
+const news = '\nNew versions are also announced in the [Telegram channel A2A-Panel](https://t.me/a2apanel).\n';
 const facts = '---\ntitle: Changelog\ndescription: What is new, changed and fixed in every version of a2a-panel.\nhide_table_of_contents: false\n---\n\n';
-fs.writeFileSync(path.join(site, 'src/pages/changelog.md'), facts + changelog);
+fs.writeFileSync(path.join(site, 'src/pages/changelog.md'), facts + changelog.slice(0, start) + news + changelog.slice(start));
 
 console.log(`Prepared ${plugins.length} plugin previews and the changelog.`);

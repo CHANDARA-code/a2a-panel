@@ -52,6 +52,17 @@
 .plugins { list-style: none; margin: 0 0 3.5rem; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr)); gap: 1.25rem; }
 .make { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 3rem; align-items: center; }
 
+.newsSection { padding-top: 0; }
+.news { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3rem; align-items: center; padding: 2.5rem 3rem 2.75rem; background: var(--room-sky); color: var(--ink); border-bottom: 0.7rem solid #a9683f; }
+.news p { font-size: 1.15rem; max-width: 38rem; }
+.news a { color: #8a3a1b; font-weight: 500; white-space: nowrap; }
+.news .open { display: inline-block; margin: 0.3rem 1.25rem 0.3rem 0; padding: 0.75rem 1.5rem; border-radius: 10px; background: #2b2338; color: var(--cream); font-size: 1.1rem; font-weight: 600; text-decoration: none; }
+.news .open:hover { background: #443a58; color: var(--cream); }
+.news a:focus-visible { outline-color: var(--ink); }
+.news .small { margin: 0; font-size: 1rem; text-wrap: balance; }
+.scan { margin: 0; text-align: center; font-weight: 500; }
+.scan img { display: block; width: 10.5rem; height: 10.5rem; margin: 0 auto 0.6rem; border-radius: 10px; }
+
 .end { background: linear-gradient(var(--dusk), var(--night)); color: var(--cream); text-align: center; }
 .end .inner { padding-top: 6rem; padding-bottom: 6rem; }
 .end p { font-size: 1.2rem; }
@@ -66,12 +77,16 @@
   .steps { grid-template-columns: repeat(2, 1fr); }
   .ask, .make { grid-template-columns: minmax(0, 1fr); gap: 2.5rem; }
   .office { height: auto; aspect-ratio: 900 / 640; }
+  .news { padding: 2rem 2rem 2.25rem; gap: 2rem; }
 }
 @media (max-width: 700px) {
   .heroText { padding-top: 2.25rem; }
   .section, .inner { padding-top: 3.5rem; padding-bottom: 3.5rem; }
   .rooms { grid-template-columns: minmax(0, 1fr); border-width: 0 0.5rem; padding: 0.6rem; gap: 0.6rem; }
   .room { min-height: 0; padding: 1rem 1.1rem 1.3rem; }
+  .newsSection { padding-top: 0; }
+  .news { grid-template-columns: minmax(0, 1fr); padding: 1.5rem 1.25rem 1.75rem; }
+  .scan { display: none; }
 }
 @media (max-width: 520px) {
   .steps { grid-template-columns: minmax(0, 1fr); }
