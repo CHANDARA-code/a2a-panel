@@ -6,12 +6,13 @@ const settings = require('./settings');
 const { replaceFile, isWindows } = require('./platform');
 const { VERSION_PATTERN } = require('./updates');
 const { guardPage, pageProblem } = require('./plugin-guard');
+const { MAX_MARKETS, marketAddress, marketLabel } = require('./plugin-markets');
 
 const PLUGINS_DIR = process.env.A2A_PLUGINS_DIR || path.join(DATA_DIR, 'installed-plugins');
 const ID_PATTERN = /^(?=.*[a-z])[a-z0-9][a-z0-9-]{2,39}$/;
 const ACCENT_PATTERN = /^#[0-9a-fA-F]{6}$/;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
-const CONTROL_PATTERN = /[\x00-\x1f\x7f]/;
+const CONTROL_PATTERN = /[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/;
 const ART_CONTROL_PATTERN = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/;
 const KNOWN_READS = new Set(['tasks', 'titles', 'sessions', 'approvals', 'accounts']);
 const SERVICE_PATTERN = /^[a-z0-9][a-z0-9-]{1,39}$/;
@@ -27,6 +28,8 @@ const MAX_REDIRECTS = 5;
 const FETCH_TIMEOUT_MS = 10000;
 const MARKET_CACHE_TTL_MS = 10 * 60 * 1000;
 const REFRESH_MIN_INTERVAL_MS = 5000;
+const ADDED_RETRY_MS = 60 * 1000;
+const ADDED_WAIT_MS = 1500;
 const MAX_CACHE_URLS = 20;
 const SOURCES = new Set(['market', 'local']);
 const LEFTOVER_PATTERN = /^\.([a-z0-9][a-z0-9-]{2,39})\.(tmp|old|gone)-(\d{13})-/;
@@ -69,105 +72,109 @@ function checkText(value, field, min, max) {
   return trimmed;
 }
 
-function checkServices(raw) {
-  if (raw === undefined || raw === null) return [];
-  const valid = Array.isArray(raw) && raw.length <= MAX_SERVICES && raw.every((id) => typeof id === 'string' && SERVICE_PATTERN.test(id));
-  if (!valid) throw new PluginError(`services must be a list of up to ${MAX_SERVICES} service ids, like openrouter`, 400);
-  return [...new Set(raw)];
-}
-
-function checkManifest(raw) {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    throw new PluginError('Manifest must be a JSON object', 400);
-  }
+function checkId(raw) {
   if (typeof raw.id !== 'string' || !ID_PATTERN.test(raw.id)) {
     throw new PluginError('id must be 3 to 40 lowercase letters, digits or "-", with at least one letter and no "-" at the start', 400);
   }
-  const name = checkText(raw.name, 'name', 1, 40);
+  return raw.id;
+}
+
+function checkVersion(raw) {
   if (typeof raw.version !== 'string' || raw.version.length > 40 || !VERSION_PATTERN.test(raw.version)) {
     throw new PluginError('version must look like 1.2.0', 400);
   }
-  const summary = checkText(raw.summary, 'summary', 1, 160);
-  const author = checkText(raw.author, 'author', 1, 60);
-  const license = checkText(raw.license, 'license', 1, 60);
+  return raw.version;
+}
 
-  let homepage = null;
-  if (raw.homepage !== undefined && raw.homepage !== null) {
-    if (typeof raw.homepage !== 'string' || CONTROL_PATTERN.test(raw.homepage)) {
-      throw new PluginError('homepage must be an https:// address', 400);
-    }
-    const trimmed = raw.homepage.trim();
-    if (!trimmed || trimmed.length > 500) {
-      throw new PluginError('homepage must be an https:// address', 400);
-    }
-    let parsed;
-    try {
-      parsed = new URL(trimmed);
-    } catch (err) {
-      throw new PluginError('homepage must be an https:// address', 400);
-    }
-    if (parsed.protocol !== 'https:' || !parsed.hostname || parsed.username || parsed.password) {
-      throw new PluginError('homepage must be an https:// address', 400);
-    }
-    homepage = trimmed;
+function checkHomepage(raw) {
+  if (raw.homepage === undefined || raw.homepage === null) return null;
+  const refuse = () => new PluginError('homepage must be an https:// address', 400);
+  if (typeof raw.homepage !== 'string' || CONTROL_PATTERN.test(raw.homepage)) throw refuse();
+  const trimmed = raw.homepage.trim();
+  if (!trimmed || trimmed.length > 500) throw refuse();
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch (err) {
+    throw refuse();
   }
+  if (parsed.protocol !== 'https:' || !parsed.hostname || parsed.username || parsed.password) throw refuse();
+  return trimmed;
+}
 
-  if (!Array.isArray(raw.reads)) {
-    throw new PluginError('reads must be a list', 400);
+function checkReads(raw) {
+  if (!Array.isArray(raw.reads)) throw new PluginError('reads must be a list', 400);
+  if (!raw.reads.every((item) => typeof item === 'string' && KNOWN_READS.has(item))) {
+    throw new PluginError('reads may contain only tasks, titles, sessions, approvals or accounts', 400);
   }
-  const reads = [];
-  const seenReads = new Set();
-  for (const item of raw.reads) {
-    if (typeof item !== 'string' || !KNOWN_READS.has(item)) {
-      throw new PluginError('reads may contain only tasks, titles, sessions, approvals or accounts', 400);
-    }
-    if (!seenReads.has(item)) {
-      seenReads.add(item);
-      reads.push(item);
-    }
-  }
+  return [...new Set(raw.reads)];
+}
 
-  const services = checkServices(raw.services);
-  if (seenReads.has('accounts') && !services.length) {
+function checkServices(raw) {
+  const list = raw.services ?? [];
+  const valid = Array.isArray(list) && list.length <= MAX_SERVICES && list.every((id) => typeof id === 'string' && SERVICE_PATTERN.test(id));
+  if (!valid) throw new PluginError(`services must be a list of up to ${MAX_SERVICES} service ids, like openrouter`, 400);
+  if (!list.length && Array.isArray(raw.reads) && raw.reads.includes('accounts')) {
     throw new PluginError('a plugin that reads accounts must name its services', 400);
   }
+  return [...new Set(list)];
+}
 
-  let accent = null;
-  if (raw.accent !== undefined && raw.accent !== null) {
-    if (typeof raw.accent !== 'string' || !ACCENT_PATTERN.test(raw.accent)) {
-      throw new PluginError('accent must be a hex colour like #d46f49', 400);
-    }
-    accent = raw.accent;
+function checkAccent(raw) {
+  if (raw.accent === undefined || raw.accent === null) return null;
+  if (typeof raw.accent !== 'string' || !ACCENT_PATTERN.test(raw.accent)) {
+    throw new PluginError('accent must be a hex colour like #d46f49', 400);
   }
+  return raw.accent;
+}
 
-  let art = null;
-  if (raw.art !== undefined && raw.art !== null) {
-    if (typeof raw.art !== 'string' || ART_CONTROL_PATTERN.test(raw.art)) {
-      throw new PluginError('art must be an SVG image', 400);
-    }
-    const trimmed = raw.art.trim();
-    if (!trimmed.startsWith('<svg')) {
-      throw new PluginError('art must start with <svg', 400);
-    }
-    if (Buffer.byteLength(trimmed, 'utf-8') > MAX_ART_BYTES) {
-      throw new PluginError('art must be at most 12 KB', 400);
-    }
-    art = trimmed;
+function checkArt(raw) {
+  if (raw.art === undefined || raw.art === null) return null;
+  if (typeof raw.art !== 'string' || ART_CONTROL_PATTERN.test(raw.art)) {
+    throw new PluginError('art must be an SVG image', 400);
   }
+  const trimmed = raw.art.trim();
+  if (!trimmed.startsWith('<svg')) throw new PluginError('art must start with <svg', 400);
+  if (Buffer.byteLength(trimmed, 'utf-8') > MAX_ART_BYTES) throw new PluginError('art must be at most 12 KB', 400);
+  return trimmed;
+}
 
-  return {
-    id: raw.id,
-    name,
-    version: raw.version,
-    summary,
-    author,
-    license,
-    homepage,
-    reads,
-    services,
-    accent,
-    art
+const MANIFEST_FIELDS = [
+  ['id', checkId],
+  ['name', (raw) => checkText(raw.name, 'name', 1, 40)],
+  ['version', checkVersion],
+  ['summary', (raw) => checkText(raw.summary, 'summary', 1, 160)],
+  ['author', (raw) => checkText(raw.author, 'author', 1, 60)],
+  ['license', (raw) => checkText(raw.license, 'license', 1, 60)],
+  ['homepage', checkHomepage],
+  ['reads', checkReads],
+  ['services', checkServices],
+  ['accent', checkAccent],
+  ['art', checkArt]
+];
+
+function checkObject(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new PluginError('Manifest must be a JSON object', 400);
+}
+
+function checkManifest(raw) {
+  checkObject(raw);
+  return Object.fromEntries(MANIFEST_FIELDS.map(([field, check]) => [field, check(raw)]));
+}
+
+function manifestProblems(raw) {
+  const problems = [];
+  const attempt = (check) => {
+    try {
+      check(raw);
+      return true;
+    } catch (err) {
+      problems.push(err.message);
+      return false;
+    }
   };
+  if (attempt(checkObject)) for (const [, check] of MANIFEST_FIELDS) attempt(check);
+  return problems;
 }
 
 function parseAllowedUrl(rawUrl) {
@@ -259,30 +266,45 @@ function parseMarketPayload(buf) {
   }
   const seen = new Set();
   const valid = [];
+  let ignored = 0;
   for (const item of data.plugins) {
-    if (valid.length >= MAX_MARKET_PLUGINS) break;
-    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-    let manifest;
+    let manifest = null;
     try {
       manifest = checkManifest(item);
-    } catch (err) {
+    } catch (err) {}
+    const sound = manifest && !seen.has(manifest.id) && valid.length < MAX_MARKET_PLUGINS
+      && Number.isInteger(item.bytes) && item.bytes >= 0 && item.bytes <= MAX_HTML_BYTES
+      && typeof item.sha256 === 'string' && SHA256_PATTERN.test(item.sha256);
+    if (!sound) {
+      ignored++;
       continue;
     }
-    if (seen.has(manifest.id)) continue;
-    if (!Number.isInteger(item.bytes) || item.bytes < 0 || item.bytes > MAX_HTML_BYTES) continue;
-    if (typeof item.sha256 !== 'string' || !SHA256_PATTERN.test(item.sha256)) continue;
     seen.add(manifest.id);
-    valid.push({
-      ...manifest,
-      bytes: item.bytes,
-      sha256: item.sha256
-    });
+    valid.push({ ...manifest, bytes: item.bytes, sha256: item.sha256 });
   }
-  return valid;
+  return { plugins: valid, ignored };
 }
 
 function marketUrl() {
   return String(settings.get('A2A_PLUGIN_MARKET') || '').trim();
+}
+
+function isMainMarket(url) {
+  const main = marketUrl();
+  if (url === main) return true;
+  try {
+    return url === marketAddress(main);
+  } catch (err) {
+    return false;
+  }
+}
+
+function addedMarkets() {
+  return String(settings.get('A2A_PLUGIN_MARKETS') || '').split(',').filter((url) => url && !isMainMarket(url));
+}
+
+function originOf(plugin) {
+  return plugin.market && !isMainMarket(plugin.market) ? plugin.market : null;
 }
 
 function getCacheEntry(url) {
@@ -294,6 +316,7 @@ function getCacheEntry(url) {
     }
     entry = {
       plugins: [],
+      ignored: 0,
       fetchedAt: null,
       checkedAt: 0,
       state: 'ok',
@@ -308,47 +331,116 @@ function getCacheEntry(url) {
 function marketSnapshot(url, entry) {
   return {
     url,
-    state: entry.state,
-    error: entry.error,
+    state: entry.pending ? 'loading' : entry.state,
+    error: entry.pending ? null : entry.error,
     fetchedAt: entry.fetchedAt,
+    ignored: entry.ignored,
     plugins: entry.plugins.slice()
   };
+}
+
+async function loadMarket(url, refresh, retryMs) {
+  const entry = getCacheEntry(url);
+  if (entry.pending) return entry.pending;
+  const age = entry.checkedAt ? Date.now() - entry.checkedAt : Infinity;
+  const minAge = refresh ? REFRESH_MIN_INTERVAL_MS : entry.state === 'error' ? retryMs : MARKET_CACHE_TTL_MS;
+  if (age < minAge) return undefined;
+  entry.pending = (async () => {
+    try {
+      const buf = await fetchLimited(url, MAX_MARKET_BYTES, 'application/json');
+      Object.assign(entry, parseMarketPayload(buf));
+      entry.fetchedAt = new Date().toISOString();
+      entry.state = 'ok';
+      entry.error = null;
+    } catch (err) {
+      entry.state = 'error';
+      entry.error = shortErrorMessage(err);
+    } finally {
+      entry.checkedAt = Date.now();
+      entry.pending = null;
+    }
+  })();
+  return entry.pending;
 }
 
 async function market({ refresh = false } = {}) {
   const url = marketUrl();
   if (!url) {
-    return { url: '', state: 'error', error: 'Plugin market address is empty', fetchedAt: null, plugins: [] };
+    return { url: '', state: 'error', error: 'Plugin market address is empty', fetchedAt: null, ignored: 0, plugins: [] };
   }
-  const entry = getCacheEntry(url);
-  if (entry.pending) {
-    await entry.pending;
-    return marketSnapshot(url, entry);
+  await loadMarket(url, refresh, REFRESH_MIN_INTERVAL_MS);
+  return marketSnapshot(url, getCacheEntry(url));
+}
+
+function withoutTakenIds(main, added) {
+  const taken = new Set(main.plugins.map((item) => item.id));
+  const origins = new Map(list().filter((item) => item.source === 'market').map((item) => [item.id, originOf(item)]));
+  return added.map((snapshot) => {
+    const free = (item) => origins.get(item.id) === snapshot.url || !taken.has(item.id);
+    const offered = snapshot.plugins.filter(free);
+    const skipped = snapshot.plugins.filter((item) => !free(item)).map((item) => item.id);
+    for (const item of offered) taken.add(item.id);
+    return { ...snapshot, label: marketLabel(snapshot.url), plugins: offered, skipped };
+  });
+}
+
+async function markets({ refresh = false, waitMs = 0, onLate = null } = {}) {
+  const urls = addedMarkets();
+  const loading = Promise.all(urls.map((url) => loadMarket(url, refresh, ADDED_RETRY_MS)));
+  const main = await market({ refresh });
+  let timer = null;
+  const inTime = await Promise.race([
+    loading.then(() => true),
+    ...(waitMs ? [new Promise((resolve) => { timer = setTimeout(resolve, waitMs, false); })] : [])
+  ]);
+  clearTimeout(timer);
+  if (!inTime && onLate) loading.then(onLate);
+  return { main, added: withoutTakenIds(main, urls.map((url) => marketSnapshot(url, getCacheEntry(url)))) };
+}
+
+function readAddress(raw) {
+  try {
+    return marketAddress(raw);
+  } catch (err) {
+    throw new PluginError(err.message, 400);
   }
-  const age = entry.checkedAt ? Date.now() - entry.checkedAt : Infinity;
-  const minAge = refresh || entry.state === 'error' ? REFRESH_MIN_INTERVAL_MS : MARKET_CACHE_TTL_MS;
-  if (age < minAge) {
-    return marketSnapshot(url, entry);
+}
+
+function saveMarkets(urls) {
+  settings.update({ A2A_PLUGIN_MARKETS: urls.length ? urls.join(',') : null });
+}
+
+async function addMarket(raw, { cancelled = () => false } = {}) {
+  const url = readAddress(raw);
+  const label = marketLabel(url);
+  const refuseKnown = () => {
+    if (isMainMarket(url)) throw new PluginError('This is already your main market', 409);
+    if (addedMarkets().includes(url)) throw new PluginError(`${label} is already in your list of markets`, 409);
+    if (addedMarkets().length >= MAX_MARKETS) throw new PluginError(`You can add up to ${MAX_MARKETS} markets. Remove one first`, 409);
+    settings.check({ A2A_PLUGIN_MARKETS: url });
+  };
+  refuseKnown();
+  await loadMarket(url, true, 0);
+  const snapshot = marketSnapshot(url, getCacheEntry(url));
+  if (snapshot.state === 'error') {
+    const hint = snapshot.error === 'Market answered 404' ? '. There must be a public market.json at that address' : '';
+    throw new PluginError(`${label} could not be added: ${snapshot.error}${hint}`, 502);
   }
-  entry.pending = (async () => {
-    try {
-      const buf = await fetchLimited(url, MAX_MARKET_BYTES, 'application/json');
-      const plugins = parseMarketPayload(buf);
-      entry.plugins = plugins;
-      entry.fetchedAt = new Date().toISOString();
-      entry.checkedAt = Date.now();
-      entry.state = 'ok';
-      entry.error = null;
-    } catch (err) {
-      entry.checkedAt = Date.now();
-      entry.state = 'error';
-      entry.error = shortErrorMessage(err);
-    } finally {
-      entry.pending = null;
-    }
-  })();
-  await entry.pending;
-  return marketSnapshot(url, entry);
+  if (cancelled()) throw new PluginError('Cancelled. Nothing was added', 409);
+  refuseKnown();
+  saveMarkets([...addedMarkets(), url]);
+  const { added } = await markets({ waitMs: ADDED_WAIT_MS });
+  return added.find((item) => item.url === url) || { ...snapshot, label, skipped: [] };
+}
+
+function removeMarket(raw) {
+  const url = readAddress(raw);
+  const label = marketLabel(url);
+  const current = addedMarkets();
+  if (!current.includes(url)) throw new PluginError(`${label} is not in your list of markets`, 404);
+  saveMarkets(current.filter((item) => item !== url));
+  marketCache.delete(url);
+  return { url, label, kept: list().filter((item) => item.source === 'market' && originOf(item) === url).map((item) => item.id) };
 }
 
 function readInstalledEntry(id) {
@@ -392,12 +484,14 @@ function readInstalledEntry(id) {
   if (typeof raw.sha256 !== 'string' || !SHA256_PATTERN.test(raw.sha256)) return null;
   if (typeof raw.source !== 'string' || !SOURCES.has(raw.source)) return null;
   if (typeof raw.installedAt !== 'string' || !raw.installedAt) return null;
+  if (raw.market !== undefined && raw.market !== null && typeof raw.market !== 'string') return null;
 
   return {
     ...manifest,
     bytes: raw.bytes,
     sha256: raw.sha256,
     source: raw.source,
+    market: raw.market || null,
     installedAt: raw.installedAt
   };
 }
@@ -447,7 +541,7 @@ function safeChmod(target, mode) {
   } catch (err) {}
 }
 
-function writePluginAtomic(manifest, htmlBuf, source) {
+function writePluginAtomic(manifest, htmlBuf, source, market = null) {
   const bytes = htmlBuf.length;
   const sha256 = sha256Hex(htmlBuf);
   const installedAt = new Date().toISOString();
@@ -456,6 +550,7 @@ function writePluginAtomic(manifest, htmlBuf, source) {
     bytes,
     sha256,
     source,
+    market,
     installedAt
   };
 
@@ -509,18 +604,69 @@ function writePluginAtomic(manifest, htmlBuf, source) {
   }
 }
 
-async function runInstall(id) {
+function marketOfInstalled(id) {
+  const current = readInstalledEntry(id);
+  return current && current.source === 'market' ? originOf(current) : undefined;
+}
+
+function describe(plugin) {
+  const market = originOf(plugin);
+  return { ...plugin, market, marketLabel: market && marketLabel(market) };
+}
+
+const nameOfMarket = (url) => (url ? marketLabel(url) : 'the main market');
+
+function offerIn(snapshot, id) {
+  const entry = snapshot.plugins.find((item) => item.id === id);
+  if (entry) return { entry, url: snapshot.url };
+  if (snapshot.state === 'error' && !snapshot.plugins.length) {
+    throw new PluginError(snapshot.error || 'Could not load plugin market', 502);
+  }
+  throw new PluginError(`Plugin "${id}" was not found in the market`, 404);
+}
+
+async function offerFrom(id, url) {
+  if (!url) return offerIn(await market(), id);
+  await loadMarket(url, false, REFRESH_MIN_INTERVAL_MS);
+  return offerIn(marketSnapshot(url, getCacheEntry(url)), id);
+}
+
+async function findOffer(id, wanted, origin) {
+  const added = addedMarkets();
+  if (wanted && !added.includes(wanted)) {
+    throw new PluginError(`${marketLabel(wanted)} is not in your list of markets. Add it first`, 404);
+  }
+  if (origin !== undefined) {
+    if (wanted !== undefined && wanted !== origin) {
+      throw new PluginError(`"${id}" is installed from ${nameOfMarket(origin)}. Remove it first to install the one from ${nameOfMarket(wanted)}`, 409);
+    }
+    if (origin && !added.includes(origin)) {
+      throw new PluginError(`"${id}" came from ${marketLabel(origin)}, which is no longer in your list of markets. Add that market again, or remove the plugin`, 409);
+    }
+    return offerFrom(id, origin);
+  }
+  if (wanted === null || !added.length) return offerFrom(id, null);
+  const { main, added: others } = await markets();
+  if (wanted) {
+    const chosen = others.find((item) => item.url === wanted);
+    if (chosen.skipped.includes(id)) {
+      throw new PluginError(`Another market already has a plugin with the id "${id}", so the one from ${chosen.label} cannot be installed`, 409);
+    }
+    return offerIn(chosen, id);
+  }
+  if (main.plugins.some((item) => item.id === id) || (main.state === 'error' && !main.plugins.length)) return offerIn(main, id);
+  const from = others.find((item) => item.plugins.some((plugin) => plugin.id === id));
+  if (from) return offerIn(from, id);
+  const silent = others.filter((item) => item.state === 'error').map((item) => item.label);
+  throw new PluginError(`Plugin "${id}" was not found in your markets${silent.length ? `. No answer from ${silent.join(', ')}` : ''}`, 404);
+}
+
+async function runInstall(id, wanted) {
   const folder = path.join(PLUGINS_DIR, id);
   const isUpdate = fs.existsSync(folder);
-  const catalog = await market();
-  const entry = catalog.plugins.find((item) => item.id === id);
-  if (!entry) {
-    if (catalog.state === 'error' && !catalog.plugins.length) {
-      throw new PluginError(catalog.error || 'Could not load plugin market', 502);
-    }
-    throw new PluginError(`Plugin "${id}" was not found in the market`, 404);
-  }
-  const pageUrl = new URL(`${id}/index.html`, catalog.url).toString();
+  const origin = marketOfInstalled(id);
+  const { entry, url } = await findOffer(id, wanted, origin);
+  const pageUrl = new URL(`${id}/index.html`, url).toString();
   const buf = await fetchLimited(pageUrl, MAX_HTML_BYTES, 'text/html');
   if (buf.length !== entry.bytes) {
     throw new PluginError('Downloaded file size does not match the market list', 502);
@@ -533,19 +679,33 @@ async function runInstall(id) {
   if (isUpdate && !fs.existsSync(folder)) {
     throw new PluginError(`Plugin "${id}" was removed while its update was loading`, 409);
   }
-  return writePluginAtomic(manifest, buf, 'market');
+  const from = originOf({ market: url });
+  const now = marketOfInstalled(id);
+  if (now !== undefined && now !== from) {
+    throw new PluginError(`"${id}" was installed from ${nameOfMarket(now)} in the meantime`, 409);
+  }
+  return writePluginAtomic(manifest, buf, 'market', from);
 }
 
-function install(id) {
+function install(id, { market: wanted } = {}) {
   if (typeof id !== 'string' || !ID_PATTERN.test(id)) {
     return Promise.reject(new PluginError('Invalid plugin id', 400));
   }
+  let from = wanted;
+  if (wanted) {
+    try {
+      from = originOf({ market: readAddress(wanted) });
+    } catch (err) {
+      return Promise.reject(err);
+    }
+  }
   const existing = pendingInstalls.get(id);
-  if (existing) return existing;
-  const task = runInstall(id).finally(() => {
-    if (pendingInstalls.get(id) === task) pendingInstalls.delete(id);
+  if (existing && existing.from === from) return existing.task;
+  if (existing) return Promise.reject(new PluginError(`"${id}" is being installed already. Wait a moment`, 409));
+  const task = runInstall(id, from).finally(() => {
+    if (pendingInstalls.get(id)?.task === task) pendingInstalls.delete(id);
   });
-  pendingInstalls.set(id, task);
+  pendingInstalls.set(id, { task, from });
   return task;
 }
 
@@ -679,10 +839,17 @@ module.exports = {
   PLUGINS_DIR,
   ID_PATTERN,
   MAX_HTML_BYTES,
+  ADDED_WAIT_MS,
   PluginError,
   checkManifest,
+  manifestProblems,
   list,
   market,
+  markets,
+  addMarket,
+  removeMarket,
+  originOf,
+  describe,
   install,
   addFolder,
   remove,

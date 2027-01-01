@@ -2,12 +2,24 @@
 
 Contributions are welcome — whether you are adding a new open-source router preset, improving the React web panel, or enhancing the Rust/Tauri desktop app.
 
+| You want to … | Start here |
+|---|---|
+| make or share a plugin | [Build a plugin](docs/build-a-plugin.md) and [Share a plugin](docs/share-a-plugin.md). You do not need to understand the rest of this repository |
+| correct or add documentation | Edit the file in `docs/`. See [Website and documentation](#website-and-documentation) |
+| fix a bug | An issue with the label `good first issue` or `help wanted`, or your own. Small fixes need no issue first |
+| add a feature | Open an issue first, so that you do not build something that is not merged |
+
+Please follow our [code of conduct](CODE_OF_CONDUCT.md).
+
 ## Project layout
 
 - `src/` — Zero-dependency Node.js backend, MCP server, CLI, and HTTP/SSE dashboard server.
 - `panel/` — React + TypeScript + Ant Design + Vite frontend shared by both web and desktop.
 - `desktop/` — Lightweight Rust + Tauri v2 native desktop wrapper (macOS, Ubuntu, and Windows).
 - `packaging/` — Homebrew Cask (macOS), Scoop manifest (Windows), and desktop packaging helpers.
+- `plugins/` — The a2a-panel plugin market. `market.json` is written by `node scripts/build-market.js`.
+- `docs/` — The documentation, also shown on [a2apanel.com](https://a2apanel.com/docs).
+- `website/` — The website a2apanel.com (Docusaurus). Not part of the npm package.
 - `test/` — Node.js unit and integration tests using fake CLIs (no real agent quota used).
 
 ## Quick setup
@@ -62,6 +74,22 @@ Pull requests run the tests in Chrome and Firefox. Safari is only tested by hand
 
 See [docs/desktop.md](docs/desktop.md) and [docs/gateways.md](docs/gateways.md) for architecture details and how to add a new open-source router in ~15 lines.
 
+## Website and documentation
+
+Write in `docs/`. The website shows these files, so there is no second copy. Words and links must work in both places: link to other pages as `teams.md`, and to other files of the repository as `../plugins`.
+
+```bash
+cd website
+npm ci
+npm start          # the website on http://localhost:3000, with your changes
+npm run build
+npm test           # links, headers, schemas, and the pages in a real browser
+```
+
+- A new page also needs a line in `website/docs-meta.mjs` and in `website/sidebars.js`.
+- `docs/` is what comes next. Readers see the pages of the newest release first, which are frozen in `website/versioned_docs`. Correct a mistake in both places.
+- How to release a new version of the documentation and how to deploy: [website/README.md](website/README.md).
+
 ## Pull requests
 
 - Keep each PR focused on one concern and explain what it fixes or adds.
@@ -75,5 +103,11 @@ Every push and pull request runs `.github/workflows/ci.yml`:
 2. Web panel UI tests (`npm --prefix panel run test`) and production build
 3. Backend unit/integration test matrix across Ubuntu, macOS, and Windows (Node 20 & 22)
 4. Rust formatting, `clippy`, `cargo test`, and optimized release binary build on Ubuntu, macOS, and Windows
+
+A pull request that changes a plugin also gets a list of what changed: version, size, new permissions. Changes to `docs/`, `plugins/` or `website/` build and test the website (`.github/workflows/website.yml`).
+
+## Who decides
+
+[@CHANDARA-code](https://github.com/CHANDARA-code) maintains the project: reviews and merges pull requests, publishes releases and plugins, and owns the accounts for npm, Docker, Homebrew, Scoop and the website. Nobody else has write access. Decisions are made in public issues and pull requests. People who contribute well for some time can become maintainers; they are asked in public, need two-factor authentication, and start with the smallest rights that are enough.
 
 See [RELEASING.md](RELEASING.md) for how version tags publish npm packages, `.dmg` / `.deb` / `AppImage` / `.exe` / `.msi` installers, the Homebrew Cask, and the Windows Scoop manifest.

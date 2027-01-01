@@ -39,6 +39,7 @@ Change these in the panel under Settings: they are saved in `settings.json` in t
 | `A2A_NPM_REGISTRY` | `https://registry.npmjs.org` | Registry the update check asks when a2a-panel was installed with npm. |
 | `A2A_RELEASES_URL` | the releases page of this repository | Page the update check asks for every other installation (Homebrew, installers, Docker, git clone). |
 | `A2A_PLUGIN_MARKET` | `market.json` of this repository | List of [plugins](plugins.md) the panel offers. |
+| `A2A_PLUGIN_MARKETS` | empty | [Markets of other developers](plugins.md#more-markets), up to 10, separated by commas: `owner/repo` or the https address of a `market.json`. |
 | `A2A_NPM_BIN` | the `npm` next to Node.js | npm used to install an update. |
 
 A stopped task shows `failed` with the reason (`Timed out after …` or `No output for …`).

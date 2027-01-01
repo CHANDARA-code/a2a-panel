@@ -138,8 +138,9 @@ a2a-panel presets show my-team
 # Extra pages for the panel (see docs/plugins.md)
 a2a-panel plugin list
 a2a-panel plugin install agent-office
-a2a-panel plugin add ./my-plugin       # a folder on this computer
 a2a-panel plugin remove agent-office
+a2a-panel plugin market add owner/repo # plugins of another developer
+a2a-panel plugin create my-plugin      # make your own; "a2a-panel plugin" shows all commands
 ```
 
 [Back to the README](../README.md)

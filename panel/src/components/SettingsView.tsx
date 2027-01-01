@@ -28,6 +28,7 @@ const DISPLAY_UNITS: Record<string, { unit: string; factor: number }> = {
 
 const PLACEHOLDERS: Record<string, string> = {
   A2A_NPM_BIN: "Empty uses the npm next to Node.js",
+  A2A_PLUGIN_MARKETS: "owner/repo, https://example.com/market.json",
   A2A_TELEGRAM_BOT_TOKEN: "123456789:AAH...",
   A2A_TELEGRAM_CHAT_ID: "123456789",
   A2A_TELEGRAM_ALLOWED_USER_IDS: "111111111, 222222222",
@@ -595,6 +596,7 @@ export function SettingsView({ isMobile }: SettingsViewProps) {
             {field("A2A_UPDATE_CHECK")}
             {field("A2A_NPM_REGISTRY")}
             {field("A2A_PLUGIN_MARKET")}
+            {field("A2A_PLUGIN_MARKETS")}
             {field("A2A_NPM_BIN")}
           </div>
           {groupFooter("updates")}

@@ -2,10 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, PointerEvent } from "react";
 import { flushSync } from "react-dom";
 import { Alert, App as AntApp, Button, Card, Empty, Flex, Input, Popconfirm, Skeleton, Tag, Typography, theme } from "antd";
-import { CodeOutlined, DeleteOutlined, DownloadOutlined, ExportOutlined, FolderOpenOutlined, ReloadOutlined, SafetyOutlined } from "@ant-design/icons";
+import { CodeOutlined, DeleteOutlined, DownloadOutlined, ExportOutlined, FolderOpenOutlined, PlusOutlined, ReloadOutlined, SafetyOutlined } from "@ant-design/icons";
 import { api } from "../api";
-import type { MarketPlugin, Plugin, PluginRead, PluginsResponse } from "../api";
+import type { AddedMarket, MarketPlugin, Plugin, PluginRead, PluginsResponse } from "../api";
 import { useServerEvent } from "../events";
+import { AddMarketModal } from "./AddMarketModal";
 
 export interface PluginsViewProps {
   isMobile: boolean;
@@ -24,10 +25,19 @@ const READ_LABELS: Record<PluginRead, string> = {
   accounts: "your accounts of this service (name, model and state, never the key)",
 };
 
-const DOCS_URL = "https://github.com/CHANDARA-code/a2a-panel/blob/main/docs/plugins.md";
+const DOCS_URL = "https://a2apanel.com/docs/build-a-plugin";
 const SAFE_COLOR = /^#[0-9a-fA-F]{3,8}$/;
 const FALLBACK_ART =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180"><rect width="320" height="180" fill="none"/><circle cx="256" cy="48" r="56" fill="#ffffff" fill-opacity="0.14"/><circle cx="84" cy="144" r="68" fill="#ffffff" fill-opacity="0.10"/><rect x="44" y="48" width="120" height="16" rx="8" fill="#ffffff" fill-opacity="0.24"/><rect x="44" y="76" width="84" height="12" rx="6" fill="#ffffff" fill-opacity="0.18"/></svg>';
+
+function patchOffers(data: PluginsResponse, id: string, fields: Partial<MarketPlugin>): PluginsResponse {
+  const patch = (item: MarketPlugin) => (item.id === id ? { ...item, ...fields } : item);
+  return {
+    ...data,
+    market: { ...data.market, plugins: data.market.plugins.map(patch) },
+    markets: data.markets?.map((source) => ({ ...source, plugins: source.plugins.map(patch) })),
+  };
+}
 
 function prefersReducedMotion(): boolean {
   return Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
@@ -125,6 +135,8 @@ export function PluginsView({ isMobile, onOpenPlugin }: PluginsViewProps) {
   const [updatingIds, setUpdatingIds] = useState<Set<string>>(new Set());
   const [removingIds, setRemovingIds] = useState<Set<string>>(new Set());
   const [springOpenIds, setSpringOpenIds] = useState<Set<string>>(new Set());
+  const [addingMarket, setAddingMarket] = useState(false);
+  const [removingMarket, setRemovingMarket] = useState<string | null>(null);
 
   const timersRef = useRef<Set<number>>(new Set());
   const mountedRef = useRef(true);
@@ -190,16 +202,21 @@ export function PluginsView({ isMobile, onOpenPlugin }: PluginsViewProps) {
   const installed = data?.installed ?? [];
   const market = data?.market ?? null;
   const marketPlugins = market?.plugins ?? [];
+  const addedMarkets = data?.markets ?? [];
 
   const installedIds = useMemo(() => new Set(installed.map((item) => item.id)), [installed]);
-  const marketById = useMemo(() => new Map(marketPlugins.map((item) => [item.id, item])), [marketPlugins]);
+  const offerFor = (plugin: Plugin) => {
+    const source = plugin.market ? addedMarkets.find((item) => item.url === plugin.market) : market;
+    return source?.plugins.find((item) => item.id === plugin.id);
+  };
 
   const totalUniqueCount = useMemo(() => {
     const ids = new Set<string>();
     for (const item of installed) ids.add(item.id);
     for (const item of marketPlugins) ids.add(item.id);
+    for (const source of addedMarkets) for (const item of source.plugins) ids.add(item.id);
     return ids.size;
-  }, [installed, marketPlugins]);
+  }, [installed, marketPlugins, addedMarkets]);
 
   const showSearch = totalUniqueCount >= 7;
   const needle = query.trim().toLowerCase();
@@ -215,10 +232,8 @@ export function PluginsView({ isMobile, onOpenPlugin }: PluginsViewProps) {
   );
 
   const visibleInstalled = useMemo(() => installed.filter(matchesQuery), [installed, matchesQuery]);
-  const availableMarket = useMemo(
-    () => marketPlugins.filter((item) => !installedIds.has(item.id) && matchesQuery(item)),
-    [marketPlugins, installedIds, matchesQuery],
-  );
+  const available = (plugins: MarketPlugin[]) => plugins.filter((item) => !installedIds.has(item.id) && matchesQuery(item));
+  const availableMarket = available(marketPlugins);
 
   const applyInstalledPlugin = useCallback((installedPlugin: Plugin) => {
     runViewTransition(() => {
@@ -228,15 +243,8 @@ export function PluginsView({ isMobile, onOpenPlugin }: PluginsViewProps) {
           installedPlugin,
           ...current.installed.filter((item) => item.id !== installedPlugin.id),
         ];
-        const nextMarketPlugins = current.market.plugins.map((item) =>
-          item.id === installedPlugin.id
-            ? { ...item, installedVersion: installedPlugin.version, updateAvailable: false }
-            : item,
-        );
-        return {
-          installed: nextInstalled,
-          market: { ...current.market, plugins: nextMarketPlugins },
-        };
+        const fields = { installedVersion: installedPlugin.version, updateAvailable: false };
+        return { ...patchOffers(current, installedPlugin.id, fields), installed: nextInstalled };
       });
       setSpringOpenIds((prev) => new Set(prev).add(installedPlugin.id));
     });
@@ -249,12 +257,12 @@ export function PluginsView({ isMobile, onOpenPlugin }: PluginsViewProps) {
     }, 500);
   }, [scheduleTimer]);
 
-  const handleInstall = async (plugin: MarketPlugin) => {
+  const handleInstall = async (plugin: MarketPlugin, from?: AddedMarket) => {
     if (installPhases[plugin.id] || busyIdsRef.current.has(plugin.id)) return;
     busyIdsRef.current.add(plugin.id);
     setInstallPhases((prev) => ({ ...prev, [plugin.id]: "installing" }));
     try {
-      const result = await api.installPlugin(plugin.id);
+      const result = await (from ? api.installPlugin(plugin.id, from.url) : api.installPlugin(plugin.id));
       if (!mountedRef.current) return;
       if (prefersReducedMotion()) {
         setInstallPhases((prev) => {
@@ -300,15 +308,7 @@ export function PluginsView({ isMobile, onOpenPlugin }: PluginsViewProps) {
         const nextInstalled = exists
           ? current.installed.map((item) => (item.id === updated.id ? updated : item))
           : [updated, ...current.installed];
-        const nextMarketPlugins = current.market.plugins.map((item) =>
-          item.id === updated.id
-            ? { ...item, installedVersion: updated.version, updateAvailable: false }
-            : item,
-        );
-        return {
-          installed: nextInstalled,
-          market: { ...current.market, plugins: nextMarketPlugins },
-        };
+        return { ...patchOffers(current, updated.id, { installedVersion: updated.version, updateAvailable: false }), installed: nextInstalled };
       });
       message.success(`Updated ${updated.name} to ${updated.version}`);
     } catch (err) {
@@ -337,15 +337,7 @@ export function PluginsView({ isMobile, onOpenPlugin }: PluginsViewProps) {
         setData((current) => {
           if (!current) return current;
           const nextInstalled = current.installed.filter((item) => item.id !== plugin.id);
-          const nextMarketPlugins = current.market.plugins.map((item) =>
-            item.id === plugin.id
-              ? { ...item, installedVersion: null, updateAvailable: false }
-              : item,
-          );
-          return {
-            installed: nextInstalled,
-            market: { ...current.market, plugins: nextMarketPlugins },
-          };
+          return { ...patchOffers(current, plugin.id, { installedVersion: null, updateAvailable: false }), installed: nextInstalled };
         });
       });
       message.success(`Removed ${plugin.name}`);
@@ -361,6 +353,20 @@ export function PluginsView({ isMobile, onOpenPlugin }: PluginsViewProps) {
           return next;
         });
       }
+    }
+  };
+
+  const handleRemoveMarket = async (source: AddedMarket) => {
+    setRemovingMarket(source.url);
+    try {
+      await api.removePluginMarket(source.url);
+      if (!mountedRef.current) return;
+      setData((current) => current && { ...current, markets: current.markets?.filter((item) => item.url !== source.url) });
+      message.success(`Removed ${source.label}`);
+    } catch (err) {
+      if (mountedRef.current) message.error(err instanceof Error ? err.message : `Could not remove ${source.label}`);
+    } finally {
+      if (mountedRef.current) setRemovingMarket(null);
     }
   };
 
@@ -385,8 +391,8 @@ export function PluginsView({ isMobile, onOpenPlugin }: PluginsViewProps) {
     el.style.setProperty("--plugin-my", "0%");
   };
 
-  const renderCard = (plugin: Plugin, index: number, mode: "installed" | "market") => {
-    const marketEntry = marketById.get(plugin.id);
+  const renderCard = (plugin: Plugin, index: number, mode: "installed" | "market", from?: AddedMarket) => {
+    const marketEntry = mode === "installed" ? offerFor(plugin) : undefined;
     const isInstalled = mode === "installed" || installedIds.has(plugin.id) || Boolean((plugin as MarketPlugin).installedVersion);
     const updateVersion =
       mode === "installed"
@@ -415,6 +421,37 @@ export function PluginsView({ isMobile, onOpenPlugin }: PluginsViewProps) {
       ...(reduced ? {} : ({ viewTransitionName: `plugin-art-${safeId}` } as CSSProperties)),
     };
 
+    const installButton = (
+      <Button
+        type="primary"
+        size="small"
+        className="plugin-action-btn"
+        disabled={Boolean(phase)}
+        aria-busy={phase === "installing"}
+        aria-label={
+          phase === "installing"
+            ? `Installing ${plugin.name}`
+            : phase === "check"
+              ? `Installed ${plugin.name}`
+              : undefined
+        }
+        icon={
+          phase === "installing" ? (
+            <span aria-hidden="true" className="plugin-ring" />
+          ) : phase === "check" ? (
+            <svg viewBox="0 0 16 16" aria-hidden="true" className="plugin-check">
+              <path className="plugin-check-path" d="M3 8.5 L6.5 12 L13 4.5" />
+            </svg>
+          ) : (
+            <DownloadOutlined />
+          )
+        }
+        onClick={from ? undefined : () => void handleInstall(plugin as MarketPlugin)}
+      >
+        {phase === "installing" ? "Installing" : phase === "check" ? "Installed" : "Install"}
+      </Button>
+    );
+
     return (
       <Card
         key={plugin.id}
@@ -438,6 +475,11 @@ export function PluginsView({ isMobile, onOpenPlugin }: PluginsViewProps) {
               {plugin.name}
             </Typography.Text>
             {plugin.source === "local" && <Tag style={{ marginInlineEnd: 0, flexShrink: 0 }}>Local</Tag>}
+            {mode === "installed" && plugin.market && (
+              <Tag title={plugin.market} className="plugin-market-tag">
+                {plugin.marketLabel ?? plugin.market}
+              </Tag>
+            )}
           </Flex>
 
           <Flex gap={8} wrap align="center">
@@ -514,35 +556,23 @@ export function PluginsView({ isMobile, onOpenPlugin }: PluginsViewProps) {
                   </Button>
                 </Popconfirm>
               </>
-            ) : (
-              <Button
-                type="primary"
-                size="small"
-                className="plugin-action-btn"
+            ) : from ? (
+              <Popconfirm
+                title={`Install ${plugin.name} from ${from.label}?`}
+                description={
+                  <div style={{ maxWidth: 300 }}>
+                    a2a-panel did not check this plugin. It can see: {formatReads(plugin.reads)}. It has no network and gets no token.
+                  </div>
+                }
+                okText="Install"
+                cancelText="Cancel"
                 disabled={Boolean(phase)}
-                aria-busy={phase === "installing"}
-                aria-label={
-                  phase === "installing"
-                    ? `Installing ${plugin.name}`
-                    : phase === "check"
-                      ? `Installed ${plugin.name}`
-                      : undefined
-                }
-                icon={
-                  phase === "installing" ? (
-                    <span aria-hidden="true" className="plugin-ring" />
-                  ) : phase === "check" ? (
-                    <svg viewBox="0 0 16 16" aria-hidden="true" className="plugin-check">
-                      <path className="plugin-check-path" d="M3 8.5 L6.5 12 L13 4.5" />
-                    </svg>
-                  ) : (
-                    <DownloadOutlined />
-                  )
-                }
-                onClick={() => void handleInstall(plugin as MarketPlugin)}
+                onConfirm={() => void handleInstall(plugin as MarketPlugin, from)}
               >
-                {phase === "installing" ? "Installing" : phase === "check" ? "Installed" : "Install"}
-              </Button>
+                {installButton}
+              </Popconfirm>
+            ) : (
+              installButton
             )}
           </Flex>
         </Flex>
@@ -657,9 +687,14 @@ export function PluginsView({ isMobile, onOpenPlugin }: PluginsViewProps) {
 
           <section aria-labelledby="plugins-market-heading">
             <Flex vertical gap={12}>
-              <Typography.Title id="plugins-market-heading" level={5} style={{ margin: 0 }}>
-                Market
-              </Typography.Title>
+              <Flex justify="space-between" align="center" gap={12} wrap>
+                <Typography.Title id="plugins-market-heading" level={5} style={{ margin: 0 }}>
+                  Market
+                </Typography.Title>
+                <Button size="small" icon={<PlusOutlined />} className="plugin-action-btn" onClick={() => setAddingMarket(true)}>
+                  Add a market
+                </Button>
+              </Flex>
 
               {market?.state === "error" && (
                 <Alert
@@ -695,6 +730,69 @@ export function PluginsView({ isMobile, onOpenPlugin }: PluginsViewProps) {
             </Flex>
           </section>
 
+          {addedMarkets.map((source) => {
+            const offers = available(source.plugins);
+            return (
+              <section key={source.url} aria-label={source.label}>
+                <Flex vertical gap={12}>
+                  <Flex justify="space-between" align="flex-start" gap={12} wrap>
+                    <div style={{ minWidth: 0 }}>
+                      <Typography.Title level={5} style={{ margin: 0, wordBreak: "break-word" }} title={source.url}>
+                        {source.label}
+                      </Typography.Title>
+                      <Typography.Text style={{ fontSize: 13, color: token.colorTextSecondary }}>
+                        You added this market. a2a-panel does not check its plugins.
+                      </Typography.Text>
+                    </div>
+                    <Popconfirm
+                      title={`Remove ${source.label}?`}
+                      description="Plugins you installed from it stay, but get no more updates."
+                      okText="Remove"
+                      cancelText="Cancel"
+                      okButtonProps={{ danger: true }}
+                      onConfirm={() => void handleRemoveMarket(source)}
+                    >
+                      <Button size="small" icon={<DeleteOutlined />} loading={removingMarket === source.url} className="plugin-action-btn">
+                        Remove market
+                      </Button>
+                    </Popconfirm>
+                  </Flex>
+                  {source.state === "error" && (
+                    <Alert
+                      type="warning"
+                      showIcon
+                      title={`Could not load ${source.label}`}
+                      description={source.error ?? "The market list could not be reached."}
+                      action={
+                        <Button size="small" onClick={() => void loadPlugins(true)}>
+                          Try again
+                        </Button>
+                      }
+                    />
+                  )}
+                  <div className="plugin-grid">
+                    {source.state === "loading" && !source.plugins.length && (
+                      <Card aria-busy="true" aria-label={`Loading ${source.label}`}>
+                        <Skeleton active paragraph={{ rows: 3 }} />
+                      </Card>
+                    )}
+                    {offers.map((plugin, index) => renderCard(plugin, index, "market", source))}
+                  </div>
+                  {source.state === "ok" && !offers.length && (
+                    <Typography.Text style={{ fontSize: 13, color: token.colorTextSecondary }}>
+                      {!source.plugins.length ? "No plugins in this market yet" : needle ? "No matching plugins in this market" : "You have all plugins of this market"}
+                    </Typography.Text>
+                  )}
+                  {source.skipped.length > 0 && (
+                    <Typography.Text style={{ fontSize: 13, color: token.colorTextSecondary }}>
+                      Left out, because another market has the same id: {source.skipped.join(", ")}
+                    </Typography.Text>
+                  )}
+                </Flex>
+              </section>
+            );
+          })}
+
           <Flex align="center" gap={6} className="plugin-security-note">
             <SafetyOutlined aria-hidden="true" />
             <Typography.Text style={{ fontSize: 12, color: token.colorTextSecondary }}>
@@ -702,6 +800,17 @@ export function PluginsView({ isMobile, onOpenPlugin }: PluginsViewProps) {
             </Typography.Text>
           </Flex>
         </>
+      )}
+
+      {addingMarket && (
+        <AddMarketModal
+          onClose={() => setAddingMarket(false)}
+          onAdded={(label) => {
+            setAddingMarket(false);
+            message.success(`Added ${label}`);
+            void loadPlugins(false);
+          }}
+        />
       )}
     </Flex>
   );

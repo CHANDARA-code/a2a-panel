@@ -5,6 +5,14 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+  - package-ecosystem: npm
+    directory: /website
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    groups:
+      docusaurus:
+        patterns: ["@docusaurus/*"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

@@ -22,12 +22,22 @@ jobs:
           node-version: 22
       - name: Syntax and consistency
         run: npm run check
+      - name: Plugins
+        run: node cli.js plugin check plugins
+      - name: What changed in the plugins
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          git fetch --depth=1 origin "${BASE}"
+          git show FETCH_HEAD:plugins/market.json > "${RUNNER_TEMP}/market-before.json"
+          node scripts/review-plugins.js "${RUNNER_TEMP}/market-before.json"
       - name: Package contents
         run: |
           npm pack --dry-run --ignore-scripts --json > pack.json
           node -e "
             const files = JSON.parse(require('fs').readFileSync('pack.json', 'utf8'))[0].files.map((f) => f.path);
-            const banned = files.filter((f) => /^(test|logs|scripts|presets|accounts|teams|desktop|packaging|coverage|\.github)\//.test(f) || /(^|\/)(token|server\.(log|err|pid))$/.test(f));
+            const banned = files.filter((f) => /^(test|logs|scripts|presets|accounts|teams|desktop|packaging|coverage|plugins|website|\.github)\//.test(f) || /(^|\/)(token|server\.(log|err|pid))$/.test(f));
             if (banned.length) { console.error('Files that must not be published:', banned); process.exit(1); }
             for (const need of ['cli.js', 'server.js', 'mcp-server.js', 'src/cli.js', 'src/server.js', 'src/dispatcher.js', 'src/presets.js', 'src/updates.js', 'src/settings.js', 'src/telegram.js', 'src/api-services.js', 'agent-card.json', 'LICENSE', 'personas/web-engineer.md', 'preset-templates/nestjs-react/preset.json']) {
               if (!files.includes(need)) { console.error('Missing from package:', need); process.exit(1); }

@@ -1,0 +1,50 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://a2apanel.com/schemas/market.json",
+  "title": "a2a-panel plugin market",
+  "description": "market.json of an a2a-panel plugin market. a2a-panel plugin build-market writes it. Guide: https://a2apanel.com/docs/share-a-plugin",
+  "type": "object",
+  "required": [
+    "schema",
+    "plugins"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "schema": {
+      "const": 1
+    },
+    "plugins": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "allOf": [
+          {
+            "$ref": "plugin.json"
+          },
+          {
+            "type": "object",
+            "required": [
+              "bytes",
+              "sha256"
+            ],
+            "properties": {
+              "bytes": {
+                "type": "integer",
+                "description": "Size of index.html.",
+                "minimum": 0,
+                "maximum": 1048576
+              },
+              "sha256": {
+                "type": "string",
+                "description": "SHA-256 of index.html.",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

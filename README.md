@@ -9,6 +9,13 @@
   <a href="https://www.npmjs.com/package/a2a-panel"><img src="https://img.shields.io/npm/dm/a2a-panel?logo=npm&color=cb3837" alt="npm downloads" /></a>
 </p>
 
+<p align="center">
+  <a href="https://a2apanel.com">Website</a> ·
+  <a href="https://a2apanel.com/docs">Documentation</a> ·
+  <a href="https://a2apanel.com/plugins">Plugins</a> ·
+  <a href="docs/build-a-plugin.md">Build a plugin</a>
+</p>
+
 [![Poster: "Ask once. A whole office gets to work." A pixel art office at dusk, where every person is a coding agent at work on a project. Outside, a person approves a request on the phone.](docs/posters/office.png)](docs/posters/office.png)
 
 Delegate coding work from **Claude Code** to a team of **Google Antigravity** (`agy`) specialists, or to teams that mix Antigravity, Claude Code and Codex accounts, and watch and control it from a web panel or from Telegram.
@@ -665,7 +672,8 @@ More messages and what to do: [Your own server](docs/own-server.md#when-somethin
 | [Telegram remote control](docs/telegram.md) | Bot setup, commands, talking to your team leader, terminals on your phone |
 | [Telegram mini app](docs/mini-app.md) | Control page on your phone, Cloudflare tunnel, approvals |
 | [Your own server](docs/own-server.md) | The mini app without Cloudflare: a small Docker relay on your server |
-| [Plugins](docs/plugins.md) | The market, what a plugin can and cannot do, writing your own |
+| [Plugins](docs/plugins.md) | The market, markets of other people, what a plugin can and cannot do |
+| [Build a plugin](docs/build-a-plugin.md) | From an empty folder to a page in your panel, with the [reference](docs/plugin-reference.md) and how to [share it](docs/share-a-plugin.md) |
 | [Security, limits and verification](docs/limits-and-safety.md) | Security model, settings and limits, usage tracking, verification gate |
 | [HTTP and JSON-RPC API](docs/api.md) | Endpoints and the event stream |
 | [Uninstall](docs/uninstall.md) | Removing the server, MCP registration, program and data |

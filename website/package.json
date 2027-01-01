@@ -1,0 +1,58 @@
+{
+  "name": "a2apanel-website",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The website and documentation of a2a-panel, https://a2apanel.com",
+  "license": "MIT",
+  "scripts": {
+    "prepare-content": "node scripts/prepare.mjs",
+    "start": "npm run prepare-content && docusaurus start",
+    "build": "npm run prepare-content && docusaurus build && node scripts/finish.mjs",
+    "docs:version": "node scripts/new-version.mjs",
+    "test": "node --test test/schemas.test.mjs test/site.test.mjs && node --test test/journey.test.mjs",
+    "preview": "wrangler dev",
+    "deploy": "npm run build && npm test && wrangler deploy && wrangler deploy --config www/wrangler.jsonc",
+    "clear": "docusaurus clear"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "browserslist": {
+    "production": [
+      ">0.5%",
+      "not dead",
+      "not op_mini all"
+    ],
+    "development": [
+      "last 2 chrome versions",
+      "last 2 firefox versions",
+      "last 2 safari versions"
+    ]
+  },
+  "dependencies": {
+    "@docusaurus/core": "^3.10.2",
+    "@docusaurus/faster": "^3.10.2",
+    "@docusaurus/preset-classic": "^3.10.2",
+    "@easyops-cn/docusaurus-search-local": "^0.55.3",
+    "@fontsource/barlow": "^6.0.2",
+    "@fontsource/barlow-condensed": "^6.0.2",
+    "@mdx-js/react": "^3.2.0",
+    "prism-react-renderer": "^2.4.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "ajv": "^8.21.0",
+    "axe-core": "^4.14.1",
+    "wrangler": "^4.177.0"
+  },
+  "overrides": {
+    "websocket-driver": "^0.8.3",
+    "serialize-javascript": "^7.1.7",
+    "sockjs": {
+      "uuid": "^11.1.1"
+    },
+    "tinypool": "^2.1.2",
+    "ws": "^8.23.4"
+  }
+}
