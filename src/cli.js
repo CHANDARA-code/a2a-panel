@@ -113,7 +113,7 @@ const HELP_SECTIONS = [
       ['a2a-panel plugin install <id>', 'Install or update a plugin from the market'],
       ['a2a-panel plugin remove <id>', 'Remove an installed plugin'],
       ['a2a-panel plugin market add <owner/repo>', 'Add the plugin market of another developer'],
-      ['a2a-panel plugin create <id>', 'Make your own plugin. "a2a-panel plugin" shows all commands']
+      ['a2a-panel plugin create <id>', 'Make your own plugin. More: a2a-panel plugin']
     ]
   },
   {
