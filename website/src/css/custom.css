@@ -17,6 +17,28 @@
   --room-sky: #d5dbf1;
   --room-lilac: #e6d6eb;
   --room-sand: #f3e4bf;
+  --on-room: #1f1a2e;
+  --room-label: #2b2338;
+  --room-floor: #a9683f;
+  --room-link: #8a3a1b;
+  --sky-high: #5aaee6;
+  --sky-low: #5aaee6;
+  --horizon: #cdeeff;
+  --on-sky: #1f1a2e;
+  --on-sky-soft: #241e36;
+  --on-sky-hover: #5b2410;
+  --on-sky-link: #1f1a2e;
+  --street: #5c5d68;
+  --town: linear-gradient(#cdeeff, #93ccef);
+  --hill: linear-gradient(#cdeeff, #5aaee6);
+  --strong: #2b2338;
+  --on-strong: #fff8ea;
+  --strong-hover: #443a58;
+  --paper: #fffdf6;
+  --paper-line: #c9c3b2;
+  --paper-soft: #66605a;
+  --paper-button: #eceadf;
+  --paper-button-hover: #dfdbcb;
 
   --ifm-font-family-base: 'Barlow', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --ifm-heading-font-family: 'Barlow Condensed', 'Barlow', system-ui, sans-serif;
@@ -51,6 +73,32 @@
 }
 
 [data-theme='dark'] {
+  --room-rose: #54333f;
+  --room-sky: #323a6b;
+  --room-lilac: #4a3761;
+  --room-sand: #54452c;
+  --on-room: #fff8ea;
+  --room-label: #17152c;
+  --room-floor: #7a4a33;
+  --room-link: #ffd175;
+  --sky-high: #15173f;
+  --sky-low: #2a2f66;
+  --horizon: #b8587a;
+  --on-sky: #fff8ea;
+  --on-sky-soft: #ece6fa;
+  --on-sky-hover: #ffd175;
+  --on-sky-link: #ffd175;
+  --street: #1d1e30;
+  --town: linear-gradient(#b8587a, #7c4470 30%, #2a2f66);
+  --hill: linear-gradient(#2a2f66, #15173f);
+  --strong: #ffd175;
+  --on-strong: #1f1a2e;
+  --strong-hover: #ffe0a0;
+  --paper: #1e1c3b;
+  --paper-line: #4b456b;
+  --paper-soft: #c3bcdc;
+  --paper-button: #2f2b50;
+  --paper-button-hover: #3d3866;
   --ifm-color-primary: #f29a72;
   --ifm-color-primary-dark: #ef8554;
   --ifm-color-primary-darker: #ed7a45;
@@ -86,18 +134,22 @@
 .footer__copyright { font-size: 0.9rem; margin-top: 2rem; text-align: left; }
 
 :focus-visible { outline: 3px solid var(--ifm-color-primary); outline-offset: 2px; border-radius: 4px; }
-.footer :focus-visible, [data-page='home'] .navbar :focus-visible { outline-color: var(--lamp); }
+.footer :focus-visible { outline-color: var(--lamp); }
+[data-page='home'] .navbar :focus-visible { outline-color: var(--on-sky); }
 
 [data-page='home'] .navbar {
-  --ifm-navbar-background-color: var(--night);
-  --ifm-navbar-link-color: #e9e4f5;
-  --ifm-navbar-link-hover-color: var(--lamp);
-  --ifm-navbar-link-active-color: var(--lamp);
+  --ifm-navbar-background-color: var(--sky-high);
+  --ifm-navbar-link-color: var(--on-sky);
+  --ifm-navbar-link-hover-color: var(--on-sky-hover);
+  --ifm-navbar-link-active-color: var(--on-sky-hover);
   --ifm-navbar-shadow: none;
-  color: var(--cream);
+  color: var(--on-sky);
 }
-[data-page='home'] .navbar .navbar__brand, [data-page='home'] .navbar .clean-btn { color: var(--cream); }
+[data-page='home'] .navbar .navbar__brand, [data-page='home'] .navbar .clean-btn { color: var(--on-sky); }
 [data-page='home'] .navbar .dropdown__menu { --ifm-navbar-link-hover-color: var(--ifm-color-primary); }
+[data-page='home'] .navbar-sidebar { --ifm-navbar-background-color: var(--ifm-background-color); }
+[data-page='home'] .navbar .navbar-sidebar .navbar__brand, [data-page='home'] .navbar .navbar-sidebar .clean-btn { color: var(--ifm-font-color-base); }
+[data-page='home'] .navbar .navbar-sidebar :focus-visible { outline-color: var(--ifm-color-primary); }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
