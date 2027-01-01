@@ -93,6 +93,15 @@ if (pkg && pkg.version) {
       }
     }
   }
+  if (fs.existsSync(path.join(root, 'server.json'))) {
+    const server = readJson('server.json');
+    if (server) {
+      if (server.name !== pkg.mcpName) fail(`server.json name "${server.name}" differs from mcpName "${pkg.mcpName}" in package.json`);
+      for (const version of [server.version, ...(server.packages || []).map((item) => item.version)]) {
+        if (version !== pkg.version) fail(`server.json version "${version}" differs from package.json "${pkg.version}"`);
+      }
+    }
+  }
   if (fs.existsSync(path.join(root, 'desktop', 'Cargo.toml'))) {
     const cargoToml = read('desktop/Cargo.toml');
     const cargoVer = (cargoToml.match(/^version\s*=\s*"([^"]+)"/m) || [])[1];

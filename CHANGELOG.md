@@ -4,6 +4,17 @@ All notable changes to a2a-panel are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- **Plugins of other developers**: add a market of your own or of someone else with its GitHub name, in the panel under **Plugins → Add a market** or with `a2a-panel plugin market add owner/repo`. Each plugin shows where it comes from, and it gets updates only from there. Plugins of added markets are not checked by the a2a-panel project. See [docs/plugins.md](docs/plugins.md).
+- **Commands for people who make plugins**: `a2a-panel plugin create` writes a working plugin to start from, `plugin add` tries it in your panel, `plugin check` finds mistakes, and `plugin build-market` writes the list for your own market. See [docs/build-a-plugin.md](docs/build-a-plugin.md) and [docs/share-a-plugin.md](docs/share-a-plugin.md).
+- **Website**: [a2apanel.com](https://a2apanel.com) with the documentation of each version and a preview of every plugin.
+- Schemas for `plugin.json` and `market.json`, so that editors complete and check them.
+
+### Changed
+
+- `plugin.json` is checked field by field, and the message names what is wrong.
+
 ## [0.7.0] - 2027-01-01
 
 Everything from the five test versions below, for people who update from 0.6.0. Coming from 0.5.2? You also get [0.6.0](https://github.com/CHANDARA-code/a2a-panel/releases/tag/v0.6.0). Your accounts, teams, presets, settings and tasks stay.

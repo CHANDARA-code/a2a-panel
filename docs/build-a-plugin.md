@@ -2,14 +2,30 @@
 
 A plugin is one folder with two files. You need no framework, no build step and no account.
 
-## Your first plugin
+## Start with a working plugin
 
-Create a folder with two files.
+```bash
+a2a-panel plugin create hello-agents --author "Your name"
+a2a-panel plugin add hello-agents
+```
+
+The first command makes the folder `hello-agents` with a page that lists the agents at work, in light and dark. The second one puts it into your panel: open **Plugins** and press **Open**. This needs a2a-panel 0.8.0 or newer. With an older version, create the two files below yourself.
+
+After a change, run `plugin add` again and press **Reload** on the plugin page. Before you share it, let a2a-panel look for mistakes:
+
+```bash
+a2a-panel plugin check hello-agents
+```
+
+It names everything that stops an install, and everything that does not work in a plugin: network requests, storage, `onclick="…"`, data you ask for but never use.
+
+## The two files
 
 `plugin.json`:
 
 ```json
 {
+  "$schema": "https://a2apanel.com/schemas/plugin.json",
   "id": "hello-agents",
   "name": "Hello Agents",
   "version": "1.0.0",
@@ -39,13 +55,7 @@ Create a folder with two files.
 </script>
 ```
 
-Try it in your own panel:
-
-```bash
-a2a-panel plugin add ./hello-agents
-```
-
-Run the same command again after a change, then press **Reload** on the plugin page.
+With the `$schema` line, VS Code and other editors explain each field and mark mistakes while you type.
 
 ## What to know before you start
 

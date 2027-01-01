@@ -9,7 +9,7 @@
     "start": "npm run prepare-content && docusaurus start",
     "build": "npm run prepare-content && docusaurus build && node scripts/finish.mjs",
     "docs:version": "node scripts/new-version.mjs",
-    "test": "node --test test/site.test.mjs && node --test test/journey.test.mjs",
+    "test": "node --test test/schemas.test.mjs test/site.test.mjs && node --test test/journey.test.mjs",
     "preview": "wrangler dev",
     "deploy": "npm run build && npm test && wrangler deploy && wrangler deploy --config www/wrangler.jsonc",
     "clear": "docusaurus clear"

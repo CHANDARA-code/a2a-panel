@@ -7,7 +7,8 @@
     "type": "git",
     "url": "git+https://github.com/CHANDARA-code/a2a-panel.git"
   },
-  "homepage": "https://github.com/CHANDARA-code/a2a-panel#readme",
+  "homepage": "https://a2apanel.com",
+  "mcpName": "io.github.CHANDARA-code/a2a-panel",
   "bugs": {
     "url": "https://github.com/CHANDARA-code/a2a-panel/issues"
   },

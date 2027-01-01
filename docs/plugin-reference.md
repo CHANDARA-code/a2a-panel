@@ -6,6 +6,7 @@ Everything a plugin may contain, receive and send. New here? Start with [Build a
 
 | Field | Rule |
 | --- | --- |
+| `$schema` | Optional. `https://a2apanel.com/schemas/plugin.json` lets your editor check the file. |
 | `id` | 3 to 40 characters: small letters, digits and `-`. At least one letter, and no `-` at the start. |
 | `name` | 1 to 40 characters. |
 | `version` | Like `1.2.0`. |
@@ -69,3 +70,31 @@ parent.postMessage({ a2a: 1, type: "open", what: "new-task", id: "openrouter-1" 
 ```
 
 The panel follows an `open` message only right after a click or key press in the plugin.
+
+## Commands for plugin authors
+
+| Command | What it does |
+| --- | --- |
+| `a2a-panel plugin create <id>` | Makes a folder with a working plugin. `--name` and `--author` fill in those fields. It never overwrites a folder. |
+| `a2a-panel plugin add <folder>` | Installs the plugin from the folder into your panel. |
+| `a2a-panel plugin check <folder>` | Checks one plugin, or all plugins in a folder. **mistake** stops an install, **advice** does not. Ends with exit code 1 if there is a mistake, so you can use it in CI. |
+| `a2a-panel plugin build-market <folder>` | Checks all plugin folders in it and writes `market.json`. Says when a plugin changed but kept its version. `--check` writes nothing and fails if `market.json` is out of date. |
+
+These commands need a2a-panel 0.8.0 or newer.
+
+## `market.json`
+
+`build-market` writes this file. Do not edit it by hand:
+
+```json
+{
+  "schema": 1,
+  "plugins": [
+    { "id": "hello-agents", "name": "Hello Agents", "version": "1.0.0", "…": "all fields of plugin.json", "bytes": 1834, "sha256": "…" }
+  ]
+}
+```
+
+- The page of each plugin is loaded from `<id>/index.html` beside `market.json`. If its size or checksum differs, nothing is installed.
+- A list may have up to 500 plugins and 1 MB. Entries with a mistake are left out.
+- Schema: `https://a2apanel.com/schemas/market.json`.

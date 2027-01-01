@@ -80,8 +80,29 @@ What remains possible: a plugin can use processor time while its page is open; c
 
 Every download is compared with the checksum in the market list. If it does not match, nothing is installed.
 
+## More markets
+
+Other developers can offer plugins in their own market. In the panel, press **Add a market** and enter the GitHub repository as `owner/repo`, or the https address of a `market.json`. In a terminal:
+
+```bash
+a2a-panel plugin market add owner/repo
+a2a-panel plugin market list
+a2a-panel plugin market remove owner/repo
+```
+
+This needs a2a-panel 0.8.0 or newer. You can add up to 10 markets.
+
+**a2a-panel does not check the plugins of markets you add.** They run in the same closed frame as all others. Still, look at who offers them and what they want to see.
+
+- The name of a market is always made from its address. A market cannot choose the name of another one.
+- Each plugin is updated only from the market it came from.
+- If two markets have a plugin with the same id, the main market wins, then the one you added first. The other one is left out, and the page says so.
+- If a market does not answer, the others still work.
+- When you remove a market, its plugins stay installed without updates.
+- An AI that changes your settings needs your approval to add a market.
+
 ## Make your own
 
 - [Build a plugin](build-a-plugin.md): two files, from an empty folder to a page in your panel
 - [Plugin reference](plugin-reference.md): every field, message and limit
-- [Share a plugin](share-a-plugin.md): get it into the market
+- [Share a plugin](share-a-plugin.md): in your own market, or in the a2a-panel market

@@ -1,0 +1,43 @@
+name: Report a plugin
+description: A plugin is harmful, misleading or broken
+title: "[Plugin]: "
+labels: ["plugin"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Does your report explain how to attack people who use the plugin? Then please use a [private report](https://github.com/CHANDARA-code/a2a-panel/security/advisories/new) instead.
+  - type: input
+    id: plugin
+    attributes:
+      label: Plugin and version
+      placeholder: agent-office 1.0.1
+    validations:
+      required: true
+  - type: input
+    id: market
+    attributes:
+      label: Market
+      description: Where did you get it? The Plugins page shows the market above the plugin.
+      placeholder: the main market, or owner/repo
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What is wrong?
+      options:
+        - It does something harmful
+        - It pretends to be something else, or uses a name or logo that is not its own
+        - It asks for data it does not need
+        - It does not work
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: What happened?
+      description: What did you do, and what did you see? Do not paste keys or tokens.
+    validations:
+      required: true
